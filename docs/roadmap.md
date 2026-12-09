@@ -1,0 +1,1258 @@
+# apollosim — Roadmap
+
+This roadmap breaks the project down into **epics** and **user stories** in a
+Jira-compatible format. Each story is meant to be turned into a
+[spec-kit](https://github.com/github/spec-kit) feature
+(`/speckit.specify` → `/speckit.plan` → `/speckit.tasks` → `/speckit.implement`),
+on its own branch, and governed by the project constitution (APS-2).
+
+- **Project key:** `APS`
+- **Issue types:** Epic, Story, Spike
+- **Estimation:** story points (Fibonacci: 1, 2, 3, 5, 8, 13)
+- **Priority:** Highest · High · Medium · Low
+- **Definition of Done (all stories):** spec, plan and tasks committed under
+  `specs/`; code reviewed; CI green (fmt, clippy, tests on Linux/macOS/Windows,
+  MSRV); public items documented; `CHANGELOG.md` updated; screenshots
+  regenerated when the UI changes.
+
+## Releases
+
+| Release | Theme | Epics |
+| --- | --- | --- |
+| **v0.1 — Pre-flight** | Foundations, TUI shell, interactive DSKY | APS-1, APS-10, APS-20 |
+| **v0.2 — Eagle has wings** | Simplified LGC + flight dynamics: fly P63 → P66 | APS-30, APS-40, APS-50, APS-60 |
+| **v0.3 — Tranquility Base** | Full descent scenario, scoring, debrief, packaging | APS-70, APS-90 |
+| **v1.0 — Luminary099** | Real AGC emulator running the original flight software | APS-80 |
+| **Backlog** | Other mission phases (CM, ascent, rendezvous) | APS-100 |
+
+## Epics overview
+
+| Key | Epic | Release | Points |
+| --- | --- | --- | --- |
+| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 16 |
+| [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 29 |
+| [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
+| [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 42 |
+| [APS-40](#aps-40--epic-lm-flight-dynamics) | LM flight dynamics | v0.2 | 34 |
+| [APS-50](#aps-50--epic-out-the-window-view) | Out-the-window view | v0.2 | 29 |
+| [APS-60](#aps-60--epic-flight-instruments) | Flight instruments | v0.2 | 21 |
+| [APS-70](#aps-70--epic-powered-descent-scenario) | Powered descent scenario | v0.3 | 26 |
+| [APS-80](#aps-80--epic-agc-emulation-luminary099) | AGC emulation (Luminary099) | v1.0 | 76 |
+| [APS-90](#aps-90--epic-packaging--distribution) | Packaging & distribution | v0.3 | 13 |
+| [APS-100](#aps-100--epic-further-mission-phases) | Further mission phases | Backlog | — |
+
+## Target architecture
+
+The constitution (APS-2) is expected to lock in this layering; specs may refine it.
+
+```text
+apollosim (binary)
+ ├── apollosim-tui      ratatui front-end: layout, widgets, theme, input
+ ├── apollosim-sim      flight dynamics, environment, scenario, clock (no I/O)
+ ├── apollosim-agc      `Agc` trait + implementations
+ │    ├── simplified    Rust re-implementation of the key programs (v0.2)
+ │    └── emulator      cycle-level AGC running the Luminary099 rope (v1.0)
+ └── apollosim-rope     build-time assembly / loading of the AGC source
+```
+
+The `Agc` trait is the seam that lets the simplified computer be replaced by the
+real emulator without changing the TUI or the simulation.
+
+---
+
+## APS-1 · [Epic] Project foundations & spec-driven workflow
+
+| Field | Value |
+| --- | --- |
+| Release | v0.1 |
+| Priority | Highest |
+| Labels | `foundations`, `process` |
+
+**Goal:** set up the governance, tooling and quality gates every later story
+relies on, starting with the spec-kit constitution.
+
+### APS-2 · [Story] Establish the project constitution with spec-kit
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | Highest |
+| Story points | 3 |
+| Labels | `spec-kit`, `governance` |
+| Depends on | — |
+
+**User story:** As the maintainer, I want a written project constitution, so
+that every spec, plan and implementation follows the same non-negotiable
+principles.
+
+**Acceptance criteria**
+
+- **Given** the repository, **when** spec-kit is initialised (`specify init --here`),
+  **then** the `.specify/` scaffolding is committed, and agent-specific local
+  files stay git-ignored.
+- **Given** `/speckit.constitution` is run, **then**
+  `.specify/memory/constitution.md` defines, at minimum:
+  1. **Historical fidelity** — behaviour, values and procedures are traceable to
+     primary sources (AGC source, Apollo 11 flight journal, LM handbooks); every
+     deliberate simplification is documented.
+  2. **Layered architecture** — the simulation and the AGC never depend on the
+     TUI; the `Agc` trait is the only interface to the computer.
+  3. **Deterministic simulation** — fixed time step, seedable randomness,
+     reproducible runs.
+  4. **Test-first** — unit tests for logic, snapshot tests for widgets, golden
+     tests for flight scenarios.
+  5. **Performance budget** — at least 30 FPS at 160×48 on a mid-range laptop,
+     with the simulation decoupled from rendering.
+  6. **Accessibility & theming** — Catppuccin flavors, a no-Nerd-Font fallback,
+     no information conveyed by colour alone.
+  7. **Quality gates** — rustfmt, clippy `-D warnings`, MSRV policy, no `unsafe`
+     without a written justification.
+  8. **Conventions** — English documentation, Conventional Commits, SemVer,
+     Keep a Changelog.
+  9. **Governance** — how the constitution is amended and versioned.
+- **Given** the constitution, **then** it carries a version and a ratification
+  date, and the spec/plan templates reference its principles.
+
+**Notes:** first story of the project; everything else is specified against it.
+
+### APS-3 · [Story] Contribution guide and spec-kit workflow documentation
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | High |
+| Story points | 2 |
+| Labels | `docs`, `process` |
+| Depends on | APS-2 |
+
+**User story:** As a contributor, I want a documented workflow from a roadmap
+story to a merged pull request, so that I can contribute without guesswork.
+
+**Acceptance criteria**
+
+- `CONTRIBUTING.md` describes branch naming (`NNN-short-name`), the spec-kit
+  command sequence, commit conventions and the release process.
+- Issue and pull request templates exist under `.github/`.
+- The README links to the roadmap and the contribution guide.
+
+### APS-4 · [Story] Cargo workspace and crate layering
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | High |
+| Story points | 3 |
+| Labels | `architecture` |
+| Depends on | APS-2 |
+
+**User story:** As a developer, I want the code split into the crates of the
+target architecture, so that layering rules are enforced by the compiler.
+
+**Acceptance criteria**
+
+- The workspace contains `apollosim` (bin), `apollosim-tui`, `apollosim-sim` and
+  `apollosim-agc`.
+- `apollosim-sim` and `apollosim-agc` do not depend on `ratatui` or `crossterm`;
+  a CI check fails if they do.
+- The existing theme module and mock-ups build from their new location.
+
+### APS-5 · [Story] Supply-chain and coverage quality gates
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | Medium |
+| Story points | 3 |
+| Labels | `ci`, `security` |
+| Depends on | APS-4 |
+
+**User story:** As the maintainer, I want dependency and coverage checks in CI,
+so that regressions and vulnerable or incompatible dependencies are caught early.
+
+**Acceptance criteria**
+
+- `cargo deny` checks advisories, licences (MIT/Apache-compatible allow-list)
+  and duplicate dependencies.
+- Code coverage is measured (`cargo llvm-cov`) and reported on pull requests.
+- Branch protection on `main` requires the CI checks.
+
+### APS-6 · [Story] Verify the release pipeline end to end
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | Medium |
+| Story points | 2 |
+| Labels | `release`, `ci` |
+| Depends on | — |
+
+**User story:** As a user, I want downloadable binaries for my platform, so that
+I can run apollosim without a Rust toolchain.
+
+**Acceptance criteria**
+
+- Pushing a `v0.1.0-rc.1` tag creates a GitHub pre-release with archives for the
+  five targets, each with a SHA-256 checksum.
+- Each archive's binary starts on its platform (smoke-tested on CI runners).
+- The release notes come from the matching `CHANGELOG.md` section.
+
+### APS-7 · [Spike] Historical source inventory
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | High |
+| Story points | 3 |
+| Labels | `research`, `fidelity` |
+| Depends on | — |
+
+**Goal:** collect and reference the primary sources used to calibrate the
+simulator.
+
+**Acceptance criteria**
+
+- `docs/sources.md` lists, with links and licences: Luminary099 / Comanche055
+  source, the Apollo 11 Lunar Surface Journal timeline, LM Apollo Operations
+  Handbook (DPS, RCS, LR), the DSKY verb/noun tables and the LPD procedure.
+- Each source records which epics depend on it.
+
+---
+
+## APS-10 · [Epic] TUI shell & design system
+
+| Field | Value |
+| --- | --- |
+| Release | v0.1 |
+| Priority | Highest |
+| Labels | `tui` |
+
+**Goal:** a robust application shell and a reusable widget library that turn
+the mock-ups into production components.
+
+### APS-11 · [Story] Application loop with fixed-rate simulation and rendering
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Highest |
+| Story points | 5 |
+| Labels | `tui`, `architecture` |
+| Depends on | APS-4 |
+
+**User story:** As a player, I want smooth, responsive screens, so that the
+simulator feels alive.
+
+**Acceptance criteria**
+
+- The simulation ticks at a fixed rate, independently of the render rate.
+- Input is handled without blocking; the UI redraws at least 30 times per second.
+- Pause (`space`) and time acceleration (×1, ×2, ×5, ×10) are supported.
+- The terminal is always restored on exit, including on panic.
+
+### APS-12 · [Story] Widget library from the mock-ups
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `tui`, `design-system` |
+| Depends on | APS-11 |
+
+**User story:** As a developer, I want reusable widgets (panel, pill, status
+light, seven-segment register, half-block canvas, gauge, tape, timeline), so
+that screens are consistent and fast to build.
+
+**Acceptance criteria**
+
+- Each widget implements `ratatui::widgets::Widget` and takes a `Theme`.
+- Each widget has snapshot tests (e.g. `insta`) in all four flavors.
+- The mock-up example is rebuilt on top of the library.
+
+### APS-13 · [Story] Theme selection and persistent settings
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Medium |
+| Story points | 3 |
+| Labels | `tui`, `settings` |
+| Depends on | APS-12 |
+
+**User story:** As a player, I want to choose my Catppuccin flavor and have it
+remembered, so that the simulator matches my terminal.
+
+**Acceptance criteria**
+
+- `t` cycles Latte → Frappé → Macchiato → Mocha at runtime.
+- The choice is saved to a config file in the platform config directory and
+  restored at start-up; `--theme <flavor>` overrides it.
+
+### APS-14 · [Story] Font and colour capability fallbacks
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `tui`, `accessibility` |
+| Depends on | APS-12 |
+
+**User story:** As a player without a Nerd Font or a true-color terminal, I want
+a readable interface, so that I can still use the simulator.
+
+**Acceptance criteria**
+
+- `--no-nerd-font` (or auto-detection) replaces powerline caps with plain glyphs.
+- On 256-colour terminals, colours are mapped to the nearest palette entries.
+- Status is never conveyed by colour alone (labels or symbols accompany it).
+
+### APS-15 · [Story] Responsive layout and minimum terminal size
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `tui` |
+| Depends on | APS-12 |
+
+**User story:** As a player, I want the layout to adapt to my terminal size, so
+that it works on a laptop as well as on a large screen.
+
+**Acceptance criteria**
+
+- Layouts are defined for 120×36 (compact) and 160×48 (full).
+- Below the minimum size, a clear "terminal too small" screen shows the
+  required size.
+- `tab` switches the main view (window / DSKY focus) in compact mode.
+
+### APS-16 · [Story] Help overlay and key bindings
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Low |
+| Story points | 3 |
+| Labels | `tui`, `ux` |
+| Depends on | APS-12 |
+
+**User story:** As a new player, I want an in-app help screen, so that I can
+learn the controls without leaving the simulator.
+
+**Acceptance criteria**
+
+- `?` toggles an overlay listing every key binding by context.
+- The footer bar always shows the most relevant bindings for the current screen.
+
+---
+
+## APS-20 · [Epic] DSKY
+
+| Field | Value |
+| --- | --- |
+| Release | v0.1 |
+| Priority | Highest |
+| Labels | `dsky` |
+
+**Goal:** a faithful, fully interactive Display & Keyboard, independent of the
+computer behind it.
+
+### APS-21 · [Story] DSKY display model
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-20 |
+| Priority | Highest |
+| Story points | 3 |
+| Labels | `dsky`, `core` |
+| Depends on | APS-4 |
+
+**User story:** As a developer, I want a UI-independent model of the DSKY
+display, so that any computer implementation can drive it.
+
+**Acceptance criteria**
+
+- The model holds PROG, VERB, NOUN, R1–R3 (sign + five digits, each digit
+  individually blankable) and the 14 status lights plus COMP ACTY.
+- VERB/NOUN flashing (operator input requested) is represented.
+- The model is covered by unit tests.
+
+### APS-22 · [Story] DSKY widget
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-20 |
+| Priority | Highest |
+| Story points | 5 |
+| Labels | `dsky`, `tui` |
+| Depends on | APS-12, APS-21 |
+
+**User story:** As a player, I want the DSKY rendered as in the mock-ups, so that
+it looks and reads like the real panel.
+
+**Acceptance criteria**
+
+- Seven-segment registers with ghost segments, EL labels, status lights and
+  keypad match the mock-up layout in all four flavors.
+- Flashing VERB/NOUN blink at about 1.5 Hz; lit lights follow the model.
+
+### APS-23 · [Story] Keyboard and mouse input for the keypad
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-20 |
+| Priority | High |
+| Story points | 3 |
+| Labels | `dsky`, `input` |
+| Depends on | APS-22 |
+
+**User story:** As a player, I want to key verbs and nouns from my keyboard or
+by clicking, so that I can operate the computer naturally.
+
+**Acceptance criteria**
+
+- Keys map to DSKY keys: `v` VERB, `n` NOUN, `0-9`, `+`, `-`, `Enter` ENTR,
+  `c` CLR, `p` PRO, `k` KEY REL, `r` RSET.
+- Clicking a keypad key presses it; the key shows a pressed state.
+- Key codes are delivered to the `Agc` as 5-bit keycodes, as on channel 15.
+
+### APS-24 · [Story] DSKY standalone sandbox mode
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-20 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `dsky`, `ux` |
+| Depends on | APS-23, APS-31 |
+
+**User story:** As a curious user, I want a sandbox where I can practise
+verb/noun entry, so that I can learn the DSKY before flying.
+
+**Acceptance criteria**
+
+- `apollosim dsky` opens a full-screen DSKY connected to the simplified AGC.
+- V16N36 shows the mission clock; V35 runs the lamp test; invalid entries light
+  OPR ERR.
+
+### APS-25 · [Story] DSKY verb/noun reference panel
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-20 |
+| Priority | Low |
+| Story points | 5 |
+| Labels | `dsky`, `docs` |
+| Depends on | APS-22 |
+
+**User story:** As a player, I want a searchable verb/noun cheat sheet, so that
+I do not need external documentation during a flight.
+
+**Acceptance criteria**
+
+- A side panel lists the verbs, nouns and programs supported by the active
+  `Agc`, with units and register formats.
+- The list is generated from the same table the computer uses (single source of
+  truth).
+
+---
+
+## APS-30 · [Epic] Simplified Lunar Guidance Computer
+
+| Field | Value |
+| --- | --- |
+| Release | v0.2 |
+| Priority | High |
+| Labels | `agc` |
+
+**Goal:** a Rust re-implementation of the descent-relevant LGC behaviour,
+behind the `Agc` trait, good enough to fly a credible descent.
+
+### APS-31 · [Story] `Agc` trait and I/O contract
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | Highest |
+| Story points | 5 |
+| Labels | `agc`, `architecture` |
+| Depends on | APS-4, APS-21 |
+
+**User story:** As a developer, I want a single interface between the computer
+and the rest of the simulator, so that implementations can be swapped.
+
+**Acceptance criteria**
+
+- The trait covers DSKY I/O, IMU (attitude, accelerometer counts), landing radar
+  (altitude, velocity, data good), engine commands (DPS throttle, gimbal, RCS jet
+  requests), discretes (abort, mode switches) and time stepping.
+- A mock implementation enables tests of the TUI and the simulation.
+- An ADR in `docs/adr/` records the design.
+
+### APS-32 · [Story] Executive, waitlist and restart behaviour
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `agc`, `fidelity` |
+| Depends on | APS-31 |
+
+**User story:** As a player, I want program alarms to occur for the right
+reasons, so that the 1201/1202 alarms of Apollo 11 can be re-lived.
+
+**Acceptance criteria**
+
+- Jobs are scheduled with priorities and a limited number of core sets (and VAC
+  areas); overflow raises 1202 (no core sets) or 1201 (no VAC areas).
+- A software restart preserves the guidance state, lights RESTART, and shows the
+  alarm through V05N09, as in the flight software.
+- A scenario option reproduces the rendezvous-radar cycle-stealing load that
+  caused the Apollo 11 alarms.
+
+### APS-33 · [Story] Verb/noun processor (PINBALL subset)
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `agc`, `dsky` |
+| Depends on | APS-31 |
+
+**User story:** As a player, I want the standard verbs and nouns to behave as in
+the flight software, so that procedures from the flight plan work.
+
+**Acceptance criteria**
+
+- Display verbs V01–V06 and monitor verbs V11–V16; load verbs V21–V25; V32,
+  V34, V35, V36, V37 (change program), V57 (landing radar update).
+- Nouns needed for descent: N09, N36, N60, N63, N64, N68, N69 (with correct
+  scaling and units).
+- Invalid sequences light OPR ERR; KEY REL and flashing behave as on the real
+  DSKY.
+
+### APS-34 · [Story] P63 braking phase guidance
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `agc`, `guidance` |
+| Depends on | APS-33, APS-42 |
+
+**User story:** As a commander, I want P63 to fly the braking phase
+automatically from PDI, so that I reach high gate on a correct trajectory.
+
+**Acceptance criteria**
+
+- P63 runs ignition sequencing (ullage, V99 "go to ignite" flashing) and
+  quadratic-acceleration guidance towards high gate targets.
+- Throttle stays at the fixed throttle position until the commanded thrust
+  falls inside the throttleable range.
+- Landing radar data are incorporated after V57; N68 shows range, time to go and
+  velocity.
+- Automatic transition to P64 at high gate.
+
+### APS-35 · [Story] P64 approach and Landing Point Designator redesignation
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `agc`, `guidance`, `lpd` |
+| Depends on | APS-34 |
+
+**User story:** As a commander, I want to read the LPD angle on the DSKY and
+redesignate the landing site with the hand controller, so that I can avoid
+hazardous terrain.
+
+**Acceptance criteria**
+
+- N64 shows LPD time remaining and LPD angle in R1, altitude rate in R2 and
+  altitude in R3.
+- Each hand-controller click moves the landing site (2° in elevation, 0.5° in
+  azimuth) and updates the LPD angle.
+- Automatic transition to P65/P66 according to the crew selection.
+
+### APS-36 · [Story] P66 rate-of-descent and P68 landing confirmation
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `agc`, `guidance` |
+| Depends on | APS-35 |
+
+**User story:** As a commander, I want to take manual control in P66 and land,
+so that I can fly the final metres like Armstrong did.
+
+**Acceptance criteria**
+
+- The ROD switch changes the commanded descent rate by 1 ft/s per click.
+- Attitude follows the hand controller in rate-command / attitude-hold mode.
+- On touchdown, P68 is selected and the landing is confirmed on the DSKY.
+
+---
+
+## APS-40 · [Epic] LM flight dynamics
+
+| Field | Value |
+| --- | --- |
+| Release | v0.2 |
+| Priority | High |
+| Labels | `sim` |
+
+**Goal:** a deterministic physical model of the Lunar Module in descent.
+
+### APS-41 · [Story] Simulation clock and deterministic integrator
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-40 |
+| Priority | Highest |
+| Story points | 5 |
+| Labels | `sim`, `core` |
+| Depends on | APS-4 |
+
+**User story:** As a developer, I want a fixed-step, reproducible integrator, so
+that runs can be replayed and tested.
+
+**Acceptance criteria**
+
+- State: position, velocity, attitude (quaternion), angular rates, masses.
+- RK4 at a fixed step; the same inputs and seed produce bit-identical results.
+- The mission elapsed time is the single source of time for every subsystem.
+
+### APS-42 · [Story] Descent propulsion system model
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-40 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `sim`, `propulsion` |
+| Depends on | APS-41, APS-7 |
+
+**User story:** As a player, I want the descent engine to behave like the real
+DPS, so that fuel management is a real challenge.
+
+**Acceptance criteria**
+
+- Throttleable range and fixed throttle position as documented in the sources;
+  thrust and specific impulse from the LM handbook.
+- Propellant consumption updates the mass; fuel and oxidizer quantities are
+  exposed, and the low-level light comes on at the documented threshold.
+- Engine gimbal trim follows the centre of gravity.
+
+### APS-43 · [Story] Reaction control system and attitude dynamics
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-40 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `sim`, `rcs` |
+| Depends on | APS-41 |
+
+**User story:** As a commander, I want the hand controller to rotate the LM
+realistically, so that piloting feels authentic.
+
+**Acceptance criteria**
+
+- Sixteen RCS jets in four quads, A/B systems, with propellant usage.
+- Rigid-body attitude dynamics with the vehicle inertia changing as mass
+  changes.
+- RCS quantities feed the propulsion panel.
+
+### APS-44 · [Story] Lunar environment and landing radar
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-40 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `sim`, `sensors` |
+| Depends on | APS-41 |
+
+**User story:** As the guidance computer, I want gravity, terrain and radar
+measurements, so that navigation and display values are realistic.
+
+**Acceptance criteria**
+
+- Spherical Moon with central gravity; terrain height map along the ground
+  track (matching the window renderer).
+- The landing radar provides slant range and velocity with noise, beam
+  geometry and "data good" flags, within its operating limits.
+
+### APS-45 · [Story] Touchdown detection and landing assessment
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-40 |
+| Priority | Medium |
+| Story points | 8 |
+| Labels | `sim`, `scoring` |
+| Depends on | APS-42, APS-43, APS-44 |
+
+**User story:** As a player, I want to know whether my landing was safe, so that
+I can improve.
+
+**Acceptance criteria**
+
+- Probe contact lights LUNAR CONTACT; touchdown is evaluated on vertical and
+  horizontal velocity, attitude, slope and boulders.
+- Outcomes: nominal, hard landing, tip-over, crash, abort, fuel exhausted.
+
+---
+
+## APS-50 · [Epic] Out-the-window view
+
+| Field | Value |
+| --- | --- |
+| Release | v0.2 |
+| Priority | High |
+| Labels | `rendering` |
+
+**Goal:** the commander's window with the LPD reticle, driven by the simulation.
+
+### APS-51 · [Story] Half-block rendering engine
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-50 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `rendering`, `performance` |
+| Depends on | APS-12 |
+
+**User story:** As a developer, I want a pixel canvas over half-block cells with
+supersampling, so that every view can render smooth images.
+
+**Acceptance criteria**
+
+- Two pixels per cell, true-colour, 2×2 supersampling, overlay text that keeps
+  the underlying pixel colour.
+- Rendering the 100×36 window takes less than 8 ms in release builds
+  (benchmarked with `criterion`).
+
+### APS-52 · [Story] Procedural lunar terrain in perspective
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-50 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `rendering`, `terrain` |
+| Depends on | APS-51, APS-44 |
+
+**User story:** As a commander, I want to see the surface and its craters move
+as I descend, so that I can pick a landing site visually.
+
+**Acceptance criteria**
+
+- Terrain is shared with the radar model and rendered from the LM attitude and
+  position, with the horizon dip computed from altitude.
+- Crater shading follows the actual sun elevation and azimuth; aliasing is
+  controlled according to the pixel footprint.
+- A "West crater"-like boulder field exists near the nominal landing site.
+
+### APS-53 · [Story] LPD reticle and window geometry
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-50 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `rendering`, `lpd` |
+| Depends on | APS-52, APS-35 |
+
+**User story:** As a commander, I want the LPD scale on the window to match the
+angle shown on the DSKY, so that I can see where the computer is taking me.
+
+**Acceptance criteria**
+
+- The window mask and the graduated scale follow the commander's line of sight.
+- The landing site marker sits at the LPD angle shown in N64, within one
+  graduation.
+
+### APS-54 · [Story] Sky, Earth and lighting
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-50 |
+| Priority | Medium |
+| Story points | 3 |
+| Labels | `rendering` |
+| Depends on | APS-51 |
+
+**User story:** As a player, I want the sky and the Earth in the right place
+when the LM is windows-up, so that the yaw-around is meaningful.
+
+**Acceptance criteria**
+
+- The Earth position and phase are computed for the mission date and site.
+- Stars are shown only when the surface is out of view.
+
+### APS-55 · [Story] Low-altitude effects
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-50 |
+| Priority | Low |
+| Story points | 8 |
+| Labels | `rendering`, `polish` |
+| Depends on | APS-52 |
+
+**User story:** As a commander, I want blowing dust and the LM shadow near the
+ground, so that the final approach is as hard as in reality.
+
+**Acceptance criteria**
+
+- Dust sheets appear below about 100 ft and obscure surface texture
+  proportionally to thrust.
+- The LM shadow is projected on the terrain according to the sun position.
+
+---
+
+## APS-60 · [Epic] Flight instruments
+
+| Field | Value |
+| --- | --- |
+| Release | v0.2 |
+| Priority | Medium |
+| Labels | `instruments` |
+
+### APS-61 · [Story] FDAI attitude indicator
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-60 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `instruments` |
+| Depends on | APS-51, APS-43 |
+
+**User story:** As a commander, I want an FDAI ball with rate and error needles,
+so that I can fly attitude precisely.
+
+**Acceptance criteria**
+
+- The ball shows pitch, roll and yaw from the IMU; rate needles and attitude
+  error needles are displayed.
+- Numeric read-outs accompany the ball.
+
+### APS-62 · [Story] Altitude and altitude-rate tapes
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-60 |
+| Priority | High |
+| Story points | 3 |
+| Labels | `instruments` |
+| Depends on | APS-12, APS-44 |
+
+**User story:** As a commander, I want moving altitude and altitude-rate tapes,
+so that I can follow the descent at a glance.
+
+**Acceptance criteria**
+
+- Tapes scroll smoothly; scales change with altitude; the source (radar or
+  computed) is selectable, as with the real tape meter switch.
+
+### APS-63 · [Story] Cross-pointer horizontal velocity indicator
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-60 |
+| Priority | Medium |
+| Story points | 3 |
+| Labels | `instruments` |
+| Depends on | APS-12, APS-44 |
+
+**User story:** As a commander, I want the cross-pointer to show forward and
+lateral velocity, so that I can null drift before touchdown.
+
+**Acceptance criteria**
+
+- Forward and lateral velocities are shown with low and high scale ranges.
+
+### APS-64 · [Story] Propulsion, caution & warning and event log
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-60 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `instruments`, `caution-warning` |
+| Depends on | APS-42 |
+
+**User story:** As a commander, I want propellant gauges, caution lights and a
+timeline of events, so that I am aware of the vehicle state.
+
+**Acceptance criteria**
+
+- DPS fuel/oxidizer, throttle and RCS A/B gauges; DESCENT QTY low-level light.
+- Every significant event (program change, alarm, light) is logged with its MET.
+
+### APS-65 · [Story] CAPCOM call-outs
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-60 |
+| Priority | Low |
+| Story points | 5 |
+| Labels | `instruments`, `immersion` |
+| Depends on | APS-64 |
+
+**User story:** As a player, I want Mission Control call-outs ("60 seconds",
+"30 seconds", "We're GO on that alarm"), so that the flight feels like the real
+mission.
+
+**Acceptance criteria**
+
+- Call-outs are triggered by simulation state, not by fixed times, and appear
+  in the mission log.
+
+---
+
+## APS-70 · [Epic] Powered descent scenario
+
+| Field | Value |
+| --- | --- |
+| Release | v0.3 |
+| Priority | High |
+| Labels | `scenario` |
+
+### APS-71 · [Story] Mission select screen
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-70 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `scenario`, `tui` |
+| Depends on | APS-12 |
+
+**User story:** As a player, I want to choose a mission phase from a title
+screen, so that I can start where I like.
+
+**Acceptance criteria**
+
+- Matches the mock-up: phase list, briefing, difficulty and duration.
+- Phases not yet implemented are shown as "coming soon" and cannot be launched.
+
+### APS-72 · [Story] Apollo 11 powered descent scenario
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-70 |
+| Priority | Highest |
+| Story points | 8 |
+| Labels | `scenario`, `fidelity` |
+| Depends on | APS-36, APS-45, APS-53 |
+
+**User story:** As a player, I want to fly the Apollo 11 descent from PDI to
+touchdown, so that I can live the real landing.
+
+**Acceptance criteria**
+
+- The initial state matches the Apollo 11 PDI state vector and masses from the
+  sources.
+- With no input, the simplified AGC lands within 1 km of the nominal target.
+- Difficulty options: alarms on/off, landing site boulder field, fuel margin.
+
+### APS-73 · [Story] Flight recorder, replay and debrief
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-70 |
+| Priority | Medium |
+| Story points | 8 |
+| Labels | `scenario`, `analysis` |
+| Depends on | APS-72 |
+
+**User story:** As a player, I want to replay and analyse my flight, so that I
+can compare it with Apollo 11.
+
+**Acceptance criteria**
+
+- Inputs and the seed are recorded; a run can be replayed exactly.
+- The debrief shows altitude/velocity/fuel charts against the Apollo 11 profile,
+  plus a score.
+
+### APS-74 · [Story] Save and resume
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-70 |
+| Priority | Low |
+| Story points | 5 |
+| Labels | `scenario` |
+| Depends on | APS-72 |
+
+**User story:** As a player, I want to save a flight and resume it later, so
+that I can practise a specific phase.
+
+**Acceptance criteria**
+
+- Snapshots capture the full simulation and AGC state; loading restores it
+  exactly.
+
+---
+
+## APS-80 · [Epic] AGC emulation (Luminary099)
+
+| Field | Value |
+| --- | --- |
+| Release | v1.0 |
+| Priority | Medium |
+| Labels | `agc`, `emulator` |
+
+**Goal:** run the original Luminary099 flight software, from the
+[jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11) source, on a Rust
+AGC emulator behind the same `Agc` trait.
+
+### APS-81 · [Spike] Rope build strategy
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `research`, `emulator` |
+| Depends on | APS-7 |
+
+**Goal:** decide how to obtain the Luminary099 core-rope image.
+
+**Acceptance criteria**
+
+- Options compared: assembling with yaYUL (Virtual AGC), writing a Rust
+  assembler, or using the published binaries; licences and reproducibility
+  assessed.
+- The decision is recorded as an ADR, with the checksum of the reference rope.
+
+### APS-82 · [Story] AGC CPU core
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | High |
+| Story points | 13 |
+| Labels | `emulator` |
+| Depends on | APS-81 |
+
+**User story:** As a developer, I want a correct AGC instruction set
+implementation, so that the flight software executes faithfully.
+
+**Acceptance criteria**
+
+- 15-bit words with ones'-complement arithmetic, overflow handling and the
+  16-bit accumulator.
+- All basic and extracode instructions, with memory-cycle-accurate timing.
+- Unit tests cover every instruction, including edge cases (−0, overflow).
+
+### APS-83 · [Story] Memory banking, counters and interrupts
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `emulator` |
+| Depends on | APS-82 |
+
+**User story:** As a developer, I want erasable/fixed memory banking, the
+TIME1–TIME6 counters, counter instructions and interrupts, so that the Executive
+and Waitlist run.
+
+**Acceptance criteria**
+
+- Erasable and fixed banks, superbank switching; counter increments (PINC,
+  MINC, DINC, SHINC…) steal cycles as on the hardware.
+- Interrupt vectors and priorities are implemented, including RUPT locks.
+
+### APS-84 · [Story] I/O channels and DSKY wiring
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `emulator`, `dsky` |
+| Depends on | APS-83, APS-22 |
+
+**User story:** As a player, I want the emulated AGC to drive the same DSKY
+widget, so that the real software can be operated from the keyboard.
+
+**Acceptance criteria**
+
+- Channel 10 relay words update the display model; channel 11/13 drive lights;
+  keystrokes raise KEYRUPT through channel 15.
+- Luminary099 boots, and V35 (lamp test) and V16N36 work interactively.
+
+### APS-85 · [Story] Self-check validation
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | High |
+| Story points | 8 |
+| Labels | `emulator`, `testing` |
+| Depends on | APS-84 |
+
+**User story:** As the maintainer, I want the emulator validated against the
+AGC self-check programs and reference traces, so that its accuracy is proven.
+
+**Acceptance criteria**
+
+- The AGC self-check (SELF-CHECK / Validation suite) runs to completion.
+- Instruction traces match a reference emulator on recorded scenarios.
+
+### APS-86 · [Story] Spacecraft interfaces for the emulator
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | High |
+| Story points | 13 |
+| Labels | `emulator`, `sim` |
+| Depends on | APS-85, APS-42, APS-43, APS-44 |
+
+**User story:** As a developer, I want the emulator connected to the IMU,
+landing radar, engines and RCS of the simulation, so that Luminary099 can fly
+the LM.
+
+**Acceptance criteria**
+
+- CDU angle counters, PIPA counts, radar counters, throttle and gimbal
+  commands, and RCS jet channels are mapped to the simulation.
+- Cycle stealing from the rendezvous radar CDUs can be enabled to reproduce the
+  Apollo 11 alarms.
+
+### APS-87 · [Story] Fly the descent with Luminary099
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | High |
+| Story points | 13 |
+| Labels | `emulator`, `scenario` |
+| Depends on | APS-86, APS-72 |
+
+**User story:** As a player, I want to select "Luminary099" as the computer and
+fly the full descent, so that I am flying with the real flight software.
+
+**Acceptance criteria**
+
+- A setting selects the simplified AGC or the emulator, per scenario.
+- P63 → P64 → P66 → P68 run from the original code, with a successful landing.
+- Program alarms 1201/1202 occur when cycle stealing is enabled.
+
+### APS-88 · [Story] Emulator debugging tools
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-80 |
+| Priority | Low |
+| Story points | 8 |
+| Labels | `emulator`, `tooling` |
+| Depends on | APS-84 |
+
+**User story:** As a developer or enthusiast, I want to inspect the running AGC,
+so that I can understand the flight software.
+
+**Acceptance criteria**
+
+- A debug panel shows registers, the current bank and the source line from the
+  Luminary099 listing; supports breakpoints and single-stepping.
+
+---
+
+## APS-90 · [Epic] Packaging & distribution
+
+| Field | Value |
+| --- | --- |
+| Release | v0.3 |
+| Priority | Medium |
+| Labels | `release` |
+
+### APS-91 · [Story] Publish to crates.io and cargo-binstall
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-90 |
+| Priority | Medium |
+| Story points | 3 |
+| Labels | `release` |
+| Depends on | APS-6 |
+
+**User story:** As a Rust user, I want `cargo install apollosim` and
+`cargo binstall apollosim`, so that I can install it in one command.
+
+**Acceptance criteria**
+
+- Crates are published by the release workflow; binstall metadata points at the
+  GitHub release assets.
+
+### APS-92 · [Story] Homebrew tap and Linux packages
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-90 |
+| Priority | Low |
+| Story points | 5 |
+| Labels | `release` |
+| Depends on | APS-6 |
+
+**User story:** As a macOS or Linux user, I want to install apollosim with my
+package manager, so that updates are easy.
+
+**Acceptance criteria**
+
+- A Homebrew tap formula is updated automatically on release.
+- `.deb` and `.rpm` packages are attached to each release.
+
+### APS-93 · [Story] Demo recordings
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-90 |
+| Priority | Low |
+| Story points | 5 |
+| Labels | `docs`, `marketing` |
+| Depends on | APS-72 |
+
+**User story:** As a visitor, I want an animated demo in the README, so that I
+understand the project in seconds.
+
+**Acceptance criteria**
+
+- A reproducible script (for example VHS or asciinema) records a short landing,
+  regenerated in CI on release.
+
+---
+
+## APS-100 · [Epic] Further mission phases
+
+| Field | Value |
+| --- | --- |
+| Release | Backlog |
+| Priority | Low |
+| Labels | `backlog` |
+
+Candidate stories, to be refined once v1.0 ships:
+
+- **APS-101** CM navigation: sextant and telescope views, star sightings
+  (P52, Comanche055).
+- **APS-102** Lunar ascent (P12) and orbit insertion.
+- **APS-103** Rendezvous and docking (P20, P34–P35).
+- **APS-104** Trans-lunar injection and mid-course corrections.
+- **APS-105** Entry and splashdown (P61–P67).
+- **APS-106** Apollo 12 and Apollo 14 variants (pinpoint landing, abort-switch
+  workaround).

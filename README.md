@@ -7,7 +7,7 @@
 A graphical **terminal** simulator of the Apollo missions, written in Rust, built
 around the **Apollo Guidance Computer (AGC)**.
 
-> **Status:** pre-flight. The project is being bootstrapped; see the roadmap below.
+> **Status:** pre-flight. The project is being bootstrapped; see the [roadmap](docs/roadmap.md).
 
 ## Preview
 
