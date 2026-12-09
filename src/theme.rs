@@ -1,0 +1,195 @@
+//! Colour themes built on the [Catppuccin](https://catppuccin.com) palette.
+//!
+//! The UI never uses raw palette colours directly: it goes through the
+//! semantic roles of [`Theme`] so that the four flavors render consistently.
+
+use catppuccin::{FlavorName, PALETTE};
+use ratatui::style::Color;
+
+/// One of the four Catppuccin flavors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Flavor {
+    Latte,
+    Frappe,
+    Macchiato,
+    #[default]
+    Mocha,
+}
+
+impl Flavor {
+    pub const ALL: [Flavor; 4] = [
+        Flavor::Latte,
+        Flavor::Frappe,
+        Flavor::Macchiato,
+        Flavor::Mocha,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Flavor::Latte => "Latte",
+            Flavor::Frappe => "Frappé",
+            Flavor::Macchiato => "Macchiato",
+            Flavor::Mocha => "Mocha",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Flavor::Latte => "latte",
+            Flavor::Frappe => "frappe",
+            Flavor::Macchiato => "macchiato",
+            Flavor::Mocha => "mocha",
+        }
+    }
+
+    pub fn next(self) -> Flavor {
+        let i = Flavor::ALL.iter().position(|f| *f == self).unwrap_or(0);
+        Flavor::ALL[(i + 1) % Flavor::ALL.len()]
+    }
+
+    fn catppuccin(self) -> FlavorName {
+        match self {
+            Flavor::Latte => FlavorName::Latte,
+            Flavor::Frappe => FlavorName::Frappe,
+            Flavor::Macchiato => FlavorName::Macchiato,
+            Flavor::Mocha => FlavorName::Mocha,
+        }
+    }
+}
+
+/// Semantic colours used by every widget.
+#[derive(Clone, Copy, Debug)]
+pub struct Theme {
+    pub flavor: Flavor,
+    pub dark: bool,
+    // Surfaces, from the deepest to the most raised.
+    pub crust: Color,
+    pub mantle: Color,
+    pub base: Color,
+    pub surface0: Color,
+    pub surface1: Color,
+    pub surface2: Color,
+    pub overlay0: Color,
+    pub overlay1: Color,
+    // Text.
+    pub subtext0: Color,
+    pub subtext1: Color,
+    pub text: Color,
+    // Accents.
+    pub rosewater: Color,
+    pub flamingo: Color,
+    pub pink: Color,
+    pub mauve: Color,
+    pub red: Color,
+    pub maroon: Color,
+    pub peach: Color,
+    pub yellow: Color,
+    pub green: Color,
+    pub teal: Color,
+    pub sky: Color,
+    pub sapphire: Color,
+    pub blue: Color,
+    pub lavender: Color,
+}
+
+impl Theme {
+    pub fn new(flavor: Flavor) -> Self {
+        let f = match flavor.catppuccin() {
+            FlavorName::Latte => &PALETTE.latte,
+            FlavorName::Frappe => &PALETTE.frappe,
+            FlavorName::Macchiato => &PALETTE.macchiato,
+            FlavorName::Mocha => &PALETTE.mocha,
+        };
+        let c = |color: catppuccin::Color| Color::Rgb(color.rgb.r, color.rgb.g, color.rgb.b);
+        let p = &f.colors;
+        Theme {
+            flavor,
+            dark: f.dark,
+            crust: c(p.crust),
+            mantle: c(p.mantle),
+            base: c(p.base),
+            surface0: c(p.surface0),
+            surface1: c(p.surface1),
+            surface2: c(p.surface2),
+            overlay0: c(p.overlay0),
+            overlay1: c(p.overlay1),
+            subtext0: c(p.subtext0),
+            subtext1: c(p.subtext1),
+            text: c(p.text),
+            rosewater: c(p.rosewater),
+            flamingo: c(p.flamingo),
+            pink: c(p.pink),
+            mauve: c(p.mauve),
+            red: c(p.red),
+            maroon: c(p.maroon),
+            peach: c(p.peach),
+            yellow: c(p.yellow),
+            green: c(p.green),
+            teal: c(p.teal),
+            sky: c(p.sky),
+            sapphire: c(p.sapphire),
+            blue: c(p.blue),
+            lavender: c(p.lavender),
+        }
+    }
+
+    /// The darkest ink of the flavor: deep space, shadows.
+    pub fn void(&self) -> Color {
+        if self.dark { self.crust } else { self.text }
+    }
+
+    /// The brightest ink of the flavor: sunlit regolith, white lights.
+    pub fn glow(&self) -> Color {
+        if self.dark { self.text } else { self.base }
+    }
+
+    /// Ramp from [`Theme::void`] (0.0) to [`Theme::glow`] (1.0).
+    pub fn shade(&self, v: f64) -> Color {
+        mix(self.void(), self.glow(), v)
+    }
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Theme::new(Flavor::default())
+    }
+}
+
+/// Linear blend between two RGB colours (`t` in `0.0..=1.0`).
+pub fn mix(a: Color, b: Color, t: f64) -> Color {
+    let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (a, b) else {
+        return a;
+    };
+    let t = t.clamp(0.0, 1.0);
+    let l = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t).round() as u8;
+    Color::Rgb(l(ar, br), l(ag, bg), l(ab, bb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_flavor_builds() {
+        for flavor in Flavor::ALL {
+            let theme = Theme::new(flavor);
+            assert_eq!(theme.dark, flavor != Flavor::Latte);
+        }
+    }
+
+    #[test]
+    fn shade_spans_void_to_glow() {
+        let theme = Theme::default();
+        assert_eq!(theme.shade(0.0), theme.void());
+        assert_eq!(theme.shade(1.0), theme.glow());
+    }
+
+    #[test]
+    fn next_cycles_through_all_flavors() {
+        let mut f = Flavor::Latte;
+        for _ in 0..4 {
+            f = f.next();
+        }
+        assert_eq!(f, Flavor::Latte);
+    }
+}

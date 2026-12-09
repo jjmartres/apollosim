@@ -14,11 +14,21 @@ around the **Apollo Guidance Computer (AGC)**.
 > Mock-ups of the target interface, rendered by `cargo run --example mockup`
 > (regenerate the images with `scripts/screenshots.sh`).
 
-![Powered descent, P64 approach with the Landing Point Designator](assets/screenshots/02-descent-p64.png)
+![Powered descent, P64 approach with the Landing Point Designator](assets/screenshots/descent-p64-mocha.png)
 
-| Mission select | 1202 program alarm |
+| Mission select | 1202 program alarm during P63 |
 | --- | --- |
-| ![Mission select](assets/screenshots/01-mission-select.png) | ![1202 alarm during P63](assets/screenshots/03-alarm-1202.png) |
+| ![Mission select](assets/screenshots/mission-select-mocha.png) | ![1202 alarm](assets/screenshots/alarm-1202-mocha.png) |
+
+### Themes
+
+The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — press `t` to switch.
+
+| Latte | Frappé |
+| --- | --- |
+| ![Latte](assets/screenshots/descent-p64-latte.png) | ![Frappé](assets/screenshots/descent-p64-frappe.png) |
+| **Macchiato** | **Mocha** |
+| ![Macchiato](assets/screenshots/descent-p64-macchiato.png) | ![Mocha](assets/screenshots/descent-p64-mocha.png) |
 
 ## Vision
 
@@ -43,14 +53,14 @@ From source:
 cargo install --git https://github.com/jjmartres/apollosim
 ```
 
-A terminal with true-color and Unicode braille support is recommended
+A true-color terminal and a [Nerd Font](https://www.nerdfonts.com) are recommended
 (e.g. kitty, WezTerm, Alacritty, Ghostty, Windows Terminal).
 
 ## Development
 
 ```sh
 cargo run                    # launch the simulator
-cargo run --example mockup   # browse the UI mock-ups (←/→, q)
+cargo run --example mockup   # browse the UI mock-ups (←/→ scene, t theme, q)
 cargo test                   # run the test suite
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
@@ -65,6 +75,8 @@ to the GitHub release.
 The AGC source code is the work of the MIT Instrumentation Laboratory, digitised by
 the [Virtual AGC](https://www.ibiblio.org/apollo/) project and published in the
 [chrislgarry/Apollo-11](https://github.com/chrislgarry/Apollo-11) repository.
+
+The colour palette is [Catppuccin](https://github.com/catppuccin/catppuccin) (MIT).
 
 ## License
 

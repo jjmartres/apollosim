@@ -12,6 +12,7 @@ keywords = ["apollo", "agc", "simulator", "tui", "ratatui"]
 categories = ["simulation", "command-line-utilities"]
 
 [dependencies]
+catppuccin = "2.9.1"
 color-eyre = "0.6.5"
 crossterm = "0.29.0"
 ratatui = "0.30.2"

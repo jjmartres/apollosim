@@ -3,12 +3,13 @@
 //! This is the bootstrap binary: it only shows a splash screen until the
 //! simulator itself is built (see the project roadmap).
 
+use apollosim::theme::Theme;
 use color_eyre::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::{
     DefaultTerminal, Frame,
     layout::{Constraint, Layout},
-    style::{Color, Style, Stylize},
+    style::{Style, Stylize},
     text::Line,
     widgets::{Block, BorderType, Paragraph},
 };
@@ -34,18 +35,26 @@ fn run(mut terminal: DefaultTerminal) -> Result<()> {
 }
 
 fn draw(frame: &mut Frame) {
+    let t = Theme::default();
+    let full = frame.area();
+    frame
+        .buffer_mut()
+        .set_style(full, Style::new().bg(t.crust).fg(t.text));
     let [area] = Layout::vertical([Constraint::Length(7)])
         .flex(ratatui::layout::Flex::Center)
         .areas(frame.area());
     let text = vec![
-        Line::from("APOLLOSIM").bold().fg(Color::LightGreen),
+        Line::from("APOLLOSIM").bold().fg(t.mauve),
         Line::from(""),
         Line::from(format!("v{} — pre-flight", env!("CARGO_PKG_VERSION"))),
-        Line::from("Press q to abort the mission").style(Style::new().dim()),
+        Line::from("Press q to abort the mission").fg(t.overlay1),
     ];
-    let splash = Paragraph::new(text)
-        .centered()
-        .block(Block::bordered().border_type(BorderType::Double));
+    let splash = Paragraph::new(text).centered().block(
+        Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(t.surface1))
+            .style(Style::new().bg(t.base)),
+    );
     frame.render_widget(splash, area);
 }
 
