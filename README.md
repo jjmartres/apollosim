@@ -9,6 +9,17 @@ around the **Apollo Guidance Computer (AGC)**.
 
 > **Status:** pre-flight. The project is being bootstrapped; see the roadmap below.
 
+## Preview
+
+> Mock-ups of the target interface, rendered by `cargo run --example mockup`
+> (regenerate the images with `scripts/screenshots.sh`).
+
+![Powered descent, P64 approach with the Landing Point Designator](assets/screenshots/02-descent-p64.png)
+
+| Mission select | 1202 program alarm |
+| --- | --- |
+| ![Mission select](assets/screenshots/01-mission-select.png) | ![1202 alarm during P63](assets/screenshots/03-alarm-1202.png) |
+
 ## Vision
 
 - **DSKY** — a fully interactive Display & Keyboard: seven-segment registers,
@@ -38,8 +49,9 @@ A terminal with true-color and Unicode braille support is recommended
 ## Development
 
 ```sh
-cargo run            # launch the simulator
-cargo test           # run the test suite
+cargo run                    # launch the simulator
+cargo run --example mockup   # browse the UI mock-ups (←/→, q)
+cargo test                   # run the test suite
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```

@@ -10,3 +10,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Project bootstrap: Rust crate, splash screen, CI and release pipelines.
+- UI mock-ups (`examples/mockup.rs`) and their screenshots in `assets/screenshots/`.

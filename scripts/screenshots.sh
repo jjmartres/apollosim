@@ -1,0 +1,16 @@
+#!/bin/sh
+# Regenerates the mock-up screenshots in assets/screenshots/.
+# Requires: google-chrome (headless) and ImageMagick (`magick`).
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cargo run --quiet --manifest-path "$root/Cargo.toml" --example mockup -- --html "$work" >/dev/null
+for html in "$work"/*.html; do
+  name=$(basename "$html" .html)
+  google-chrome --headless=new --disable-gpu --hide-scrollbars \
+    --window-size=1700,1150 --screenshot="$work/$name-raw.png" "file://$html" 2>/dev/null
+  magick "$work/$name-raw.png" -fuzz 2% -trim +repage "$root/assets/screenshots/$name.png"
+  echo "assets/screenshots/$name.png"
+done
