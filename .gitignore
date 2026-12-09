@@ -7,3 +7,9 @@ CLAUDE.md
 .idea/
 .vscode/
 .DS_Store
+
+# spec-kit agent-specific local state (names the AI agent integration)
+.specify/init-options.json
+.specify/integration.json
+.specify/integrations/
+.specify/workflows/
