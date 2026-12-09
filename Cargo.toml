@@ -2,7 +2,7 @@
 name = "apollosim"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "A graphical terminal simulator of the Apollo missions, built around the Apollo Guidance Computer"
 authors = ["Jean-Jacques Martrès <jjmartres@gmail.com>"]
 license = "MIT OR Apache-2.0"
