@@ -82,3 +82,5 @@ Phones get "All downloads". The version in the links is the latest `v*` tag, inj
 `scripts/site.sh` assembles the page (CI checks out with `fetch-depth: 0`): no request to the
 GitHub API from the page. Checked: all 10 archive and checksum URLs of v0.1.0-rc.1 answer 200;
 renders with Safari/macOS, Chrome/Windows and Firefox/Linux user agents show the right button.
+After a second review the button moved under the title, with a platform selector, and the
+install section was removed.

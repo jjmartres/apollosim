@@ -199,16 +199,17 @@ behaviour it describes, update:
 - rustdoc on every public item (examples compile as doc tests);
 - user documentation (`README.md`, `docs/`), architecture decisions and historical
   simplifications;
-- the project website (`site/index.html`): the install section when packaging changes, the
-  controls section when keys or flags change, the screens when the screenshots change;
+- the project website (`site/index.html`): the download targets (`site/install.js`) when
+  packaging changes, the controls section when keys or flags change, the screens when the
+  screenshots change;
 - the screenshots (`scripts/screenshots.sh`) when the UI changes.
 
 A story is not done until its documentation is written.
 
 **Website.** The site at <https://jjmartres.github.io/apollosim/> is one hand-written page in
 `site/`: `index.html`, `style.css` (Catppuccin Latte and Mocha), `replay.js` and `timeline.js`
-(the Apollo 11 descent replay), `install.js` (download button for the visitor's system; the
-`@VERSION@` placeholders become the latest release tag when the site is assembled). No generator, no dependency, no third-party script, font or
+(the Apollo 11 descent replay), `install.js` (download button under the title for the visitor's system, with a selector for
+another platform; `@VERSION@` becomes the latest release tag when the site is assembled). No generator, no dependency, no third-party script, font or
 tracker; the page must stay readable without JavaScript. The screenshots are taken from
 `assets/screenshots/` when the site is assembled, and the roadmap, changelog and sources are linked
 on GitHub: edit those files, never a copy. Preview and check locally:
