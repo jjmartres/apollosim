@@ -257,8 +257,9 @@ git fetch --prune
 Versions follow [Semantic Versioning](https://semver.org).
 
 1. In a pull request, rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`,
-   add a fresh empty `[Unreleased]` section and bump `version` in `[workspace.package]` of the root
-   `Cargo.toml`.
+   add a fresh empty `[Unreleased]` section and bump, in the root `Cargo.toml`, `version` in
+   `[workspace.package]` and the `version` requirement of the internal crates in
+   `[workspace.dependencies]`. Check the result with `scripts/check-release.sh vX.Y.Z`.
 2. Once merged, tag `main` and push the tag:
 
    ```sh
@@ -267,10 +268,24 @@ Versions follow [Semantic Versioning](https://semver.org).
    git push origin vX.Y.Z
    ```
 
-3. The release workflow creates the GitHub release with notes from the changelog and attaches
-   binaries for Linux, macOS and Windows with SHA-256 checksums.
+3. The release workflow:
+   - runs the same pre-flight (tag = `v` + workspace version, changelog section present) and
+     refuses tags on commits that are not on `main`;
+   - creates the GitHub release with the changelog section as notes;
+   - builds the five targets natively (Linux x86_64 and ARM64, macOS Intel and Apple Silicon,
+     Windows x86_64) and attaches each archive with its `.sha256` file;
+   - smoke-tests every published archive on its own platform: download, checksum, extract,
+     `apollosim --version` must print the tag's version.
 
-Pre-releases use a suffix: `vX.Y.Z-rc.N`.
+Pre-releases use a suffix: `vX.Y.Z-rc.N`; they are published as GitHub pre-releases.
+
+If a release run fails, delete the release and the tag, fix through a pull request, then tag
+again:
+
+```sh
+gh release delete vX.Y.Z --cleanup-tag --yes
+git tag -d vX.Y.Z
+```
 
 ## 14. License
 

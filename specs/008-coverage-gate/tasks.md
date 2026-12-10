@@ -54,7 +54,7 @@ before any new test is written.
 - [X] T015 [P] Tick T016 in specs/101-vuln-scanning/tasks.md (settings applied 2026-12-10)
 - [X] T016 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, scripts/check-layering.sh, YAML validity, pin lint (APS-101 quickstart §3)
 - [X] T017 Commit, push, open the PR, wait for green CI and check the job summary and artifact (quickstart §7)
-- [ ] T018 After the user merges: check the `badges` branch and README badge, run scripts/protect-main.sh (quickstart §8)
+- [X] T018 After the user merges: check the `badges` branch and README badge, run scripts/protect-main.sh (quickstart §8)
 
 ## Dependencies & Execution Order
 
