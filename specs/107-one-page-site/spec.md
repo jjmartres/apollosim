@@ -110,6 +110,10 @@ deploys on main and release tags.
 - **FR-008**: No third-party scripts, fonts, trackers or analytics.
 - **FR-009**: Sections: about, screenshots, install, controls today, links (roadmap, changelog,
   sources, contributing, releases).
+- **FR-009a**: The install section MUST offer one download button for the visitor's detected
+  system (latest release archive and its checksum), three short steps, the other platforms one
+  click away, and the details (checksum commands, CLI, source build) folded; without JavaScript or
+  on a phone it links to all downloads. (Added after review: "as simple and intuitive as possible".)
 - **FR-010**: The documentation-book site and its generated pages are removed; the Site check and
   Pages deployment keep working on the new page.
 - **FR-011**: CONTRIBUTING, README, CHANGELOG and the roadmap (APS-107 entry) are updated; APS-9
