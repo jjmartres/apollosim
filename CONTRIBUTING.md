@@ -208,8 +208,9 @@ A story is not done until its documentation is written.
 
 **Website.** The site at <https://jjmartres.github.io/apollosim/> is one hand-written page in
 `site/`: `index.html`, `style.css` (Catppuccin Latte and Mocha), `replay.js` and `timeline.js`
-(the Apollo 11 descent replay), `install.js` (download button under the title for the visitor's system, with a selector for
-another platform; `@VERSION@` becomes the latest release tag when the site is assembled). No generator, no dependency, no third-party script, font or
+(the Apollo 11 descent replay), `install.js` (download button under the title for the visitor's system, "Other platforms"
+leading to the release page; `@VERSION@` becomes the latest release tag when the site is
+assembled) and `fonts/` (Jost and JetBrains Mono, OFL, served with the page). No generator, no dependency, no third-party script, font service or
 tracker; the page must stay readable without JavaScript. The screenshots are taken from
 `assets/screenshots/` when the site is assembled, and the roadmap, changelog and sources are linked
 on GitHub: edit those files, never a copy. Preview and check locally:

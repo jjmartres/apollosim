@@ -28,9 +28,11 @@ assemble() {
     exit 1
   fi
   rm -rf "$out"
-  mkdir -p "$out/screenshots"
+  mkdir -p "$out/screenshots" "$out/fonts"
   cp site/*.html site/*.css site/*.js "$out/"
+  cp site/fonts/*.woff2 site/fonts/*.txt "$out/fonts/"
   sed -i.bak "s/@VERSION@/$version/g" "$out/index.html" && rm "$out/index.html.bak"
+  if grep -q "@VERSION@" "$out/index.html"; then echo "error: @VERSION@ left in the page" >&2; exit 1; fi
   # The page shows the light (Latte) and dark (Mocha) flavors.
   cp assets/screenshots/*-latte.png assets/screenshots/*-mocha.png "$out/screenshots/"
 }
