@@ -1,0 +1,63 @@
+name: Bug
+description: Report something that does not work as expected.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Scenario, seed if any, and the keys pressed.
+      placeholder: |
+        1. Start the powered descent scenario
+        2. Press …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: Cite the historical source if the bug concerns fidelity.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: apollosim version
+      description: Output of `apollosim --version`, or the commit hash.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, macOS, Windows]
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal and font
+      placeholder: WezTerm 2026.x, JetBrainsMono Nerd Font
+    validations:
+      required: true
+  - type: dropdown
+    id: flavor
+    attributes:
+      label: Theme flavor
+      options: [Latte, Frappé, Macchiato, Mocha]
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshot
+      render: text
+    validations:
+      required: false

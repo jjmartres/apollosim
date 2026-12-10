@@ -7,7 +7,8 @@
 A graphical **terminal** simulator of the Apollo missions, written in Rust, built
 around the **Apollo Guidance Computer (AGC)**.
 
-> **Status:** pre-flight. The project is being bootstrapped; see the [roadmap](docs/roadmap.md).
+> **Status:** pre-flight. The project is being bootstrapped; see the [roadmap](docs/roadmap.md)
+> and the [contribution guide](CONTRIBUTING.md).
 
 ## Preview
 
@@ -69,6 +70,13 @@ cargo fmt --check
 Releases are produced by pushing a `vX.Y.Z` tag; the release workflow builds
 binaries for every supported target and attaches them, with SHA-256 checksums,
 to the GitHub release.
+
+## Contributing
+
+Contributions are welcome. Read the [contribution guide](CONTRIBUTING.md) — one roadmap story per
+branch and worktree, spec-driven with [spec-kit](https://github.com/github/spec-kit) — and pick a
+story from the [roadmap](docs/roadmap.md). Every change follows the project
+[constitution](.specify/memory/constitution.md).
 
 ## Credits
 
