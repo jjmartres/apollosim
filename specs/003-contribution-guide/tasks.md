@@ -57,7 +57,7 @@
 
 - [X] T013 Add an `[Unreleased]` entry for the contribution guide and templates in CHANGELOG.md
 - [X] T014 Run quickstart.md checks 1–5 and fix any failure
-- [ ] T015 Commit, push branch `aps-3-contributing` and open the pull request (quickstart check 6)
+- [X] T015 Commit, push branch `aps-3-contributing` and open the pull request (quickstart check 6)
 
 ## Dependencies & Execution Order
 
