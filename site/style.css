@@ -686,7 +686,9 @@ header.top nav a:hover {
 
 .fallback img,
 .shots img {
+  /* height: auto keeps the aspect ratio; the width/height attributes only reserve the space. */
   width: 100%;
+  height: auto;
   border: 1px solid var(--surface1);
   border-radius: 10px;
 }
