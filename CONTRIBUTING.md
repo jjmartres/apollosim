@@ -67,6 +67,10 @@ commands from the worktree root with your coding agent:
 The spec folder is numbered after the story: APS-12 → `specs/012-<slug>`. Ask for it explicitly
 when specifying (spec-kit's feature script accepts `--number 12 --short-name <slug>`).
 
+Specs and code that model historical behaviour cite their primary sources with the identifiers of
+[`docs/sources.md`](docs/sources.md#citing-sources), e.g. `[SRC-01 THE_LUNAR_LANDING.agc:120]` or
+`[SRC-06 GET 102:38:22]`; a missing source is added there first.
+
 The plan's **Constitution Check** must pass; any justified exception goes in its *Complexity
 Tracking* table.
 

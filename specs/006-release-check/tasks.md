@@ -50,7 +50,7 @@ tag, pushed after merge.
 - [X] T011 [P] Tick T018 in specs/008-coverage-gate/tasks.md (badge and protection verified 2026-12-10)
 - [X] T012 Run fmt, clippy, tests, layering, `scripts/coverage.sh` (> 90%), YAML validity and pin lint
 - [X] T013 Commit, push, open the PR and wait for green CI
-- [ ] T014 After the user merges: push tag `v0.1.0-rc.1`, watch the Release run, check quickstart §5
+- [X] T014 After the user merges: push tag `v0.1.0-rc.1`, watch the Release run, check quickstart §5
 
 ## Dependencies & Execution Order
 
