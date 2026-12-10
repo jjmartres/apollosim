@@ -29,7 +29,7 @@ on its own branch, and governed by the project constitution (APS-2).
 
 | Key | Epic | Release | Points |
 | --- | --- | --- | --- |
-| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 27 |
+| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 32 |
 | [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 29 |
 | [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
 | [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 42 |
@@ -299,6 +299,35 @@ issues surface in GitHub's Security tab and get patched without manual watch.
 - Dependabot vulnerability alerts and automated security fixes are enabled by
   `scripts/repo-security.sh`; version updates are grouped (minor/patch), prefixed
   `build(deps)`/`ci(deps)` and labelled `dependencies`.
+
+### APS-107 · [Story] One-page website with an animated descent replay
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `docs`, `website` |
+| Depends on | APS-9 |
+
+> Follow-up of APS-9, after the maintainer's review: the documentation-book site is replaced by a
+> single page focused on the simulation. Keys APS-101…APS-106 are taken (APS-101 by the security
+> story, APS-102…APS-106 by the APS-100 candidates), so this story takes APS-107.
+
+**User story:** As a visitor, I want a single, fluid page that shows the simulation itself, so
+that I understand apollosim in seconds and find how to install it without leaving the page.
+
+**Acceptance criteria**
+
+- One hand-written HTML page (no generator, no third-party script, font or tracker), light/dark
+  toggle (Catppuccin Latte/Mocha) following the system by default and remembered.
+- Centrepiece: an animated replay of the Apollo 11 powered descent in a simulated terminal
+  (mission clock, DSKY, altitude/rate/fuel, 1202/1201 alarms, P63→P64→P66, mission log), every
+  time and quote from the Lunar Surface Journal or the mission report, labelled as a mock-up;
+  play/pause, restart, speed; reduced motion honoured.
+- Short sections: about, screenshots, install, today's controls; roadmap, changelog, sources and
+  contribution guide linked on GitHub. Readable without JavaScript.
+- The `Site` check (assembly + internal link check) and the GitHub Pages deployment keep working.
 
 ---
 

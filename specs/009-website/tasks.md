@@ -62,7 +62,7 @@ before the content is written; the generated-page and theme checks of quickstart
 - [X] T015 [P] Rewrite CONTRIBUTING.md §8: local preview (`scripts/site.sh serve`), check, same-PR rule; replace "once it exists (APS-9)"; list `site.yml` in the CI section and `enable-pages.sh` with the repository scripts
 - [X] T016 Run quickstart §1–§6 locally; verify the pin lint on all workflows
 - [X] T017 Commit, push, open the PR, wait for green CI (Site included)
-- [ ] T018 Run `scripts/enable-pages.sh` just before merging (the merge's push deploys); after merge check the deploy and the published URL, run `scripts/protect-main.sh` (11 checks) — ticked in the next story's PR
+- [X] T018 Run `scripts/enable-pages.sh` just before merging (the merge's push deploys); after merge check the deploy and the published URL, run `scripts/protect-main.sh` (11 checks) — ticked in the next story's PR
 
 ## Dependencies & Execution Order
 

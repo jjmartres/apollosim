@@ -10,7 +10,8 @@
 A graphical **terminal** simulator of the Apollo missions, written in Rust, built
 around the **Apollo Guidance Computer (AGC)**.
 
-> **Status:** pre-flight. The project is being bootstrapped; see the [website](https://jjmartres.github.io/apollosim/),
+> **Status:** pre-flight. The project is being bootstrapped; watch the Apollo 11 descent replay on
+> the [website](https://jjmartres.github.io/apollosim/), and see
 > the [roadmap](docs/roadmap.md) and the [contribution guide](CONTRIBUTING.md).
 
 ## Preview

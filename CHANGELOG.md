@@ -12,11 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Historical source inventory (`docs/sources.md`): 24 primary sources with verified links, rights,
   usage and dependent epics, an epic matrix, known gaps and the `[SRC-nn location]` citation
   convention, referenced from CONTRIBUTING and the pull request template.
-- Project website (<https://jjmartres.github.io/apollosim/>), built with mdBook from `site/` in
-  the four Catppuccin flavors: home page with the screenshots, install guide, user guide, and the
-  roadmap, changelog and historical sources generated from the repository files. The `Site` check
-  builds it and verifies its links on every pull request; pushes to `main` and release tags deploy
-  it to GitHub Pages.
+- Project website (<https://jjmartres.github.io/apollosim/>): one page in Catppuccin Latte or
+  Mocha (system preference, toggle remembered) whose centrepiece is an animated replay of the
+  Apollo 11 powered descent — mission clock, DSKY, gauges, 1202/1201 alarms, P63 to P66 and the
+  crew and CAPCOM callouts, every time and quote from the Lunar Surface Journal — followed by the
+  screens, install guide and today's controls. The `Site` check assembles it and verifies its links
+  on every pull request; pushes to `main` and release tags deploy it to GitHub Pages.
 
 ## [0.1.0-rc.1] - 2026-12-10
 

@@ -190,25 +190,30 @@ behaviour it describes, update:
 - rustdoc on every public item (examples compile as doc tests);
 - user documentation (`README.md`, `docs/`), architecture decisions and historical
   simplifications;
-- the project website (`site/`): the user guide when controls or features change, the install
-  page when packaging changes, the home page when the screenshots change;
+- the project website (`site/index.html`): the install section when packaging changes, the
+  controls section when keys or flags change, the screens when the screenshots change;
 - the screenshots (`scripts/screenshots.sh`) when the UI changes.
 
 A story is not done until its documentation is written.
 
-**Website.** The site at <https://jjmartres.github.io/apollosim/> is built with
-[mdBook](https://rust-lang.github.io/mdBook/) **0.5.4** from `site/` (theme notes in
-[`site/theme/README.md`](site/theme/README.md)). Its Roadmap, Changelog and Historical sources
-pages are generated from `docs/roadmap.md`, `CHANGELOG.md` and `docs/sources.md`, and its images
-come from `assets/screenshots/`: edit those files, never a copy. Preview and check locally:
+**Website.** The site at <https://jjmartres.github.io/apollosim/> is one hand-written page in
+`site/`: `index.html`, `style.css` (Catppuccin Latte and Mocha), `replay.js` and `timeline.js`
+(the Apollo 11 descent replay). No generator, no dependency, no third-party script, font or
+tracker; the page must stay readable without JavaScript. The screenshots are taken from
+`assets/screenshots/` when the site is assembled, and the roadmap, changelog and sources are linked
+on GitHub: edit those files, never a copy. Preview and check locally:
 
 ```sh
-brew install mdbook lychee     # or: cargo install mdbook --version 0.5.4 --locked; cargo install lychee --locked
-scripts/site.sh serve          # live preview; re-run to refresh the generated pages
-scripts/site.sh                # build + internal link and anchor check, as the Site CI job does
+brew install lychee            # or: cargo install lychee --locked
+scripts/site.sh serve          # http://localhost:8000 (re-run after edits); ?t=102:42:19 opens the replay at that GET
+scripts/site.sh                # assemble + internal link and anchor check, as the Site CI job does
 ```
 
-The `Site` job (`.github/workflows/site.yml`) builds and checks the site on every pull request
+The replay follows constitution principle I: every event in `site/timeline.js` quotes the Apollo
+Lunar Surface Journal or the mission report verbatim at its GET. After editing it, run
+`scripts/check-timeline.py` (needs the network) to audit each quote against the Journal.
+
+The `Site` job (`.github/workflows/site.yml`) assembles and checks the site on every pull request
 and is required on `main`; external links are checked weekly. Pushes to `main` and release tags
 deploy the site to GitHub Pages; pull requests never do. Pages itself is set up once by
 [`scripts/enable-pages.sh`](scripts/enable-pages.sh).

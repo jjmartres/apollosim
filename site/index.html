@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>apollosim — fly the Apollo missions from your terminal</title>
+  <meta name="description" content="A terminal simulator of the Apollo missions built around the Apollo Guidance Computer. Watch the Apollo 11 powered descent replayed from the historical record.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23cba6f7'/%3E%3Ccircle cx='11' cy='12' r='3' fill='%23b4befe'/%3E%3Ccircle cx='20' cy='19' r='4' fill='%23b4befe'/%3E%3C/svg%3E">
+  <script>
+    // Before the first paint, so the page never flashes the wrong theme.
+    (function () {
+      var theme = null;
+      try { theme = localStorage.getItem("apollosim-theme"); } catch (e) {}
+      if (theme !== "light" && theme !== "dark") {
+        theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#about">Skip to content</a>
+
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="#replay">apollo<span>sim</span></a>
+      <nav aria-label="Sections">
+        <a href="#replay">Replay</a>
+        <a href="#about">About</a>
+        <a href="#screens">Screens</a>
+        <a href="#install">Install</a>
+        <a href="#controls">Controls</a>
+        <a href="#learn">Learn more</a>
+        <a href="https://github.com/jjmartres/apollosim">GitHub</a>
+      </nav>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false" aria-label="Switch theme" hidden>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="replay" class="wrap" aria-labelledby="hero-title">
+      <div class="hero">
+        <h1 id="hero-title">Land on the Moon <em>from your terminal</em></h1>
+        <p>A terminal simulator of the Apollo missions, built around the Apollo Guidance Computer.
+          Below: Apollo&nbsp;11's powered descent, replayed from the historical record.</p>
+      </div>
+
+      <figure id="fallback" class="fallback">
+        <img class="shot-light" src="screenshots/descent-p64-latte.png" width="1468" height="1007" alt="The apollosim descent screen in the P64 approach phase: landing point designator view, DSKY and instruments">
+        <img class="shot-dark" src="screenshots/descent-p64-mocha.png" width="1468" height="1007" alt="The apollosim descent screen in the P64 approach phase: landing point designator view, DSKY and instruments">
+      </figure>
+
+      <div id="term" class="term mono" tabindex="0" hidden aria-label="Replay of the Apollo 11 powered descent (mock-up). Space to play or pause.">
+        <div class="term-bar"><i></i><i></i><i></i><span class="title">apollosim — Apollo 11 · LM-5 Eagle · powered descent</span><span class="tag">mock-up</span></div>
+        <div class="statusline">
+          <span class="pill" id="prog-pill">P--</span>
+          <span class="pill phase" id="phase">IGNITION</span>
+          <span>Sea of Tranquility</span>
+          <span class="get" id="get" aria-live="off">GET 102:32:55</span>
+        </div>
+        <div class="grid">
+          <div class="panel">
+            <div class="label">Flight</div>
+            <div class="flight">
+              <div class="altbar" aria-hidden="true">
+                <div class="fill" id="alt-fill"></div>
+                <span class="scale" style="top: 0.2rem">50k</span>
+                <span class="scale" style="top: 40%">1k</span>
+                <span class="scale" style="bottom: 0.2rem">0</span>
+                <span class="lm" id="alt-lm">◆</span>
+              </div>
+              <div>
+                <div class="readouts">
+                  <div class="ro"><span class="k">Altitude</span><span class="v" id="v-alt">--</span><span class="u">ft</span></div>
+                  <div class="ro"><span class="k">Altitude rate</span><span class="v" id="v-hdot">--</span><span class="u">ft/s</span></div>
+                  <div class="ro"><span class="k">Forward velocity</span><span class="v" id="v-fwd">--</span><span class="u">ft/s</span></div>
+                  <div class="ro"><span class="k">Descent fuel</span><span class="v" id="v-fuel">--</span><span class="u">%</span></div>
+                  <div class="ro"><span class="k">Throttle</span><span class="v" id="v-throttle">OFF</span></div>
+                  <div class="ro"><span class="k">LPD angle</span><span class="v" id="v-lpd">--</span><span class="u">°</span></div>
+                  <div class="ro"><span class="k">To Bingo call</span><span class="v" id="v-bingo">--</span><span class="u">s</span></div>
+                </div>
+                <div class="cautions">
+                  <span class="lamp red" id="c-alarm">ALARM</span>
+                  <span class="lamp" id="c-qty">DES QTY</span>
+                  <span class="lamp blue" id="c-contact">CONTACT</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="label">DSKY · LGC</div>
+            <div class="dsky">
+              <div class="lamps" id="dsky-lamps"></div>
+              <div class="el">
+                <div class="row">
+                  <div class="cell"><span class="cap off" id="d-acty">COMP ACTY</span></div>
+                  <div class="cell"><span class="cap">PROG</span><span class="dig" id="d-prog">  </span></div>
+                </div>
+                <div class="row">
+                  <div class="cell"><span class="cap">VERB</span><span class="dig" id="d-verb">  </span></div>
+                  <div class="cell"><span class="cap">NOUN</span><span class="dig" id="d-noun">  </span></div>
+                </div>
+                <span class="reg" id="d-r1">      </span>
+                <span class="reg" id="d-r2">      </span>
+                <span class="reg" id="d-r3">      </span>
+              </div>
+            </div>
+          </div>
+          <div class="panel log">
+            <div class="label">Mission log · air-to-ground and onboard</div>
+            <ol id="log" aria-live="polite"></ol>
+          </div>
+        </div>
+      </div>
+
+      <div id="replay-controls" class="controls" hidden>
+        <button id="play" class="primary" type="button">Play</button>
+        <button id="restart" type="button">Restart</button>
+        <fieldset class="speeds">
+          <legend>Replay speed</legend>
+          <input type="radio" name="speed" id="speed-1" value="1"><label for="speed-1">1×</label>
+          <input type="radio" name="speed" id="speed-4" value="4" checked><label for="speed-4">4×</label>
+          <input type="radio" name="speed" id="speed-16" value="16"><label for="speed-16">16×</label>
+        </fieldset>
+        <input id="seek" class="seek" type="range" min="0" max="800" step="1" value="0" aria-label="Replay position">
+      </div>
+      <p class="note">A <strong>mock-up</strong> of the interface apollosim is building, not the
+        simulator running. Every time and quote comes from the
+        <a href="https://www.apollojournals.org/alsj/a11/a11.landing.html">Apollo Lunar Surface Journal</a>
+        [SRC-06]; the switch to P66 at 102:43:22 is from the Apollo&nbsp;11 Mission Report, Table 5-I
+        [SRC-08]. Altitude, altitude rate and forward velocity are interpolated between the values
+        the crew called out; fuel and LPD angle show only what was called out. DSKY nouns as defined
+        in Luminary099 [SRC-05]. See the <a href="https://github.com/jjmartres/apollosim/blob/main/docs/sources.md">historical sources</a>.</p>
+    </section>
+
+    <section id="about" class="block wrap">
+      <h2>What it is</h2>
+      <div class="cols">
+        <div class="card">
+          <h3>The real flight software</h3>
+          <p>The goal: run the original Apollo&nbsp;11 programs — Luminary099 for the Lunar Module,
+            Comanche055 for the Command Module — in an emulated Apollo Guidance Computer.</p>
+        </div>
+        <div class="card">
+          <h3>A DSKY you key yourself</h3>
+          <p>Talk to the computer the way the crew did: a verb, a noun, Enter. Monitor the
+            descent with V16&nbsp;N68, answer the program alarms.</p>
+        </div>
+        <div class="card">
+          <h3>The descent as flown</h3>
+          <p>P63 braking, P64 approach with the landing point designator, P66 to touchdown,
+            with the 1202 and 1201 alarms of July 1969.</p>
+        </div>
+        <div class="card">
+          <h3>In any terminal</h3>
+          <p>One executable for Linux, macOS and Windows, in the four Catppuccin flavors. Built in
+            Rust, every behaviour traced to the historical record.</p>
+        </div>
+      </div>
+      <p class="note"><strong>Status: pre-flight.</strong> The first release candidate installs
+        and opens a splash screen; the simulator is being built epic by epic (see the
+        <a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md">roadmap</a>).</p>
+    </section>
+
+    <section id="screens" class="block wrap">
+      <h2>Screens</h2>
+      <p>Mock-ups of the target interface, rendered from the project's widgets. They follow the
+        theme of this page: Latte in light, Mocha in dark.</p>
+      <div class="shots">
+        <figure>
+          <img class="shot-light" src="screenshots/mission-select-latte.png" loading="lazy" width="1468" height="1007" alt="Mission select screen">
+          <img class="shot-dark" src="screenshots/mission-select-mocha.png" loading="lazy" width="1468" height="1007" alt="Mission select screen">
+          <figcaption>Mission select</figcaption>
+        </figure>
+        <figure>
+          <img class="shot-light" src="screenshots/descent-p64-latte.png" loading="lazy" width="1468" height="1007" alt="Powered descent, P64 approach with the landing point designator">
+          <img class="shot-dark" src="screenshots/descent-p64-mocha.png" loading="lazy" width="1468" height="1007" alt="Powered descent, P64 approach with the landing point designator">
+          <figcaption>P64 approach, landing point designator</figcaption>
+        </figure>
+        <figure>
+          <img class="shot-light" src="screenshots/alarm-1202-latte.png" loading="lazy" width="1468" height="1007" alt="1202 program alarm during P63">
+          <img class="shot-dark" src="screenshots/alarm-1202-mocha.png" loading="lazy" width="1468" height="1007" alt="1202 program alarm during P63">
+          <figcaption>1202 program alarm in P63</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="install" class="block wrap">
+      <h2>Install</h2>
+      <p>One executable, no runtime dependency. Every
+        <a href="https://github.com/jjmartres/apollosim/releases">release</a> ships an archive per
+        platform with a SHA-256 checksum file. Releases are currently pre-releases
+        (<code>0.1.0-rc.n</code>).</p>
+      <table>
+        <thead><tr><th>Platform</th><th>Archive</th></tr></thead>
+        <tbody>
+          <tr><td>Linux x86_64</td><td><code>apollosim-&lt;version&gt;-x86_64-unknown-linux-gnu.tar.gz</code></td></tr>
+          <tr><td>Linux ARM64</td><td><code>apollosim-&lt;version&gt;-aarch64-unknown-linux-gnu.tar.gz</code></td></tr>
+          <tr><td>macOS Apple Silicon</td><td><code>apollosim-&lt;version&gt;-aarch64-apple-darwin.tar.gz</code></td></tr>
+          <tr><td>macOS Intel</td><td><code>apollosim-&lt;version&gt;-x86_64-apple-darwin.tar.gz</code></td></tr>
+          <tr><td>Windows x86_64</td><td><code>apollosim-&lt;version&gt;-x86_64-pc-windows-msvc.zip</code></td></tr>
+        </tbody>
+      </table>
+
+      <details open>
+        <summary>Linux</summary>
+        <pre><code>gh release download v0.1.0-rc.1 --repo jjmartres/apollosim \
+  --pattern 'apollosim-v0.1.0-rc.1-x86_64-unknown-linux-gnu.*'
+sha256sum -c apollosim-v0.1.0-rc.1-x86_64-unknown-linux-gnu.sha256   # must print OK
+tar -xzf apollosim-v0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz
+./apollosim --version</code></pre>
+      </details>
+      <details>
+        <summary>macOS</summary>
+        <pre><code>gh release download v0.1.0-rc.1 --repo jjmartres/apollosim \
+  --pattern 'apollosim-v0.1.0-rc.1-aarch64-apple-darwin.*'
+shasum -a 256 -c apollosim-v0.1.0-rc.1-aarch64-apple-darwin.sha256   # must print OK
+tar -xzf apollosim-v0.1.0-rc.1-aarch64-apple-darwin.tar.gz
+./apollosim --version</code></pre>
+        <p>The binary is not signed: if macOS refuses to open an archive downloaded with a
+          browser, run <code>xattr -d com.apple.quarantine apollosim</code> once.</p>
+      </details>
+      <details>
+        <summary>Windows</summary>
+        <pre><code># PowerShell: compare the hash with the first word of the .sha256 file
+(Get-FileHash apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash
+Get-Content apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc.sha256
+Expand-Archive apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc.zip
+.\apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc\apollosim.exe --version</code></pre>
+        <p>SmartScreen may ask for confirmation (<em>More info → Run anyway</em>).</p>
+      </details>
+      <details>
+        <summary>From source</summary>
+        <pre><code>cargo install --git https://github.com/jjmartres/apollosim --tag v0.1.0-rc.1</code></pre>
+        <p>Rust 1.89 or newer. Drop <code>--tag …</code> to build the development version.</p>
+      </details>
+
+      <h3>Terminal</h3>
+      <ul>
+        <li><strong>True color</strong> (24-bit): kitty, WezTerm, Alacritty, Ghostty, iTerm2, GNOME
+          Terminal, Konsole or Windows Terminal — not macOS Terminal.app.</li>
+        <li>A <a href="https://www.nerdfonts.com">Nerd Font</a> as the terminal font, for the
+          icons.</li>
+        <li>Room to fly: the mock-ups are drawn at 160 × 48 characters; the minimum size comes
+          with the responsive layout (APS-15).</li>
+      </ul>
+    </section>
+
+    <section id="controls" class="block wrap">
+      <h2>Controls</h2>
+      <p>What works in the current release:</p>
+      <table>
+        <thead><tr><th>Input</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>apollosim</code></td><td>Open the simulator (splash screen for now)</td></tr>
+          <tr><td><code>apollosim --version</code>, <code>-V</code></td><td>Print the version</td></tr>
+          <tr><td><code>apollosim --help</code>, <code>-h</code></td><td>Print usage; any other argument is rejected (exit status 2)</td></tr>
+          <tr><td><kbd>q</kbd> or <kbd>Esc</kbd></td><td>Quit</td></tr>
+        </tbody>
+      </table>
+      <h3>Coming next</h3>
+      <table>
+        <thead><tr><th>Feature</th><th>Epic</th></tr></thead>
+        <tbody>
+          <tr><td>Theme switching, help overlay, settings</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-10--epic-tui-shell--design-system">APS-10</a></td></tr>
+          <tr><td>DSKY keyboard and display</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-20--epic-dsky">APS-20</a></td></tr>
+          <tr><td>Guidance programs P63, P64, P66</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-30--epic-simplified-lunar-guidance-computer">APS-30</a></td></tr>
+          <tr><td>Lunar Module flight dynamics</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-40--epic-lm-flight-dynamics">APS-40</a></td></tr>
+          <tr><td>Out-the-window view and landing point designator</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-50--epic-out-the-window-view">APS-50</a></td></tr>
+          <tr><td>Flight instruments</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-60--epic-flight-instruments">APS-60</a></td></tr>
+          <tr><td>The Apollo 11 powered descent, flyable</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-70--epic-powered-descent-scenario">APS-70</a></td></tr>
+          <tr><td>Luminary099 on an emulated AGC</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-80--epic-agc-emulation-luminary099">APS-80</a></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="learn" class="block wrap">
+      <h2>Learn more</h2>
+      <div class="links">
+        <a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md"><strong>Roadmap</strong>Epics and stories, from the TUI shell to the AGC emulation.</a>
+        <a href="https://github.com/jjmartres/apollosim/blob/main/CHANGELOG.md"><strong>Changelog</strong>What changed in each release.</a>
+        <a href="https://github.com/jjmartres/apollosim/blob/main/docs/sources.md"><strong>Historical sources</strong>The documents every behaviour is traced to.</a>
+        <a href="https://github.com/jjmartres/apollosim/blob/main/CONTRIBUTING.md"><strong>Contributing</strong>Spec-driven workflow, quality gates, conventions.</a>
+        <a href="https://github.com/jjmartres/apollosim/releases"><strong>Releases</strong>Archives and checksums for every platform.</a>
+        <a href="https://github.com/jjmartres/apollosim"><strong>Source code</strong>The Rust workspace on GitHub.</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      apollosim is free software under the MIT or Apache-2.0 licence. Colors:
+      <a href="https://catppuccin.com">Catppuccin</a>. Not affiliated with NASA; Apollo flight
+      software and NASA documents are used as historical sources.
+    </div>
+  </footer>
+
+  <script src="timeline.js"></script>
+  <script src="replay.js"></script>
+</body>
+</html>
