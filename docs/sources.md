@@ -1,0 +1,354 @@
+# Historical sources
+
+apollosim models the Apollo 11 lunar landing from primary sources (constitution principle I,
+*Historical fidelity*). This page lists those sources, what each one is used for, which epics depend
+on it, and what is still missing. Every value, procedure, alarm or display that claims to be
+historical cites one of these entries (see [Citing sources](#citing-sources)).
+
+- **Links checked**: 2026-12-10. Hosts move: the Apollo Lunar Surface Journal and Apollo Flight
+  Journal left `nasa.gov/history/alsj` / `afj` for [apollojournals.org](https://apollojournals.org);
+  the old URLs now land on a generic NASA page. NASA reports also give their NTRS record, an
+  institutional copy that has stayed stable.
+- **Apollo 11 hardware and software**: Lunar Module LM-5 *Eagle*, Luminary 1A (Luminary099) in the
+  LM guidance computer, Command Module CM-107 *Columbia* with Colossus 2A (Comanche055). Each entry
+  states whether it matches Apollo 11 exactly, is the *nearest* available version, or is *later*.
+- **Rights**: stated as each host states them, never upgraded:
+  - **Public domain / public use permitted**: U.S. government work, as declared by the host
+    (NTRS "public use permitted", repository statement).
+  - **Site terms**: the content is copyrighted by its editors; link to it and quote briefly with
+    attribution.
+  - **Unknown**: scans of contractor documents (Grumman, MIT Instrumentation Laboratory) without a
+    rights statement on the hosting page.
+- **Policy**: the project links to sources and quotes short excerpts with attribution; it does not
+  redistribute scans. Secondary sources (books, articles) are context only and are not cited for
+  values.
+
+## Sources
+
+### Flight software
+
+#### SRC-01 · Luminary099 source code (LM, Apollo 11)
+
+- **What**: assembly source of Luminary 1A, revision 099, the LM guidance computer program flown on
+  Apollo 11 ("Assemble revision 001 of AGC program LMY99 by NASA 2021112-061, 16:27 JUL. 14, 1969").
+- **Author**: MIT Instrumentation Laboratory for NASA; transcribed by the Virtual AGC project.
+- **Version**: exact match for Apollo 11.
+- **Link**: <https://github.com/chrislgarry/Apollo-11/tree/master/Luminary099>
+- **Rights**: public domain, per the repository README ("Copyright: Public domain").
+- **Usage**: landing programs P63/P64/P66 (`THE_LUNAR_LANDING.agc`,
+  `LUNAR_LANDING_GUIDANCE_EQUATIONS.agc`), throttle (`THROTTLE_CONTROL_ROUTINES.agc`), radar read-in
+  (`RADAR_LEADIN_ROUTINES.agc`), cross-pointer and tape displays (`LANDING_ANALOG_DISPLAYS.agc`),
+  ignition (`BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`), alarms, executive behaviour.
+- **Epics**: APS-20, APS-30, APS-50, APS-60, APS-70, APS-80.
+
+#### SRC-02 · Comanche055 source code (CM, Apollo 11)
+
+- **What**: assembly source of Colossus 2A, revision 055, the CM guidance computer program flown on
+  Apollo 11 ("2021113-051, 10:28 APR. 1, 1969").
+- **Author**: MIT Instrumentation Laboratory for NASA; transcribed by the Virtual AGC project.
+- **Version**: exact match for Apollo 11.
+- **Link**: <https://github.com/chrislgarry/Apollo-11/tree/master/Comanche055>
+- **Rights**: public domain, per the repository README.
+- **Usage**: CM programs (P52 alignment, rendezvous, entry) for later mission phases.
+- **Epics**: APS-100.
+
+#### SRC-03 · jjmartres/Apollo-11 (project copy of SRC-01 and SRC-02)
+
+- **What**: fork of chrislgarry/Apollo-11 kept by the project so that the exact revision used to
+  build the core rope (APS-80) is pinned.
+- **Link**: <https://github.com/jjmartres/Apollo-11>
+- **Rights**: as SRC-01 / SRC-02.
+- **Usage**: the source the AGC emulator assembles; cite SRC-01/SRC-02 for behaviour, SRC-03 for
+  the build input.
+- **Epics**: APS-80.
+
+#### SRC-04 · Virtual AGC project
+
+- **What**: the reference effort that recovered, transcribed and emulates the Apollo software:
+  annotated listings, scans of the original printouts, the yaAGC emulator and yaDSKY, and a large
+  library of Apollo documents.
+- **Author**: Ron Burkey and contributors.
+- **Links**: home <https://www.ibiblio.org/apollo/>; Luminary page
+  <https://www.ibiblio.org/apollo/Luminary.html>; annotated Luminary099 listing
+  <https://www.ibiblio.org/apollo/listings/Luminary099/>; page scans
+  <https://www.ibiblio.org/apollo/ScansForConversion/Luminary099/>; DSKY
+  <https://www.ibiblio.org/apollo/yaDSKY.html>.
+- **Rights**: per the site, Apollo-era software is "in the public domain, to the best of my
+  non-lawyer understanding"; Virtual AGC's own programs are GPL; newly written documentation is
+  public domain. Hosted document scans carry no individual statement (unknown).
+- **Usage**: checking transcriptions against the scans, assembler and emulator behaviour, DSKY
+  behaviour, document library.
+- **Epics**: APS-20, APS-80.
+
+#### SRC-05 · Luminary099 verb, noun and program lists
+
+- **What**: the DSKY verb list (regular and extended), noun list with scaling and load restrictions,
+  and program list, as written in the flight program itself.
+- **Version**: exact match for Apollo 11.
+- **Links**:
+  <https://github.com/chrislgarry/Apollo-11/blob/master/Luminary099/ASSEMBLY_AND_OPERATION_INFORMATION.agc>
+  (verb list from "VERB LIST FOR LUMINARY", noun list),
+  <https://github.com/chrislgarry/Apollo-11/blob/master/Luminary099/PINBALL_NOUN_TABLES.agc>
+  (noun tables, scale factors),
+  <https://github.com/chrislgarry/Apollo-11/blob/master/Luminary099/EXTENDED_VERBS.agc>;
+  annotated copy
+  <https://www.ibiblio.org/apollo/listings/Luminary099/ASSEMBLY_AND_OPERATION_INFORMATION.agc.html>.
+- **Rights**: as SRC-01.
+- **Usage**: every verb/noun the simulated DSKY accepts, the display format and units of each noun
+  (e.g. V16N68 during the descent), which nouns are load-protected.
+- **Epics**: APS-20, APS-30, APS-80.
+
+### Mission record
+
+#### SRC-06 · Apollo Lunar Surface Journal — Apollo 11, "The First Lunar Landing"
+
+- **What**: corrected air-to-ground transcript of the powered descent and landing, with mission
+  times, commentary and crew debriefing excerpts (e.g. alarm 1202 at GET 102:38:22, LPD use,
+  propellant slosh, low-level light).
+- **Author**: Eric M. Jones (editor) and contributors; NASA transcripts.
+- **Links**: <https://apollojournals.org/alsj/a11/a11.landing.html>; Apollo 11 journal index
+  <https://apollojournals.org/alsj/a11/a11.html>; journal home
+  <https://apollojournals.org/alsj/main.html>.
+- **Rights**: site terms — "Copyright © 1995-2025 by Eric M. Jones. All rights reserved." for the
+  journal; the underlying NASA transcripts are U.S. government work.
+- **Usage**: the descent timeline (events and times), call-outs, crew technique, what the crew saw.
+- **Epics**: APS-30, APS-50, APS-60, APS-70.
+
+#### SRC-07 · Apollo Flight Journal — Apollo 11
+
+- **What**: corrected transcript and commentary of the whole flight, including the undocking, DOI
+  and the lead-up to powered descent.
+- **Author**: W. David Woods and contributors.
+- **Link**: <https://apollojournals.org/afj/ap11fj/index.html>
+- **Rights**: site terms — "protected by copyright… No portion of the Journal may be reproduced…
+  without express permission from the authors". Link only; quote sparingly.
+- **Usage**: events before PDI (initial conditions of the scenario), later mission phases.
+- **Epics**: APS-70, APS-100.
+
+#### SRC-08 · Apollo 11 Mission Report (MSC-00171)
+
+- **What**: NASA Manned Spacecraft Center post-flight report (November 1969): trajectory, LM
+  systems performance, descent propulsion, landing radar, guidance, anomalies, alarms (table 5-I).
+- **Author**: NASA MSC.
+- **Links**: NTRS <https://ntrs.nasa.gov/citations/19700008096>; ALSJ copy
+  <https://apollojournals.org/alsj/a11/a11mr_NoMissingPages_19700008096.pdf>; 1971 reformatted
+  edition <https://apollojournals.org/alsj/a11/a11MIssionReport_1971015566.pdf>.
+- **Rights**: public use permitted (U.S. government work), per NTRS.
+- **Usage**: actual flight values to calibrate against (times, propellant, landing point, alarm
+  times), validation of the descent scenario.
+- **Epics**: APS-30, APS-40, APS-60, APS-70.
+
+#### SRC-09 · Apollo 11 Final Flight Plan
+
+- **What**: the crew's flight plan, 1 July 1969.
+- **Author**: NASA MSC, Flight Planning Branch.
+- **Links**: <https://apollojournals.org/alsj/a11/a11flsp.pdf>; context and the scan of missing
+  pages 3-3 to 3-8 at <https://apollojournals.org/alsj/a11/plans11.html>.
+- **Rights**: NASA document (U.S. government work); hosted by the ALSJ, no item statement.
+- **Usage**: planned timeline and checklists around DOI, PDI and landing.
+- **Epics**: APS-70, APS-100.
+
+### Lunar Module hardware
+
+#### SRC-10 · Apollo Operations Handbook, Lunar Module, Volume I: Subsystems Data (September 1969)
+
+- **What**: Grumman LMA790-3-LM, subsystem descriptions and data: descent propulsion (DPS), reaction
+  control (RCS), landing radar, guidance and control, displays and controls.
+- **Version**: nearest — described by the Internet Archive as "LM 6 and subsequent"; Apollo 11 flew
+  LM-5.
+- **Link**: <https://archive.org/details/apollo-operations-handbook-lunar-module-vol-1-sep-69>
+- **Rights**: unknown (Grumman document produced for NASA; no statement on the item).
+- **Usage**: DPS throttle range and response, RCS thruster layout and thrust, landing radar
+  operating envelope, panel layout and instrument scales.
+- **Epics**: APS-10, APS-20, APS-40, APS-50, APS-60.
+
+#### SRC-11 · Apollo Operations Handbook, Lunar Module, LM 10 and Subsequent, Volume I (April 1971)
+
+- **What**: later full revision of SRC-10 (39 MB), plus ALSJ extracts of section 2.1 (guidance,
+  navigation and control) and 4.4 (G&C reference data, including LGC/DSKY restrictions).
+- **Version**: later (J-mission LM); use only where SRC-10 or SRC-12 is silent, and say so.
+- **Links**: <https://apollojournals.org/alsj/LM10HandbookVol1.pdf>;
+  <https://apollojournals.org/alsj/LMA790-3-LM-2.1.pdf>;
+  <https://apollojournals.org/alsj/LMA790-3-LM-4.4.pdf>; listed on
+  <https://apollojournals.org/alsj/alsj-LMdocs.html>.
+- **Rights**: unknown (Grumman document; hosted by the ALSJ).
+- **Usage**: clearer scans and tables for the same subsystems; DSKY operating restrictions.
+- **Epics**: APS-20, APS-40, APS-60.
+
+#### SRC-12 · Lunar Module Systems Handbook: LM-5 to LM-9 (17 January 1969)
+
+- **What**: NASA document FC027, subsystem schematics for LM-5 to LM-9.
+- **Version**: exact match (covers LM-5).
+- **Link**: <https://apollojournals.org/alsj/LMSysHandbk.pdf>
+- **Rights**: unknown (hosted scan, no statement).
+- **Usage**: LM-5-specific configuration when it differs from SRC-10/SRC-11.
+- **Epics**: APS-40, APS-60.
+
+#### SRC-13 · Apollo Experience Report — Descent Propulsion System (TN D-7143)
+
+- **Author**: NASA MSC.
+- **Link**: NTRS <https://ntrs.nasa.gov/citations/19730011150>
+- **Rights**: public use permitted (U.S. government work), per NTRS.
+- **Usage**: DPS design and flight performance: throttling range, the high-thrust "fixed throttle"
+  region, pressurisation, flight anomalies.
+- **Epics**: APS-40, APS-70.
+
+#### SRC-14 · Apollo Experience Report — Lunar Module Reaction Control System (TN D-6740)
+
+- **Author**: NASA MSC.
+- **Link**: NTRS <https://ntrs.nasa.gov/citations/19720014237>
+- **Rights**: public use permitted (U.S. government work), per NTRS.
+- **Usage**: RCS configuration, thrust, propellant use during descent.
+- **Epics**: APS-40.
+
+#### SRC-15 · Apollo Experience Report — LM Landing Radar and Rendezvous Radar (TN D-6849)
+
+- **Author**: NASA MSC.
+- **Link**: NTRS <https://ntrs.nasa.gov/citations/19720016521>
+- **Rights**: public use permitted (U.S. government work), per NTRS.
+- **Usage**: landing radar acquisition altitude, velocity and range beams, data quality, flight
+  results.
+- **Epics**: APS-30, APS-40, APS-60.
+
+#### SRC-16 · Apollo Experience Report — Lunar Module Display and Control Subsystem (TN D-6722)
+
+- **Author**: Andrew J. Farkas, NASA MSC, March 1972.
+- **Link**: <https://apollojournals.org/alsj/tnD6722LMDisplayControl.pdf>
+- **Rights**: NASA Technical Note (U.S. government work); NTRS record not checked.
+- **Usage**: instruments and indicators of the LM cockpit, their design and behaviour.
+- **Epics**: APS-10, APS-60.
+
+#### SRC-17 · CSM/LM Spacecraft Operational Data Book, Volume 3: Mass Properties (Rev 2, 20 August 1969)
+
+- **What**: NASA SNA-8-D-027(III), mass, centre of gravity and inertia data.
+- **Version**: revision issued after Apollo 11; LM-5 applicability to be checked when used.
+- **Link**: <https://apollojournals.org/alsj/SNA-8-D-027III-Rev2-CsmLmSpacecraftOperationalDataBook-Volume3-MassProperties.pdf>
+- **Rights**: unknown (hosted scan, no statement).
+- **Usage**: LM mass and inertia at powered descent initiation and along the descent.
+- **Epics**: APS-40.
+
+### Guidance, trajectory and landing point designator
+
+#### SRC-18 · Apollo Lunar-Descent Guidance (R-695)
+
+- **What**: Allan R. Klumpp, MIT Charles Stark Draper Laboratory report R-695, June 1971: braking,
+  approach and landing phase guidance, targets, and the landing point designator (LPD) — reticles on
+  the inner and outer window panes and redesignation in P64.
+- **Link**: <https://apollojournals.org/alsj/ApolloDescentGuidnce.pdf>
+- **Rights**: unknown (contractor report for NASA; hosted by the ALSJ). The 1974 journal version
+  (NTRS 19740044219) is a copyrighted article and is not used.
+- **Usage**: guidance equations and phase logic of the simplified computer, LPD geometry and
+  redesignation.
+- **Epics**: APS-30, APS-50, APS-70.
+
+#### SRC-19 · Klumpp & Pippenger memo on LPD techniques (27 August 1969)
+
+- **What**: MIT IL memo on landing point designator techniques after Apollo 11, noting the limited
+  redesignation capability of the Apollo 11 trajectory and how the crew combined LPD and P66.
+- **Link**: <https://www.ibiblio.org/apollo/Documents/Memo-Klumpp690827_text.pdf>
+- **Rights**: unknown (contractor memo; hosted by Virtual AGC).
+- **Usage**: how the LPD was actually used on Apollo 11; limits of redesignation.
+- **Epics**: APS-50, APS-70.
+
+#### SRC-20 · A Manually Retargeted Automatic Descent and Landing System for LEM (R-539)
+
+- **What**: Allan R. Klumpp, MIT IL report R-539, 1966, the concept behind the LPD.
+- **Link**: <https://ibiblio.org/apollo/hrst/archive/R-539.pdf>
+- **Rights**: unknown (contractor report; hosted by Virtual AGC).
+- **Usage**: rationale and geometry of the LPD (background to SRC-18).
+- **Epics**: APS-50.
+
+#### SRC-21 · Apollo Lunar Descent and Ascent Trajectories (NASA TM X-58040)
+
+- **What**: Floyd V. Bennett, January 1970: planning and post-flight analysis of the Apollo 11
+  descent.
+- **Link**: NTRS <https://ntrs.nasa.gov/citations/19700024568>
+- **Rights**: public use permitted (U.S. government work), per NTRS.
+- **Usage**: nominal descent profile (altitude, velocity, attitude versus time), phase boundaries,
+  comparison with the flight.
+- **Epics**: APS-30, APS-40, APS-70.
+
+#### SRC-22 · Apollo Experience Report — Mission Planning for LM Descent and Ascent (TN D-6846)
+
+- **What**: Floyd V. Bennett, June 1972, expanded version of SRC-21 covering Apollo 11 and 12.
+- **Links**: <https://apollojournals.org/alsj/nasa-tnd-6846pt.1.pdf> (pages 1–18); listed with the
+  other parts on <https://apollojournals.org/alsj/alsj-descent.html>.
+- **Rights**: NASA Technical Note (U.S. government work); NTRS record not checked.
+- **Usage**: same as SRC-21 with more detail and Apollo 12 comparison.
+- **Epics**: APS-30, APS-70.
+
+#### SRC-23 · Guidance System Operations Plan, Luminary 1E (R-567), Sections 4 and 5
+
+- **What**: MIT/Draper GSOP for the LM program: Section 4 *Operational Modes* (programs, crew
+  procedures, DSKY interaction), Section 5 *Guidance Equations*.
+- **Version**: nearest — Luminary 1E/1C (later missions); no Luminary 1A GSOP found online (see
+  [Gaps](#gaps)).
+- **Links**: <https://www.ibiblio.org/apollo/Documents/j2-80-R-567-SEC4-REV10_text.pdf>;
+  <https://www.ibiblio.org/apollo/Documents/R-567-Rev10-Section5.pdf>
+- **Rights**: unknown (contractor document; hosted by Virtual AGC).
+- **Usage**: intended program behaviour and crew procedures; SRC-01 prevails where they differ.
+- **Epics**: APS-20, APS-30, APS-70.
+
+### Terrain
+
+#### SRC-24 · LROC NAC digital terrain model of the Apollo 11 landing site
+
+- **What**: Lunar Reconnaissance Orbiter Camera narrow-angle stereo terrain model and imagery of the
+  Apollo 11 site.
+- **Author**: NASA / Goddard Space Flight Center / Arizona State University.
+- **Links**: <https://wms.lroc.asu.edu/lroc/view_rdr/NAC_DTM_APOLLO11>; <https://www.lroc.asu.edu/>
+- **Rights**: site terms (credit NASA/GSFC/Arizona State University); not reviewed in detail —
+  check before redistributing any derived data.
+- **Usage**: terrain heights and craters (West crater, the boulder field) for the out-the-window
+  view.
+- **Epics**: APS-50, APS-70.
+
+## Epic matrix
+
+| Epic | Sources | Notes |
+| --- | --- | --- |
+| APS-10 TUI shell & design system | SRC-10, SRC-16 | Visual references only (panel layout, instrument styling); the shell itself is not historical. |
+| APS-20 DSKY | SRC-05, SRC-01, SRC-04, SRC-10, SRC-11, SRC-23 | Verbs/nouns/programs from SRC-05 first. |
+| APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
+| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
+| APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-06, SRC-10, SRC-01 | LPD reticle geometry from SRC-18. |
+| APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
+| APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |
+| APS-80 AGC emulation (Luminary099) | SRC-01, SRC-03, SRC-04, SRC-05 | Core-rope image provenance decided in APS-81. |
+| APS-90 Packaging & distribution | — | No historical content. |
+| APS-100 Further mission phases | SRC-02, SRC-07, SRC-09 | Later phases need their own sources (CSM handbooks, Colossus GSOP). |
+
+## Gaps
+
+| Need | Impact | Epics | Workaround |
+| --- | --- | --- | --- |
+| GSOP for Luminary 1A (R-567 Sections 4/5 at the Apollo 11 revision) | Intended crew procedures and equations exactly as flown | APS-20, APS-30, APS-70 | SRC-23 (Luminary 1E/1C) cross-checked against the Luminary099 code (SRC-01) |
+| LM Operations Handbook at the LM-5 revision (Vol I and Vol II procedures) | Exact LM-5 limits and crew procedures | APS-40, APS-60, APS-70 | SRC-10 (LM 6+), SRC-12 (LM-5 to LM-9 schematics), SRC-11 (later) |
+| LM-5 mass properties and propellant load at powered descent initiation | Correct dynamics and fuel margins | APS-40, APS-70 | SRC-17 (to be checked for LM-5), SRC-08 |
+| State vector and initial conditions at PDI (position, velocity, attitude) | Start of the descent scenario | APS-70 | SRC-08, SRC-21, SRC-22 |
+| Descent telemetry time histories (altitude, velocity, throttle, attitude) | Calibration and golden tests of the descent | APS-30, APS-40, APS-70 | SRC-08 and SRC-21 plots; `a11/A11TrajectoryAnalysis.pdf` on the ALSJ, not yet reviewed |
+| LM window geometry and field of view | Accurate out-the-window view and LPD overlay | APS-50 | SRC-18 (LPD reticles), SRC-10 |
+| CSM documentation (handbooks, Colossus GSOP) | Command module phases | APS-100 | Out of scope for v1.0; inventory when APS-100 is planned |
+
+## Citing sources
+
+Cite a source with its identifier and a location precise enough to find the value again:
+`[SRC-nn location]`, several separated by `;`.
+
+| Location | Syntax | Example |
+| --- | --- | --- |
+| Page | `p. <page>` | `[SRC-13 p. 12]` |
+| Section | `§<section>` | `[SRC-23 §4.2.3]` |
+| Source file and lines | `<file>:<line>[-<line>]` | `[SRC-01 THE_LUNAR_LANDING.agc:120-134]` |
+| Mission elapsed time | `GET <hhh:mm:ss>` | `[SRC-06 GET 102:38:22]` |
+| Table or figure | `table <n>` / `fig. <n>` | `[SRC-08 table 5-I]` |
+
+- **Specs**: cite in the requirement itself or in a *Sources* section of the spec.
+- **Code**: `// Source: [SRC-13 p. 12] — <what the value is>.`
+- **Deviations** (constitution I): `// Deviation from [SRC-01 …]: real behaviour …; the simulator
+  does … because ….`
+- **Version caveat**: when the cited document is a *nearest* or *later* revision, say so:
+  `[SRC-11 p. 2.1-5, LM-10+ revision]`.
+- **Adding a source**: append the next free `SRC-nn`; never renumber or reuse an identifier (a
+  withdrawn source keeps its number and is marked *withdrawn*). Record the link-check date, rights
+  as stated by the host, usage and dependent epics, and update the matrix.

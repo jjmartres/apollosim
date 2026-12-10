@@ -44,6 +44,9 @@ The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — pres
 - **Real flight software** — the long-term goal is to run the original
   *Luminary099* (LM) and *Comanche055* (CM) programs on an AGC emulator, using the
   source published in [jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11).
+- **Traceable to the record** — values, procedures and alarms come from primary sources (flight
+  software, mission report, LM handbooks, Lunar Surface Journal), listed in
+  [`docs/sources.md`](docs/sources.md).
 
 ## Install
 

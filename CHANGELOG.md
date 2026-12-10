@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Historical source inventory (`docs/sources.md`): 24 primary sources with verified links, rights,
+  usage and dependent epics, an epic matrix, known gaps and the `[SRC-nn location]` citation
+  convention, referenced from CONTRIBUTING and the pull request template.
+
 ## [0.1.0-rc.1] - 2026-12-10
 
 ### Added

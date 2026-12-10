@@ -10,7 +10,7 @@ Closes APS-<n> — spec: `specs/<nnn>-<slug>/`
 
 Tick each item, or write N/A with a short reason.
 
-- [ ] **I** Historical fidelity — behaviour traced to primary sources; simplifications documented
+- [ ] **I** Historical fidelity — behaviour traced to primary sources cited as in [`docs/sources.md`](https://github.com/jjmartres/apollosim/blob/main/docs/sources.md#citing-sources); simplifications documented
 - [ ] **II** Layered architecture — no TUI dependency in sim/AGC; the computer only through `Agc`
 - [ ] **III** Deterministic simulation — fixed step, seeded randomness, reproducible runs
 - [ ] **IV** Test-first — tests written first; unit / snapshot / golden tests as relevant
