@@ -1,19 +1,16 @@
 #!/bin/sh
-# Builds and checks the project website (site/, mdBook).
+# Assembles and checks the project website: one hand-written page in site/.
 #
-#   scripts/site.sh [check]   stage inputs, build, check internal links and anchors (default)
-#   scripts/site.sh build     stage inputs and build into site/book/
-#   scripts/site.sh serve     stage inputs and serve with live reload (re-run to refresh
-#                             the pages generated from repository files)
+#   scripts/site.sh [check]   assemble into site/_site/, then check internal links and anchors
+#   scripts/site.sh build     assemble into site/_site/ (what GitHub Pages publishes)
+#   scripts/site.sh serve     assemble, then serve on http://localhost:8000 (re-run after edits)
 #
-# Nothing is copied into git: the roadmap, changelog and sources pages are generated from
-# docs/roadmap.md, CHANGELOG.md and docs/sources.md, and the screenshots come from
-# assets/screenshots/, into git-ignored folders under site/src/.
+# The screenshots are taken from assets/screenshots/ at assembly time: nothing is copied in git.
 set -eu
 
 cd "$(dirname "$0")/.."
 mode=${1:-check}
-repo_url=https://github.com/jjmartres/apollosim/blob/main
+out=site/_site
 
 need() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -22,50 +19,28 @@ need() {
   }
 }
 
-stage() {
-  rm -rf site/src/generated site/src/screenshots
-  mkdir -p site/src/generated site/src/screenshots
-  cp assets/screenshots/*.png site/src/screenshots/
-  # Links relative to the repository become links to the file on GitHub.
-  python3 - "$repo_url" <<'PY'
-import os, posixpath, re, sys
-base = sys.argv[1]
-pages = {"docs/roadmap.md": "roadmap.md", "CHANGELOG.md": "changelog.md", "docs/sources.md": "sources.md"}
-link = re.compile(r"(\]\()([^)\s]+)(\))")
-def fix(src):
-    def sub(m):
-        target = m.group(2)
-        if re.match(r"^(https?:|mailto:|#)", target):
-            return m.group(0)
-        path, _, frag = target.partition("#")
-        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(src), path))
-        return m.group(1) + base + "/" + resolved + ("#" + frag if frag else "") + m.group(3)
-    return sub
-for src, out in pages.items():
-    with open(src, encoding="utf-8") as f:
-        text = f.read()
-    with open(os.path.join("site/src/generated", out), "w", encoding="utf-8") as f:
-        f.write(link.sub(fix(src), text))
-PY
+assemble() {
+  rm -rf "$out"
+  mkdir -p "$out/screenshots"
+  cp site/*.html site/*.css site/*.js "$out/"
+  # The page shows the light (Latte) and dark (Mocha) flavors.
+  cp assets/screenshots/*-latte.png assets/screenshots/*-mocha.png "$out/screenshots/"
 }
 
-need mdbook "install mdBook 0.5.4: brew install mdbook, or cargo install mdbook --version 0.5.4 --locked"
-need python3 "install Python 3"
 case "$mode" in
   build)
-    stage
-    mdbook build site
+    assemble
     ;;
   check)
     need lychee "install lychee: brew install lychee, or cargo install lychee --locked"
-    stage
-    mdbook build site
-    # 404.html uses root-relative links to the deployed path (site-url); it is excluded.
-    lychee --offline --include-fragments --no-progress --exclude-path site/book/404.html site/book
+    assemble
+    lychee --offline --include-fragments --no-progress "$out"
     ;;
   serve)
-    stage
-    mdbook serve site --open
+    need python3 "install Python 3"
+    assemble
+    echo "serving $out on http://localhost:8000 (Ctrl-C to stop)"
+    python3 -m http.server 8000 --directory "$out"
     ;;
   *)
     echo "usage: $0 [check|build|serve]" >&2
