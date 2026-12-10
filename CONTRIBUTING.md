@@ -98,6 +98,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo +1.89 check --workspace --all-targets   # minimum supported Rust version
 scripts/check-layering.sh                    # crate layering
+cargo deny check                             # dependency policy (section 7)
 ```
 
 - **Tests first** (constitution IV): unit tests for logic, snapshot tests for widgets, golden tests
@@ -107,7 +108,38 @@ scripts/check-layering.sh                    # crate layering
 - **Portability** (constitution IX): no platform-specific code outside `#[cfg(...)]` modules, no
   shelling out, paths through `std::path`.
 
-## 7. Documentation and website
+## 7. Dependencies and supply chain
+
+Every dependency must satisfy the policy in [`deny.toml`](deny.toml), checked by
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) in the **Dependencies** CI job (on each
+pull request, each push to `main` and every Monday):
+
+- **advisories** — no known vulnerability (RustSec) and no yanked version;
+- **licences** — only permissive licences compatible with MIT OR Apache-2.0 (constitution VII);
+- **bans** — no banned crate, no wildcard version; duplicate versions are reported as warnings;
+- **sources** — crates.io only, no git or other registries.
+
+Run it locally before pushing a dependency change:
+
+```sh
+cargo install --locked cargo-deny   # once
+cargo deny check
+scripts/check-deny-policy.sh        # after editing deny.toml: the policy still rejects bad deps
+```
+
+**Exceptions** go through a pull request and always carry a reason:
+
+- an advisory with no fix yet: add `{ id = "RUSTSEC-YYYY-NNNN", reason = "…, issue #N, revisit by
+  YYYY-MM-DD" }` to `[advisories] ignore`;
+- a crate under another licence: add a `[[licenses.exceptions]]` entry for that crate only, with a
+  comment explaining why it is compatible.
+
+**Branch protection.** `main` only accepts pull requests whose required checks pass on an
+up-to-date branch: Format, Clippy, Test (Linux, macOS, Windows), MSRV, Layering and Dependencies.
+The settings live in [`scripts/protect-main.sh`](scripts/protect-main.sh). When you add or rename a
+CI job, update its list in the same pull request; the maintainer re-runs the script after merge.
+
+## 8. Documentation and website
 
 Documentation is part of the change (constitution XI). In the **same pull request** as the
 behaviour it describes, update:
@@ -120,7 +152,7 @@ behaviour it describes, update:
 
 A story is not done until its documentation is written.
 
-## 8. Commits
+## 9. Commits
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org), in English, under your
 own name:
@@ -149,13 +181,13 @@ Scopes are crate or area names (`dsky`, `agc`, `sim`, `tui`, `roadmap`…). Ever
 story carries a `Refs: APS-n` trailer. Commits must not carry tool or assistant attribution
 trailers (such as `Co-Authored-By` lines added by tools).
 
-## 9. Changelog
+## 10. Changelog
 
 User-visible changes get a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the
 right [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) section (`Added`, `Changed`,
 `Fixed`, `Removed`…).
 
-## 10. Pull requests
+## 11. Pull requests
 
 1. Push the branch: `git push -u origin aps-<n>-<slug>`.
 2. Open a pull request against `main`. Title: a Conventional Commit summary ending with the story
@@ -165,7 +197,7 @@ right [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) section (`Added`,
 4. CI must be green on all platforms. Address review comments with new commits.
 5. Pull requests are **squash-merged**; the PR title becomes the commit on `main`.
 
-## 11. After merge
+## 12. After merge
 
 Remove the worktree and the branch from the main checkout:
 
@@ -181,7 +213,7 @@ git fetch --prune
 > directory, including its git-ignored files. Save any local file you want to keep before merging,
 > or merge without `--delete-branch` and clean up as above.
 
-## 12. Releases
+## 13. Releases
 
 Versions follow [Semantic Versioning](https://semver.org).
 
@@ -201,7 +233,7 @@ Versions follow [Semantic Versioning](https://semver.org).
 
 Pre-releases use a suffix: `vX.Y.Z-rc.N`.
 
-## 13. License
+## 14. License
 
 By contributing, you agree that your contributions are dual-licensed under the
 [MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE) licenses, like the rest of the project.
