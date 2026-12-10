@@ -29,7 +29,7 @@ on its own branch, and governed by the project constitution (APS-2).
 
 | Key | Epic | Release | Points |
 | --- | --- | --- | --- |
-| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 19 |
+| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 24 |
 | [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 29 |
 | [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
 | [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 42 |
@@ -240,6 +240,35 @@ than hoped for.
 - The README shows a coverage badge, and `CONTRIBUTING.md` explains how to run
   coverage locally.
 - Branch protection on `main` requires the coverage job.
+
+### APS-9 · [Story] Project micro website on GitHub Pages
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `docs`, `website`, `ci` |
+| Depends on | APS-3 |
+
+**User story:** As a visitor, I want a small project website, so that I can see
+what apollosim looks like, install it and learn to fly it without reading the
+repository.
+
+**Acceptance criteria**
+
+- The site sources live in the repository (`site/`), built with a static site
+  generator chosen in the plan (e.g. Zola or mdBook), themed with Catppuccin
+  (light/dark flavors).
+- Pages: landing page with the hero screenshot and theme gallery, installation
+  (per platform, terminal and Nerd Font requirements), user guide (controls,
+  DSKY basics), roadmap and changelog — the last two generated from
+  `docs/roadmap.md` and `CHANGELOG.md`, not duplicated.
+- A CI job builds the site on every pull request (link check included) and a
+  workflow deploys it to GitHub Pages on push to `main` and on release tags.
+- The README links to the site, and `CONTRIBUTING.md` explains how to preview
+  it locally and that it is updated in the same pull request as the features it
+  presents (constitution principle XI).
 
 ---
 

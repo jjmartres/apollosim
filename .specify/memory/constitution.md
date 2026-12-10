@@ -139,10 +139,15 @@ specification that runs.
 - User documentation (installation, terminal requirements, controls, mission procedures) MUST live
   in the repository and be updated in the same pull request as the behaviour it describes.
 - Architecture decisions and deliberate historical simplifications MUST be recorded in `docs/`.
+- The project micro website (GitHub Pages: overview, screenshots, installation, user guide,
+  changelog) is part of the documentation: it MUST be built from the repository and updated in the
+  same pull request as the user-visible changes and documentation it presents, and its build MUST
+  pass in CI.
 - Each crate MUST have a README describing its role and position in the layering.
 - A story is not done until its documentation is written.
 
-**Rationale**: documentation is how users fly the simulator and how contributors understand it.
+**Rationale**: documentation and the website are how users discover and fly the simulator, and how
+contributors understand it; stale docs are a defect.
 
 ## Technical Constraints
 
