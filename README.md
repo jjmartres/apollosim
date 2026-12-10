@@ -4,13 +4,14 @@
 [![Supply chain](https://github.com/jjmartres/apollosim/actions/workflows/supply-chain.yml/badge.svg)](https://github.com/jjmartres/apollosim/actions/workflows/supply-chain.yml)
 [![Coverage](https://raw.githubusercontent.com/jjmartres/apollosim/badges/coverage.svg)](https://github.com/jjmartres/apollosim/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jjmartres/apollosim?include_prereleases)](https://github.com/jjmartres/apollosim/releases)
+[![Website](https://img.shields.io/badge/website-apollosim-cba6f7)](https://jjmartres.github.io/apollosim/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 A graphical **terminal** simulator of the Apollo missions, written in Rust, built
 around the **Apollo Guidance Computer (AGC)**.
 
-> **Status:** pre-flight. The project is being bootstrapped; see the [roadmap](docs/roadmap.md)
-> and the [contribution guide](CONTRIBUTING.md).
+> **Status:** pre-flight. The project is being bootstrapped; see the [website](https://jjmartres.github.io/apollosim/),
+> the [roadmap](docs/roadmap.md) and the [contribution guide](CONTRIBUTING.md).
 
 ## Preview
 
