@@ -19,3 +19,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cargo workspace of five layered crates (`apollosim`, `apollosim-tui`, `apollosim-sim`,
   `apollosim-agc`, `apollosim-rope`) with shared metadata and lints, and a layering check
   (`scripts/check-layering.sh`) run in CI.
+- Supply-chain policy (`deny.toml`) checked by cargo-deny on every pull request and weekly,
+  and reproducible branch protection for `main` (`scripts/protect-main.sh`).

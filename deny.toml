@@ -1,0 +1,54 @@
+# Dependency policy checked by cargo-deny (`cargo deny check`) in CI and locally.
+# See CONTRIBUTING.md, "Dependencies and supply chain", for the exception process.
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisory database. Vulnerabilities and yanked versions fail the check.
+yanked = "deny"
+# Unmaintained crates are reported only for direct dependencies of the workspace.
+unmaintained = "workspace"
+# Exceptions: { id = "RUSTSEC-YYYY-NNNN", reason = "why, tracking issue, revisit-by date" }
+ignore = []
+
+[licenses]
+# Only permissive licences compatible with distributing apollosim under MIT OR Apache-2.0
+# (constitution, principle VII). Anything else needs a reviewed per-crate exception.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+# Pre-allowed permissive licences may not be used yet: do not warn about them.
+unused-allowed-license = "allow"
+# Exceptions: { name = "crate", allow = ["LICENCE"] } with a comment justifying compatibility.
+exceptions = []
+
+[licenses.private]
+# Workspace crates are not published; their licence comes from the workspace.
+ignore = true
+
+[bans]
+# Duplicate versions come from upstream crates: report them, do not fail.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# Banned crates: { name = "crate", reason = "why" }
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
