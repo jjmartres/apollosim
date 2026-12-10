@@ -102,9 +102,47 @@ specification that runs.
   changes MUST be recorded in `CHANGELOG.md` (Keep a Changelog).
 - Commits and pull requests are authored in the maintainer's name and MUST NOT carry tool or
   assistant attribution trailers.
-- Public items MUST have rustdoc comments.
 
 **Rationale**: consistent conventions make history readable and releases automatable.
+
+### IX. Portability
+
+- The simulator MUST build, run and behave identically on Windows, macOS and Linux (x86_64 and
+  aarch64 where released).
+- Terminal I/O MUST go through crossterm; platform-specific code MUST be isolated behind
+  `#[cfg(...)]` in a dedicated module and exercised by CI on the affected platform.
+- Code MUST NOT shell out to platform tools, hard-code path separators or assume a Unix terminal;
+  paths use `std::path`, configuration and data directories use the platform conventions.
+- The CI test matrix MUST cover the three operating systems, and every release MUST ship binaries
+  for all of them; a story is not done until it works on all three.
+- Supported terminals (Windows Terminal, macOS Terminal and iTerm2, common Linux terminals) are
+  documented, with known limitations.
+
+**Rationale**: a mission simulator is only useful if anyone can fly it, whatever their machine.
+
+### X. Code Coverage
+
+- Line coverage of the workspace MUST stay above 90%, measured in CI with `cargo llvm-cov`.
+- A pull request MUST NOT lower coverage below the threshold; CI fails if it does, and the coverage
+  report is published with each run.
+- Exclusions (e.g. the terminal event loop in `main`, generated code) MUST be explicit, minimal and
+  justified in the code with a comment.
+- Coverage complements, and never replaces, meaningful assertions: tests without assertions do not
+  count as coverage.
+
+**Rationale**: a high, enforced threshold keeps the test-first principle measurable.
+
+### XI. Documentation
+
+- Every public item MUST have rustdoc comments; library crates MUST deny `missing_docs`, and
+  examples in docs MUST compile as doc tests.
+- User documentation (installation, terminal requirements, controls, mission procedures) MUST live
+  in the repository and be updated in the same pull request as the behaviour it describes.
+- Architecture decisions and deliberate historical simplifications MUST be recorded in `docs/`.
+- Each crate MUST have a README describing its role and position in the layering.
+- A story is not done until its documentation is written.
+
+**Rationale**: documentation is how users fly the simulator and how contributors understand it.
 
 ## Technical Constraints
 
@@ -134,4 +172,4 @@ specification that runs.
 - Every plan and pull request MUST be checked against these principles; reviewers MUST reject
   changes that violate them without a documented justification.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-09 | **Last Amended**: 2026-12-09
+**Version**: 1.0.0 | **Ratified**: 2026-12-10 | **Last Amended**: 2026-12-10
