@@ -178,7 +178,7 @@ change what runs in CI. Follow this form when adding an action; Dependabot keeps
 
 **Branch protection.** `main` only accepts pull requests whose required checks pass on an
 up-to-date branch: Format, Clippy, Test (Linux, macOS, Windows), MSRV, Layering, Dependencies,
-Trivy and Coverage.
+Trivy, Coverage and Site.
 The settings live in [`scripts/protect-main.sh`](scripts/protect-main.sh). When you add or rename a
 CI job, update its list in the same pull request; the maintainer re-runs the script after merge.
 
@@ -190,10 +190,28 @@ behaviour it describes, update:
 - rustdoc on every public item (examples compile as doc tests);
 - user documentation (`README.md`, `docs/`), architecture decisions and historical
   simplifications;
-- the project website, once it exists (APS-9);
+- the project website (`site/`): the user guide when controls or features change, the install
+  page when packaging changes, the home page when the screenshots change;
 - the screenshots (`scripts/screenshots.sh`) when the UI changes.
 
 A story is not done until its documentation is written.
+
+**Website.** The site at <https://jjmartres.github.io/apollosim/> is built with
+[mdBook](https://rust-lang.github.io/mdBook/) **0.5.4** from `site/` (theme notes in
+[`site/theme/README.md`](site/theme/README.md)). Its Roadmap, Changelog and Historical sources
+pages are generated from `docs/roadmap.md`, `CHANGELOG.md` and `docs/sources.md`, and its images
+come from `assets/screenshots/`: edit those files, never a copy. Preview and check locally:
+
+```sh
+brew install mdbook lychee     # or: cargo install mdbook --version 0.5.4 --locked; cargo install lychee --locked
+scripts/site.sh serve          # live preview; re-run to refresh the generated pages
+scripts/site.sh                # build + internal link and anchor check, as the Site CI job does
+```
+
+The `Site` job (`.github/workflows/site.yml`) builds and checks the site on every pull request
+and is required on `main`; external links are checked weekly. Pushes to `main` and release tags
+deploy the site to GitHub Pages; pull requests never do. Pages itself is set up once by
+[`scripts/enable-pages.sh`](scripts/enable-pages.sh).
 
 ## 9. Commits
 

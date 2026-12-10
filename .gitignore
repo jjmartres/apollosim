@@ -13,3 +13,8 @@ CLAUDE.md
 .specify/integration.json
 .specify/integrations/
 .specify/workflows/
+
+# Website build output and inputs staged by scripts/site.sh
+/site/book/
+/site/src/generated/
+/site/src/screenshots/
