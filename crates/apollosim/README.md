@@ -1,0 +1,13 @@
+# apollosim
+
+The **application**: the `apollosim` executable. It wires the layers together and owns the
+terminal lifecycle (raw mode, alternate screen, event loop). Today it shows a splash screen.
+
+| | |
+| --- | --- |
+| Layer | top |
+| May depend on | `apollosim-tui`, `apollosim-sim`, `apollosim-agc`, `apollosim-rope` |
+| Must not be depended on by | any other crate |
+
+See the [workspace layout](../../README.md#workspace-layout) and the
+[constitution](../../.specify/memory/constitution.md) (principle II).

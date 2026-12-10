@@ -1,0 +1,21 @@
+[package]
+name = "apollosim"
+description = "A graphical terminal simulator of the Apollo missions, built around the Apollo Guidance Computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["apollo", "agc", "simulator", "tui", "ratatui"]
+categories = ["simulation", "command-line-utilities"]
+
+[dependencies]
+apollosim-tui.workspace = true
+color-eyre.workspace = true
+crossterm.workspace = true
+ratatui.workspace = true
+
+[lints]
+workspace = true

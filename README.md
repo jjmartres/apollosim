@@ -65,7 +65,24 @@ cargo run --example mockup   # browse the UI mock-ups (←/→ scene, t theme, q
 cargo test                   # run the test suite
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
+scripts/check-layering.sh    # verify the crate layering
 ```
+
+### Workspace layout
+
+The code is a Cargo workspace whose crates follow a strict layering (constitution principle II):
+
+```text
+crates/
+├── apollosim        application: the `apollosim` executable, wiring and terminal lifecycle
+├── apollosim-tui    front-end: layout, widgets, Catppuccin theme, input (ratatui)
+├── apollosim-sim    simulation: flight dynamics, environment, scenarios (no I/O)
+├── apollosim-agc    Apollo Guidance Computer: `Agc` trait and implementations
+└── apollosim-rope   AGC core rope assembly / loading
+```
+
+Dependencies only point downwards. The simulation, computer and rope crates never depend on the
+front-end or on a terminal library; `scripts/check-layering.sh` enforces it in CI.
 
 Releases are produced by pushing a `vX.Y.Z` tag; the release workflow builds
 binaries for every supported target and attaches them, with SHA-256 checksums,

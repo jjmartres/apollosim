@@ -14,7 +14,7 @@
 
 use std::{fs, io, path::Path};
 
-use apollosim::theme::{Flavor, Theme, mix};
+use apollosim_tui::theme::{Flavor, Theme, mix};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::{
     Frame, Terminal,

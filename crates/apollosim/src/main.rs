@@ -3,7 +3,7 @@
 //! This is the bootstrap binary: it only shows a splash screen until the
 //! simulator itself is built (see the project roadmap).
 
-use apollosim::theme::Theme;
+use apollosim_tui::theme::Theme;
 use color_eyre::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::{
