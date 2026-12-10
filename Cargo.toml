@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-rc.1"
 edition = "2024"
 rust-version = "1.89"
 authors = ["Jean-Jacques Martrès <jjmartres@gmail.com>"]
@@ -12,7 +12,7 @@ repository = "https://github.com/jjmartres/apollosim"
 
 [workspace.dependencies]
 # Internal crates (add sim, agc, rope here when first used; layering: scripts/check-layering.sh)
-apollosim-tui = { path = "crates/apollosim-tui", version = "0.1.0" }
+apollosim-tui = { path = "crates/apollosim-tui", version = "0.1.0-rc.1" }
 # External
 catppuccin = "2.9.1"
 color-eyre = "0.6.5"

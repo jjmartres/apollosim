@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-rc.1] - 2026-12-10
+
 ### Added
 
 - Project bootstrap: Rust crate, splash screen, CI and release pipelines.
@@ -27,3 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Coverage gate: CI fails unless workspace line coverage is above 90% (`scripts/coverage.sh`),
   with a per-file summary, an lcov artifact and a self-hosted README badge; the splash event loop
   moved to a tested `app` module.
+- `apollosim --version` / `--help` command-line flags.
+- Release pipeline checks: tag/version/changelog pre-flight, native build of every target
+  (Intel macOS runner) and smoke test of each published archive.
