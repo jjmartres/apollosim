@@ -29,7 +29,7 @@ on its own branch, and governed by the project constitution (APS-2).
 
 | Key | Epic | Release | Points |
 | --- | --- | --- | --- |
-| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 16 |
+| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 19 |
 | [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 29 |
 | [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
 | [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 42 |
@@ -156,7 +156,7 @@ target architecture, so that layering rules are enforced by the compiler.
   a CI check fails if they do.
 - The existing theme module and mock-ups build from their new location.
 
-### APS-5 · [Story] Supply-chain and coverage quality gates
+### APS-5 · [Story] Supply-chain quality gates
 
 | Field | Value |
 | --- | --- |
@@ -166,14 +166,13 @@ target architecture, so that layering rules are enforced by the compiler.
 | Labels | `ci`, `security` |
 | Depends on | APS-4 |
 
-**User story:** As the maintainer, I want dependency and coverage checks in CI,
-so that regressions and vulnerable or incompatible dependencies are caught early.
+**User story:** As the maintainer, I want dependency checks in CI, so that
+vulnerable or incompatible dependencies are caught early.
 
 **Acceptance criteria**
 
 - `cargo deny` checks advisories, licences (MIT/Apache-compatible allow-list)
   and duplicate dependencies.
-- Code coverage is measured (`cargo llvm-cov`) and reported on pull requests.
 - Branch protection on `main` requires the CI checks.
 
 ### APS-6 · [Story] Verify the release pipeline end to end
@@ -215,6 +214,32 @@ simulator.
   source, the Apollo 11 Lunar Surface Journal timeline, LM Apollo Operations
   Handbook (DPS, RCS, LR), the DSKY verb/noun tables and the LPD procedure.
 - Each source records which epics depend on it.
+
+### APS-8 · [Story] Code coverage gate above 90%
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | High |
+| Story points | 3 |
+| Labels | `ci`, `testing` |
+| Depends on | APS-4 |
+
+**User story:** As the maintainer, I want CI to measure code coverage and fail
+below 90%, so that the constitution's coverage principle (X) is enforced rather
+than hoped for.
+
+**Acceptance criteria**
+
+- A CI job runs `cargo llvm-cov --workspace` and fails when line coverage is
+  at or below 90% (`--fail-under-lines`).
+- The coverage summary is published on each pull request (job summary or
+  comment) and an `lcov` report is uploaded as an artifact.
+- Exclusions (e.g. the terminal event loop) are explicit, minimal and justified
+  in code comments.
+- The README shows a coverage badge, and `CONTRIBUTING.md` explains how to run
+  coverage locally.
+- Branch protection on `main` requires the coverage job.
 
 ---
 
