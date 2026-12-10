@@ -111,10 +111,12 @@ deploys on main and release tags.
 - **FR-009**: Sections: about, screenshots, controls today, links (roadmap, changelog,
   sources, contributing, releases).
 - **FR-009a**: Under the title, one download button for the visitor's detected system (latest
-  release archive, checksum link) and a selector for another platform; without JavaScript or on a
-  phone it links to all downloads. The separate install section is removed (review: "as simple
-  and intuitive as possible"); checksum and source-build details stay in the README and the
-  release notes.
+  release archive) and an "Other platforms" link to the release page; the header shows the
+  latest release and a GitHub icon. No separate install section (review: "as simple and
+  intuitive as possible"); checksum and source-build details stay in the README and the release
+  notes. Without JavaScript or on a phone the button leads to the release page.
+- **FR-009b**: Typography in keeping with the subject: Jost (Futura-like, the typeface of the
+  Apollo 11 lunar plaque) and JetBrains Mono for the terminal, both OFL and served with the page.
 - **FR-010**: The documentation-book site and its generated pages are removed; the Site check and
   Pages deployment keep working on the new page.
 - **FR-011**: CONTRIBUTING, README, CHANGELOG and the roadmap (APS-107 entry) are updated; APS-9
