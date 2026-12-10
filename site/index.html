@@ -192,63 +192,43 @@
 
     <section id="install" class="block wrap">
       <h2>Install</h2>
-      <p>One executable, no runtime dependency. Every
-        <a href="https://github.com/jjmartres/apollosim/releases">release</a> ships an archive per
-        platform with a SHA-256 checksum file. Releases are currently pre-releases
-        (<code>0.1.0-rc.n</code>).</p>
-      <table>
-        <thead><tr><th>Platform</th><th>Archive</th></tr></thead>
-        <tbody>
-          <tr><td>Linux x86_64</td><td><code>apollosim-&lt;version&gt;-x86_64-unknown-linux-gnu.tar.gz</code></td></tr>
-          <tr><td>Linux ARM64</td><td><code>apollosim-&lt;version&gt;-aarch64-unknown-linux-gnu.tar.gz</code></td></tr>
-          <tr><td>macOS Apple Silicon</td><td><code>apollosim-&lt;version&gt;-aarch64-apple-darwin.tar.gz</code></td></tr>
-          <tr><td>macOS Intel</td><td><code>apollosim-&lt;version&gt;-x86_64-apple-darwin.tar.gz</code></td></tr>
-          <tr><td>Windows x86_64</td><td><code>apollosim-&lt;version&gt;-x86_64-pc-windows-msvc.zip</code></td></tr>
-        </tbody>
-      </table>
+      <div class="dl">
+        <a id="dl-main" class="dl-button" href="https://github.com/jjmartres/apollosim/releases">Download apollosim</a>
+        <p class="dl-meta"><span id="dl-label">One executable for Linux, macOS and Windows</span> ·
+          @VERSION@ (pre-release) · <a id="dl-sum" href="https://github.com/jjmartres/apollosim/releases">checksum</a></p>
+        <p class="dl-other"><span>Other platforms:</span>
+          <a data-target="x86_64-unknown-linux-gnu" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-x86_64-unknown-linux-gnu.tar.gz">Linux x86_64</a>
+          <a data-target="aarch64-unknown-linux-gnu" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-aarch64-unknown-linux-gnu.tar.gz">Linux ARM64</a>
+          <a data-target="aarch64-apple-darwin" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-aarch64-apple-darwin.tar.gz">macOS Apple Silicon</a>
+          <a data-target="x86_64-apple-darwin" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-x86_64-apple-darwin.tar.gz">macOS Intel</a>
+          <a data-target="x86_64-pc-windows-msvc" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-x86_64-pc-windows-msvc.zip">Windows</a></p>
+      </div>
 
-      <details open>
-        <summary>Linux</summary>
-        <pre><code>gh release download v0.1.0-rc.1 --repo jjmartres/apollosim \
-  --pattern 'apollosim-v0.1.0-rc.1-x86_64-unknown-linux-gnu.*'
-sha256sum -c apollosim-v0.1.0-rc.1-x86_64-unknown-linux-gnu.sha256   # must print OK
-tar -xzf apollosim-v0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz
-./apollosim --version</code></pre>
-      </details>
-      <details>
-        <summary>macOS</summary>
-        <pre><code>gh release download v0.1.0-rc.1 --repo jjmartres/apollosim \
-  --pattern 'apollosim-v0.1.0-rc.1-aarch64-apple-darwin.*'
-shasum -a 256 -c apollosim-v0.1.0-rc.1-aarch64-apple-darwin.sha256   # must print OK
-tar -xzf apollosim-v0.1.0-rc.1-aarch64-apple-darwin.tar.gz
-./apollosim --version</code></pre>
-        <p>The binary is not signed: if macOS refuses to open an archive downloaded with a
-          browser, run <code>xattr -d com.apple.quarantine apollosim</code> once.</p>
-      </details>
-      <details>
-        <summary>Windows</summary>
-        <pre><code># PowerShell: compare the hash with the first word of the .sha256 file
-(Get-FileHash apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash
-Get-Content apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc.sha256
-Expand-Archive apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc.zip
-.\apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc\apollosim.exe --version</code></pre>
-        <p>SmartScreen may ask for confirmation (<em>More info → Run anyway</em>).</p>
-      </details>
-      <details>
-        <summary>From source</summary>
-        <pre><code>cargo install --git https://github.com/jjmartres/apollosim --tag v0.1.0-rc.1</code></pre>
-        <p>Rust 1.89 or newer. Drop <code>--tag …</code> to build the development version.</p>
-      </details>
+      <ol class="steps">
+        <li><strong>Download</strong> the archive with the button above.</li>
+        <li id="step-extract"><strong>Extract</strong> it (double-click it, or <code>tar -xzf</code> the archive).</li>
+        <li id="step-run"><strong>Run</strong> <code>./apollosim</code> in a terminal with true color and a
+          <a href="https://www.nerdfonts.com">Nerd Font</a> (kitty, WezTerm, Ghostty, iTerm2, Windows Terminal…).</li>
+      </ol>
 
-      <h3>Terminal</h3>
-      <ul>
-        <li><strong>True color</strong> (24-bit): kitty, WezTerm, Alacritty, Ghostty, iTerm2, GNOME
-          Terminal, Konsole or Windows Terminal — not macOS Terminal.app.</li>
-        <li>A <a href="https://www.nerdfonts.com">Nerd Font</a> as the terminal font, for the
-          icons.</li>
-        <li>Room to fly: the mock-ups are drawn at 160 × 48 characters; the minimum size comes
-          with the responsive layout (APS-15).</li>
-      </ul>
+      <details>
+        <summary>Verify the checksum, use the command line or build from source</summary>
+        <p>Each archive has a <code>.sha256</code> file next to it. In the folder holding both:</p>
+        <pre><code># Linux
+sha256sum -c apollosim-@VERSION@-x86_64-unknown-linux-gnu.sha256
+# macOS
+shasum -a 256 -c apollosim-@VERSION@-aarch64-apple-darwin.sha256
+# Windows (PowerShell): compare with the first word of the .sha256 file
+(Get-FileHash apollosim-@VERSION@-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash</code></pre>
+        <p>With the <a href="https://cli.github.com">GitHub CLI</a>:</p>
+        <pre><code>gh release download @VERSION@ --repo jjmartres/apollosim --pattern 'apollosim-@VERSION@-x86_64-unknown-linux-gnu.*'</code></pre>
+        <p>From source, with Rust 1.89 or newer:</p>
+        <pre><code>cargo install --git https://github.com/jjmartres/apollosim --tag @VERSION@</code></pre>
+        <p>The binaries are not signed. If macOS refuses to open a browser download, run
+          <code>xattr -d com.apple.quarantine apollosim</code> once; on Windows, SmartScreen may ask
+          for confirmation (<em>More info → Run anyway</em>). The mock-ups are drawn at 160 × 48
+          characters; the minimum terminal size comes with APS-15.</p>
+      </details>
     </section>
 
     <section id="controls" class="block wrap">
@@ -302,5 +282,6 @@ Expand-Archive apollosim-v0.1.0-rc.1-x86_64-pc-windows-msvc.zip
 
   <script src="timeline.js"></script>
   <script src="replay.js"></script>
+  <script src="install.js"></script>
 </body>
 </html>

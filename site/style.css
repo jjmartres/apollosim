@@ -697,6 +697,86 @@ header.top nav a:hover {
   margin: 1.25rem 0 0;
 }
 
+/* ---------- Install ---------- */
+
+.dl {
+  margin: 1.5rem 0;
+  text-align: center;
+}
+
+.dl-button {
+  display: inline-block;
+  padding: 0.85rem 2rem;
+  border-radius: 10px;
+  background: var(--mauve);
+  color: var(--base);
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--mauve) 35%, transparent);
+  transition: translate 0.2s, box-shadow 0.2s;
+}
+
+.dl-button:hover {
+  translate: 0 -2px;
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--mauve) 45%, transparent);
+}
+
+.dl-button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+.dl-meta {
+  margin: 0.7rem 0 0;
+  color: var(--subtext0);
+  font-size: 0.95rem;
+}
+
+.dl-other {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35rem 1rem;
+  margin: 0.4rem 0 0;
+  color: var(--subtext0);
+  font-size: 0.9rem;
+}
+
+.dl-other a[hidden] {
+  display: none;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--surface0);
+  border-radius: 10px;
+  background: var(--mantle);
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--surface1);
+  font-weight: 700;
+}
+
 /* ---------- Sections ---------- */
 
 section.block {
