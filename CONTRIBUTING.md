@@ -99,12 +99,29 @@ cargo test
 cargo +1.89 check --workspace --all-targets   # minimum supported Rust version
 scripts/check-layering.sh                    # crate layering
 cargo deny check                             # dependency policy (section 7)
+scripts/coverage.sh                          # line coverage > 90% (see below)
 ```
 
 - **Tests first** (constitution IV): unit tests for logic, snapshot tests for widgets, golden tests
   for flight scenarios; a bug fix starts with a failing test.
-- **Coverage**: line coverage must stay **above 90%** (constitution X). The CI gate arrives with
-  APS-8; until then, check locally with `cargo llvm-cov --workspace`.
+- **Coverage** (constitution X): workspace line coverage must stay **strictly above 90%**; the
+  `Coverage` job fails otherwise, publishes the per-file table in the run summary and attaches the
+  `lcov` report as the `coverage-lcov` artifact. The README badge shows the figure for `main`.
+  Run the same measurement locally:
+
+  ```sh
+  cargo install cargo-llvm-cov              # or: brew install cargo-llvm-cov
+  rustup component add llvm-tools-preview
+  scripts/coverage.sh --html                # → target/coverage/html/index.html
+  ```
+
+  Without rustup (e.g. Homebrew Rust), point the tool at the LLVM matching `rustc -vV`:
+  `export LLVM_COV=$(brew --prefix llvm)/bin/llvm-cov LLVM_PROFDATA=$(brew --prefix llvm)/bin/llvm-profdata`.
+
+  Write tests rather than exclusions. The only accepted exclusions are whole files that just drive
+  the real terminal and hold no logic (today: `crates/apollosim/src/main.rs`); they are listed in
+  `IGNORE` in [`scripts/coverage.sh`](scripts/coverage.sh) and explain why in their header comment.
+  Lowering the threshold requires amending the constitution.
 - **Portability** (constitution IX): no platform-specific code outside `#[cfg(...)]` modules, no
   shelling out, paths through `std::path`.
 
@@ -156,8 +173,8 @@ version in a comment (`uses: owner/action@<sha> # vX.Y.Z`), so a moved or compro
 change what runs in CI. Follow this form when adding an action; Dependabot keeps the pins current.
 
 **Branch protection.** `main` only accepts pull requests whose required checks pass on an
-up-to-date branch: Format, Clippy, Test (Linux, macOS, Windows), MSRV, Layering, Dependencies and
-Trivy.
+up-to-date branch: Format, Clippy, Test (Linux, macOS, Windows), MSRV, Layering, Dependencies,
+Trivy and Coverage.
 The settings live in [`scripts/protect-main.sh`](scripts/protect-main.sh). When you add or rename a
 CI job, update its list in the same pull request; the maintainer re-runs the script after merge.
 

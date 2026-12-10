@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jjmartres/apollosim/actions/workflows/ci.yml/badge.svg)](https://github.com/jjmartres/apollosim/actions/workflows/ci.yml)
 [![Supply chain](https://github.com/jjmartres/apollosim/actions/workflows/supply-chain.yml/badge.svg)](https://github.com/jjmartres/apollosim/actions/workflows/supply-chain.yml)
+[![Coverage](https://raw.githubusercontent.com/jjmartres/apollosim/badges/coverage.svg)](https://github.com/jjmartres/apollosim/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jjmartres/apollosim?include_prereleases)](https://github.com/jjmartres/apollosim/releases)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
@@ -68,6 +69,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 scripts/check-layering.sh    # verify the crate layering
 cargo deny check             # dependency policy: advisories, licences, bans, sources
+scripts/coverage.sh --html   # line coverage (must stay above 90%) + HTML report
 ```
 
 ### Workspace layout
