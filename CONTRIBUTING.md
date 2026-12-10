@@ -1,0 +1,188 @@
+# Contributing to apollosim
+
+Thanks for your interest in flying with us. This guide takes you from a roadmap story to a merged
+pull request.
+
+- The **[constitution](.specify/memory/constitution.md)** is the source of truth: if this guide
+  and the constitution ever disagree, the constitution wins.
+- The **[roadmap](docs/roadmap.md)** lists every epic and story (Jira-style key `APS-n`).
+
+## 1. Prerequisites
+
+| Tool | Version | Notes |
+| --- | --- | --- |
+| Rust | ≥ 1.89 (edition 2024) | install with [rustup](https://rustup.rs), with `rustfmt` and `clippy` |
+| git | ≥ 2.5 | worktree support |
+| [spec-kit](https://github.com/github/spec-kit) | latest | `specify` CLI, drives specs, plans and tasks |
+| [GitHub CLI](https://cli.github.com) | optional | convenient for pull requests |
+| Terminal | true colour | a [Nerd Font](https://www.nerdfonts.com) is recommended |
+
+All commands below run in a POSIX shell on Linux and macOS. On Windows, use **Git Bash** (shipped
+with Git for Windows) or WSL; `cargo` and `git` commands are identical.
+
+## 2. Pick a story
+
+1. Choose a story or spike in the [roadmap](docs/roadmap.md) whose dependencies (`Depends on`)
+   are done.
+2. Open or comment on its issue (template **Story**) so nobody else picks it up.
+
+Every user-visible or behavioural change needs a story. If none exists, propose one with the
+**Story** issue template first. Small maintenance changes — dependency bumps, CI tweaks, typo
+fixes — may go without a story, using the `chore`, `ci` or `docs` commit types.
+
+## 3. One story = one worktree
+
+Each story is developed on its own branch, in its own
+[git worktree](https://git-scm.com/docs/git-worktree), never directly on `main`. The main checkout
+stays on a clean `main`.
+
+Branch and worktree are named `aps-<n>-<slug>`, where `<n>` is the story number and `<slug>` 2–4
+lowercase kebab-case words:
+
+```sh
+git switch main && git pull
+git worktree add ../apollosim.worktrees/aps-12-widget-library -b aps-12-widget-library main
+cd ../apollosim.worktrees/aps-12-widget-library
+```
+
+- **Git-ignored local files** (tool or editor state you rely on) are not copied by git: copy them
+  into the worktree yourself.
+- **Resuming** a story: `git worktree list` shows existing worktrees; `cd` into it instead of
+  creating a new one.
+
+## 4. Specify, plan, implement
+
+Stories follow the spec-driven sequence of [spec-kit](https://github.com/github/spec-kit). Run the
+commands from the worktree root with your coding agent:
+
+| Step | Command | Produces |
+| --- | --- | --- |
+| Specify | `/speckit-specify` | `specs/<nnn>-<slug>/spec.md` — user scenarios, requirements, success criteria |
+| Clarify (optional) | `/speckit-clarify` | answers to open questions, folded into the spec |
+| Plan | `/speckit-plan` | `plan.md` with the Constitution Check, `research.md`, `data-model.md`, `contracts/`, `quickstart.md` |
+| Tasks | `/speckit-tasks` | `tasks.md` — ordered, per-user-story task list |
+| Analyze (optional) | `/speckit-analyze` | consistency report across spec, plan and tasks |
+| Implement | `/speckit-implement` | the code, tests and docs, ticking tasks off |
+
+The spec folder is numbered after the story: APS-12 → `specs/012-<slug>`. Ask for it explicitly
+when specifying (spec-kit's feature script accepts `--number 12 --short-name <slug>`).
+
+The plan's **Constitution Check** must pass; any justified exception goes in its *Complexity
+Tracking* table.
+
+## 5. Quality gates
+
+Run these before every push; CI runs them on Linux, macOS and Windows and blocks the merge if any
+fails:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo +1.89 check --all-targets   # minimum supported Rust version
+```
+
+- **Tests first** (constitution IV): unit tests for logic, snapshot tests for widgets, golden tests
+  for flight scenarios; a bug fix starts with a failing test.
+- **Coverage**: line coverage must stay **above 90%** (constitution X). The CI gate arrives with
+  APS-8; until then, check locally with `cargo llvm-cov --workspace`.
+- **Portability** (constitution IX): no platform-specific code outside `#[cfg(...)]` modules, no
+  shelling out, paths through `std::path`.
+
+## 6. Documentation and website
+
+Documentation is part of the change (constitution XI). In the **same pull request** as the
+behaviour it describes, update:
+
+- rustdoc on every public item (examples compile as doc tests);
+- user documentation (`README.md`, `docs/`), architecture decisions and historical
+  simplifications;
+- the project website, once it exists (APS-9);
+- the screenshots (`scripts/screenshots.sh`) when the UI changes.
+
+A story is not done until its documentation is written.
+
+## 7. Commits
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org), in English, under your
+own name:
+
+```text
+<type>(<optional scope>): <imperative summary, lower case, no period>
+
+<optional body: what and why, wrapped at 72 columns>
+
+Refs: APS-12
+```
+
+| Type | Use for |
+| --- | --- |
+| `feat` | a new user-visible capability |
+| `fix` | a bug fix |
+| `docs` | documentation only |
+| `test` | tests only |
+| `refactor` | code change without behaviour change |
+| `perf` | performance improvement |
+| `build` | build system, dependencies |
+| `ci` | CI and release workflows |
+| `chore` | maintenance that fits nowhere else |
+
+Scopes are crate or area names (`dsky`, `agc`, `sim`, `tui`, `roadmap`…). Every commit tied to a
+story carries a `Refs: APS-n` trailer. Commits must not carry tool or assistant attribution
+trailers (such as `Co-Authored-By` lines added by tools).
+
+## 8. Changelog
+
+User-visible changes get a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the
+right [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) section (`Added`, `Changed`,
+`Fixed`, `Removed`…).
+
+## 9. Pull requests
+
+1. Push the branch: `git push -u origin aps-<n>-<slug>`.
+2. Open a pull request against `main`. Title: a Conventional Commit summary ending with the story
+   key, e.g. `feat(dsky): seven-segment register widget (APS-22)`.
+3. Fill in the template: story key, summary, and the **constitution checklist** (I–XI) — tick each
+   item or mark it N/A with a reason.
+4. CI must be green on all platforms. Address review comments with new commits.
+5. Pull requests are **squash-merged**; the PR title becomes the commit on `main`.
+
+## 10. After merge
+
+Remove the worktree and the branch from the main checkout:
+
+```sh
+cd ../../apollosim            # the main checkout
+git switch main && git pull
+git worktree remove ../apollosim.worktrees/aps-<n>-<slug>
+git branch -D aps-<n>-<slug>
+git fetch --prune
+```
+
+> **Warning:** `gh pr merge --delete-branch` run from the main checkout also deletes the worktree
+> directory, including its git-ignored files. Save any local file you want to keep before merging,
+> or merge without `--delete-branch` and clean up as above.
+
+## 11. Releases
+
+Versions follow [Semantic Versioning](https://semver.org).
+
+1. In a pull request, rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`,
+   add a fresh empty `[Unreleased]` section and bump `version` in `Cargo.toml`.
+2. Once merged, tag `main` and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag -a vX.Y.Z -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+3. The release workflow creates the GitHub release with notes from the changelog and attaches
+   binaries for Linux, macOS and Windows with SHA-256 checksums.
+
+Pre-releases use a suffix: `vX.Y.Z-rc.N`.
+
+## 12. License
+
+By contributing, you agree that your contributions are dual-licensed under the
+[MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE) licenses, like the rest of the project.

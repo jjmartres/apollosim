@@ -130,8 +130,10 @@ story to a merged pull request, so that I can contribute without guesswork.
 
 **Acceptance criteria**
 
-- `CONTRIBUTING.md` describes branch naming (`NNN-short-name`), the spec-kit
-  command sequence, commit conventions and the release process.
+- `CONTRIBUTING.md` describes the one-story-one-worktree workflow, branch naming
+  (`aps-<n>-<slug>`), the spec-kit command sequence with spec folders numbered
+  after the story (`specs/<nnn>-<slug>`), commit conventions and the release
+  process.
 - Issue and pull request templates exist under `.github/`.
 - The README links to the roadmap and the contribution guide.
 

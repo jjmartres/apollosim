@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Roadmap
+    url: https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md
+    about: Check the roadmap before proposing a story — it may already be planned.
+  - name: Contribution guide
+    url: https://github.com/jjmartres/apollosim/blob/main/CONTRIBUTING.md
+    about: How a story goes from the roadmap to a merged pull request.

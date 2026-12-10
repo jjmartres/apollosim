@@ -1,0 +1,56 @@
+name: Story
+description: Propose or pick up a roadmap story (user story with acceptance criteria).
+title: "[Story] "
+labels: ["story"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Stories live in the [roadmap](https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md).
+        Use an existing key (e.g. `APS-12`) or `new` to propose one.
+  - type: input
+    id: key
+    attributes:
+      label: Roadmap key
+      description: "`APS-n`, or `new` for a story not yet in the roadmap."
+      placeholder: APS-12
+    validations:
+      required: true
+  - type: input
+    id: epic
+    attributes:
+      label: Epic
+      placeholder: APS-10
+    validations:
+      required: false
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      description: As a …, I want …, so that ….
+      placeholder: As a commander, I want …, so that ….
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Testable criteria, ideally Given / When / Then.
+      placeholder: |
+        - **Given** …, **when** …, **then** ….
+    validations:
+      required: true
+  - type: dropdown
+    id: points
+    attributes:
+      label: Story points
+      options: ["1", "2", "3", "5", "8", "13"]
+    validations:
+      required: false
+  - type: textarea
+    id: sources
+    attributes:
+      label: Historical sources
+      description: Primary sources backing the behaviour (constitution I), e.g. AGC source, flight journal, handbooks.
+    validations:
+      required: false
