@@ -1,0 +1,18 @@
+[package]
+name = "apollosim-agc"
+description = "Apollo Guidance Computer interface and implementations for apollosim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["apollo", "agc", "simulator"]
+categories = ["simulation"]
+
+[dependencies]
+
+[lints]
+workspace = true
+

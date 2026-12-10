@@ -1,0 +1,17 @@
+[package]
+name = "apollosim-sim"
+description = "Flight dynamics, environment and scenarios of apollosim (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["apollo", "agc", "simulator"]
+categories = ["simulation"]
+
+[dependencies]
+
+[lints]
+workspace = true

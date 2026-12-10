@@ -1,21 +1,27 @@
-[package]
-name = "apollosim"
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-description = "A graphical terminal simulator of the Apollo missions, built around the Apollo Guidance Computer"
 authors = ["Jean-Jacques Martrès <jjmartres@gmail.com>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jjmartres/apollosim"
-readme = "README.md"
-keywords = ["apollo", "agc", "simulator", "tui", "ratatui"]
-categories = ["simulation", "command-line-utilities"]
 
-[dependencies]
+[workspace.dependencies]
+# Internal crates (add sim, agc, rope here when first used; layering: scripts/check-layering.sh)
+apollosim-tui = { path = "crates/apollosim-tui", version = "0.1.0" }
+# External
 catppuccin = "2.9.1"
 color-eyre = "0.6.5"
 crossterm = "0.29.0"
 ratatui = "0.30.2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
 
 [profile.release]
 lto = true

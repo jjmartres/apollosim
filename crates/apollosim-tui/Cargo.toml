@@ -1,0 +1,22 @@
+[package]
+name = "apollosim-tui"
+description = "Terminal front-end of apollosim: layout, widgets, theme and input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["apollo", "tui", "ratatui", "catppuccin"]
+categories = ["command-line-interface", "simulation"]
+
+[dependencies]
+catppuccin.workspace = true
+ratatui.workspace = true
+
+[dev-dependencies]
+crossterm.workspace = true
+
+[lints]
+workspace = true

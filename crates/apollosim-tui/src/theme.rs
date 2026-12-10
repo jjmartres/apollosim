@@ -9,14 +9,19 @@ use ratatui::style::Color;
 /// One of the four Catppuccin flavors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Flavor {
+    /// The light flavor.
     Latte,
+    /// The lightest of the three dark flavors.
     Frappe,
+    /// The medium dark flavor.
     Macchiato,
+    /// The darkest flavor (default).
     #[default]
     Mocha,
 }
 
 impl Flavor {
+    /// Every flavor, from light to darkest.
     pub const ALL: [Flavor; 4] = [
         Flavor::Latte,
         Flavor::Frappe,
@@ -24,6 +29,7 @@ impl Flavor {
         Flavor::Mocha,
     ];
 
+    /// Display name, e.g. `"Frappé"`.
     pub fn name(self) -> &'static str {
         match self {
             Flavor::Latte => "Latte",
@@ -33,6 +39,7 @@ impl Flavor {
         }
     }
 
+    /// ASCII identifier for file names and settings, e.g. `"frappe"`.
     pub fn slug(self) -> &'static str {
         match self {
             Flavor::Latte => "latte",
@@ -42,6 +49,7 @@ impl Flavor {
         }
     }
 
+    /// The following flavor in [`Flavor::ALL`], wrapping around.
     pub fn next(self) -> Flavor {
         let i = Flavor::ALL.iter().position(|f| *f == self).unwrap_or(0);
         Flavor::ALL[(i + 1) % Flavor::ALL.len()]
@@ -60,39 +68,67 @@ impl Flavor {
 /// Semantic colours used by every widget.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    /// Flavor the colours come from.
     pub flavor: Flavor,
+    /// Whether the flavor is dark (every flavor except Latte).
     pub dark: bool,
     // Surfaces, from the deepest to the most raised.
+    /// Catppuccin `crust`.
     pub crust: Color,
+    /// Catppuccin `mantle`.
     pub mantle: Color,
+    /// Catppuccin `base`.
     pub base: Color,
+    /// Catppuccin `surface0`.
     pub surface0: Color,
+    /// Catppuccin `surface1`.
     pub surface1: Color,
+    /// Catppuccin `surface2`.
     pub surface2: Color,
+    /// Catppuccin `overlay0`.
     pub overlay0: Color,
+    /// Catppuccin `overlay1`.
     pub overlay1: Color,
     // Text.
+    /// Catppuccin `subtext0`.
     pub subtext0: Color,
+    /// Catppuccin `subtext1`.
     pub subtext1: Color,
+    /// Catppuccin `text`.
     pub text: Color,
     // Accents.
+    /// Catppuccin `rosewater`.
     pub rosewater: Color,
+    /// Catppuccin `flamingo`.
     pub flamingo: Color,
+    /// Catppuccin `pink`.
     pub pink: Color,
+    /// Catppuccin `mauve`.
     pub mauve: Color,
+    /// Catppuccin `red`.
     pub red: Color,
+    /// Catppuccin `maroon`.
     pub maroon: Color,
+    /// Catppuccin `peach`.
     pub peach: Color,
+    /// Catppuccin `yellow`.
     pub yellow: Color,
+    /// Catppuccin `green`.
     pub green: Color,
+    /// Catppuccin `teal`.
     pub teal: Color,
+    /// Catppuccin `sky`.
     pub sky: Color,
+    /// Catppuccin `sapphire`.
     pub sapphire: Color,
+    /// Catppuccin `blue`.
     pub blue: Color,
+    /// Catppuccin `lavender`.
     pub lavender: Color,
 }
 
 impl Theme {
+    /// Builds the theme of `flavor` from the Catppuccin palette.
     pub fn new(flavor: Flavor) -> Self {
         let f = match flavor.catppuccin() {
             FlavorName::Latte => &PALETTE.latte,

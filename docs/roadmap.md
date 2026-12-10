@@ -43,7 +43,8 @@ on its own branch, and governed by the project constitution (APS-2).
 
 ## Target architecture
 
-The constitution (APS-2) is expected to lock in this layering; specs may refine it.
+The constitution (APS-2, principle II) locks in this layering; the workspace implements it since
+APS-4 and `scripts/check-layering.sh` enforces it in CI.
 
 ```text
 apollosim (binary)

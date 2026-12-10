@@ -70,7 +70,24 @@ when specifying (spec-kit's feature script accepts `--number 12 --short-name <sl
 The plan's **Constitution Check** must pass; any justified exception goes in its *Complexity
 Tracking* table.
 
-## 5. Quality gates
+## 5. Where code goes
+
+The workspace is split into crates under `crates/` (see the
+[workspace layout](README.md#workspace-layout) and each crate's README):
+
+- terminal rendering, widgets, theme, input → `apollosim-tui`;
+- physics, environment, scenarios, clock → `apollosim-sim`;
+- the computer (`Agc` trait and implementations) → `apollosim-agc`;
+- rope assembly / loading → `apollosim-rope`;
+- wiring and the terminal lifecycle → `apollosim`.
+
+`apollosim-sim`, `apollosim-agc` and `apollosim-rope` must stay headless: never add `ratatui`,
+`crossterm` or an upper crate to them, even as a dev-dependency. Check with
+`scripts/check-layering.sh` (also run by CI). Shared versions, metadata and lints live in the root
+`Cargo.toml` (`[workspace.package]`, `[workspace.dependencies]`, `[workspace.lints]`): declare a
+dependency there and use `dep.workspace = true` in the crate.
+
+## 6. Quality gates
 
 Run these before every push; CI runs them on Linux, macOS and Windows and blocks the merge if any
 fails:
@@ -79,7 +96,8 @@ fails:
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo +1.89 check --all-targets   # minimum supported Rust version
+cargo +1.89 check --workspace --all-targets   # minimum supported Rust version
+scripts/check-layering.sh                    # crate layering
 ```
 
 - **Tests first** (constitution IV): unit tests for logic, snapshot tests for widgets, golden tests
@@ -89,7 +107,7 @@ cargo +1.89 check --all-targets   # minimum supported Rust version
 - **Portability** (constitution IX): no platform-specific code outside `#[cfg(...)]` modules, no
   shelling out, paths through `std::path`.
 
-## 6. Documentation and website
+## 7. Documentation and website
 
 Documentation is part of the change (constitution XI). In the **same pull request** as the
 behaviour it describes, update:
@@ -102,7 +120,7 @@ behaviour it describes, update:
 
 A story is not done until its documentation is written.
 
-## 7. Commits
+## 8. Commits
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org), in English, under your
 own name:
@@ -131,13 +149,13 @@ Scopes are crate or area names (`dsky`, `agc`, `sim`, `tui`, `roadmap`…). Ever
 story carries a `Refs: APS-n` trailer. Commits must not carry tool or assistant attribution
 trailers (such as `Co-Authored-By` lines added by tools).
 
-## 8. Changelog
+## 9. Changelog
 
 User-visible changes get a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the
 right [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) section (`Added`, `Changed`,
 `Fixed`, `Removed`…).
 
-## 9. Pull requests
+## 10. Pull requests
 
 1. Push the branch: `git push -u origin aps-<n>-<slug>`.
 2. Open a pull request against `main`. Title: a Conventional Commit summary ending with the story
@@ -147,7 +165,7 @@ right [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) section (`Added`,
 4. CI must be green on all platforms. Address review comments with new commits.
 5. Pull requests are **squash-merged**; the PR title becomes the commit on `main`.
 
-## 10. After merge
+## 11. After merge
 
 Remove the worktree and the branch from the main checkout:
 
@@ -163,12 +181,13 @@ git fetch --prune
 > directory, including its git-ignored files. Save any local file you want to keep before merging,
 > or merge without `--delete-branch` and clean up as above.
 
-## 11. Releases
+## 12. Releases
 
 Versions follow [Semantic Versioning](https://semver.org).
 
 1. In a pull request, rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`,
-   add a fresh empty `[Unreleased]` section and bump `version` in `Cargo.toml`.
+   add a fresh empty `[Unreleased]` section and bump `version` in `[workspace.package]` of the root
+   `Cargo.toml`.
 2. Once merged, tag `main` and push the tag:
 
    ```sh
@@ -182,7 +201,7 @@ Versions follow [Semantic Versioning](https://semver.org).
 
 Pre-releases use a suffix: `vX.Y.Z-rc.N`.
 
-## 12. License
+## 13. License
 
 By contributing, you agree that your contributions are dual-licensed under the
 [MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE) licenses, like the rest of the project.
