@@ -16,7 +16,8 @@ Test (windows-latest)
 MSRV
 Layering
 Dependencies
-Trivy'
+Trivy
+Coverage'
 
 contexts=$(printf '%s\n' "$REQUIRED_CHECKS" | sed 's/.*/"&"/' | paste -sd, -)
 payload=$(cat <<JSON

@@ -24,3 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trivy scan (vulnerabilities, secrets, misconfigurations) with results in code scanning,
   Dependabot security updates (`scripts/repo-security.sh`), grouped Dependabot updates, and
   every CI action pinned to a commit SHA.
+- Coverage gate: CI fails unless workspace line coverage is above 90% (`scripts/coverage.sh`),
+  with a per-file summary, an lcov artifact and a self-hosted README badge; the splash event loop
+  moved to a tested `app` module.

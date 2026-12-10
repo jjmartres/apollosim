@@ -221,6 +221,23 @@ mod tests {
     }
 
     #[test]
+    fn names_and_slugs_match_catppuccin() {
+        let names: Vec<_> = Flavor::ALL.iter().map(|f| f.name()).collect();
+        let slugs: Vec<_> = Flavor::ALL.iter().map(|f| f.slug()).collect();
+        assert_eq!(names, ["Latte", "Frappé", "Macchiato", "Mocha"]);
+        assert_eq!(slugs, ["latte", "frappe", "macchiato", "mocha"]);
+    }
+
+    #[test]
+    fn mix_blends_rgb_and_keeps_non_rgb_unchanged() {
+        let black = Color::Rgb(0, 0, 0);
+        let white = Color::Rgb(255, 255, 255);
+        assert_eq!(mix(black, white, 0.5), Color::Rgb(128, 128, 128));
+        assert_eq!(mix(black, white, 2.0), white);
+        assert_eq!(mix(Color::Reset, white, 0.5), Color::Reset);
+    }
+
+    #[test]
     fn next_cycles_through_all_flavors() {
         let mut f = Flavor::Latte;
         for _ in 0..4 {

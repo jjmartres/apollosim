@@ -75,3 +75,45 @@ jobs:
           toolchain: "1.89" # keep in sync with [workspace.package] rust-version in Cargo.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --all-features
+
+  coverage:
+    # Required check on main: keep this name in sync with scripts/protect-main.sh.
+    # Constitution X: line coverage MUST stay above 90% (threshold in scripts/coverage.sh).
+    name: Coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # only to publish the badge to the `badges` branch on pushes to main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-llvm-cov
+      - id: cov
+        run: scripts/coverage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage-lcov
+          path: target/coverage/lcov.info
+          if-no-files-found: ignore
+      - name: Publish badge
+        # The badge reflects main only; it lives alone on the orphan `badges` branch.
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cov.outputs.percent != ''
+        env:
+          PERCENT: ${{ steps.cov.outputs.percent }}
+        run: |
+          dir="$RUNNER_TEMP/badges"
+          mkdir -p "$dir"
+          scripts/coverage-badge.sh "$PERCENT" > "$dir/coverage.svg"
+          cd "$dir"
+          git init -q -b badges
+          git add coverage.svg
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "chore: coverage badge ($PERCENT%)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" badges

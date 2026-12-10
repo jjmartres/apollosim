@@ -58,7 +58,7 @@
 - [X] T013 [P] Add a "Security scanning" subsection to CONTRIBUTING.md (local trivy command, .trivyignore process, repo-security.sh, SHA pinning) and a CHANGELOG.md entry
 - [X] T014 [P] Tick T013 in specs/005-supply-chain/tasks.md (branch protection applied 2026-12-10)
 - [X] T015 Run quickstart §1–§4; commit, push, open the PR, wait for green CI and check code scanning (§5)
-- [ ] T016 After the user merges: run scripts/repo-security.sh and scripts/protect-main.sh (quickstart §6)
+- [X] T016 After the user merges: run scripts/repo-security.sh and scripts/protect-main.sh (quickstart §6)
 
 ## Dependencies & Execution Order
 
