@@ -1,28 +1,39 @@
-// Install section: offer the archive that matches the visitor's system.
-// Architecture is known on Chromium browsers (User-Agent Client Hints); elsewhere the most
-// common one is assumed and the other stays one click away under "Other platforms".
+// Download button: the archive of the latest release for the visitor's system, with a
+// selector for another platform. The architecture is known on Chromium browsers (User-Agent
+// Client Hints); elsewhere Macs default to Apple Silicon and PCs to x86_64.
 "use strict";
 
 (async () => {
-  const TARGETS = {
-    "x86_64-unknown-linux-gnu": { name: "Linux (x86_64)", os: "linux" },
-    "aarch64-unknown-linux-gnu": { name: "Linux (ARM64)", os: "linux" },
-    "aarch64-apple-darwin": { name: "macOS (Apple Silicon)", os: "macos" },
-    "x86_64-apple-darwin": { name: "macOS (Intel)", os: "macos" },
-    "x86_64-pc-windows-msvc": { name: "Windows", os: "windows" },
+  const box = document.getElementById("download");
+  const main = document.getElementById("dl-main");
+  const sum = document.getElementById("dl-sum");
+  const label = document.getElementById("dl-label");
+  const select = document.getElementById("dl-select");
+  const version = box.dataset.version;
+  const base = `https://github.com/jjmartres/apollosim/releases/download/${version}/apollosim-${version}-`;
+
+  const show = (target, detected) => {
+    const ext = target.includes("windows") ? "zip" : "tar.gz";
+    main.href = `${base}${target}.${ext}`;
+    sum.href = `${base}${target}.sha256`;
+    main.textContent = `Download for ${select.querySelector(`option[value="${target}"]`).textContent}`;
+    label.textContent = detected ? "Detected from your browser" : "Your choice";
+    select.value = target;
   };
+  select.addEventListener("change", () => show(select.value, false));
+  document.getElementById("dl-choose").hidden = false;
+
   const ua = navigator.userAgent;
   const hints = navigator.userAgentData;
   const platform = (hints && hints.platform) || navigator.platform || "";
-
   let os = null;
-  if (/iPhone|iPad|Android/i.test(ua)) os = null; // no terminal app to run it
+  if (/iPhone|iPad|Android/i.test(ua)) os = null; // no terminal to run it in
   else if (/Win/i.test(platform) || /Windows/i.test(ua)) os = "windows";
   else if (/Mac/i.test(platform) || /Mac OS X/i.test(ua)) os = "macos";
   else if (/Linux|X11/i.test(platform + ua)) os = "linux";
 
   let arm = /aarch64|arm64/i.test(platform + ua) ? true : null;
-  if (hints && hints.getHighEntropyValues) {
+  if (os && hints && hints.getHighEntropyValues) {
     try {
       const v = await hints.getHighEntropyValues(["architecture"]);
       if (v.architecture) arm = v.architecture === "arm";
@@ -31,40 +42,16 @@
     }
   }
 
-  const main = document.getElementById("dl-main");
-  const label = document.getElementById("dl-label");
   if (!os) {
+    // Phones and unknown systems: the button keeps leading to all downloads.
     main.textContent = "All downloads";
-    label.textContent = "apollosim runs in a desktop terminal: Linux, macOS or Windows";
+    label.textContent = "For a desktop terminal: Linux, macOS or Windows";
+    select.value = "";
     return;
   }
-  // Macs default to Apple Silicon, PCs to x86_64, when the browser does not say.
-  const target = {
+  show({
     macos: arm === false ? "x86_64-apple-darwin" : "aarch64-apple-darwin",
     linux: arm ? "aarch64-unknown-linux-gnu" : "x86_64-unknown-linux-gnu",
     windows: "x86_64-pc-windows-msvc",
-  }[os];
-
-  const link = document.querySelector(`.dl-other a[data-target="${target}"]`);
-  main.href = link.href;
-  main.textContent = `Download for ${TARGETS[target].name}`;
-  label.textContent = "Detected from your browser";
-  const sum = document.getElementById("dl-sum");
-  sum.href = link.href.replace(/\.(tar\.gz|zip)$/, ".sha256");
-  link.hidden = true;
-
-  const extract = document.getElementById("step-extract");
-  const run = document.getElementById("step-run");
-  if (os === "windows") {
-    extract.innerHTML = "<strong>Extract</strong> it: right-click the zip, <em>Extract All</em>.";
-    run.innerHTML = "<strong>Run</strong> <code>.\\apollosim.exe</code> in Windows Terminal.";
-  } else if (os === "macos") {
-    extract.innerHTML = "<strong>Extract</strong> it: double-click the archive in Finder.";
-    run.innerHTML = "<strong>Run</strong> <code>./apollosim</code> in a true-color terminal with a " +
-      '<a href="https://www.nerdfonts.com">Nerd Font</a> (iTerm2, kitty, WezTerm, Ghostty — not Terminal.app).';
-  } else {
-    extract.innerHTML = "<strong>Extract</strong> it: <code>tar -xzf apollosim-*.tar.gz</code>";
-    run.innerHTML = "<strong>Run</strong> <code>./apollosim</code> in a true-color terminal with a " +
-      '<a href="https://www.nerdfonts.com">Nerd Font</a> (kitty, WezTerm, Ghostty, GNOME Terminal, Konsole).';
-  }
+  }[os], true);
 })();

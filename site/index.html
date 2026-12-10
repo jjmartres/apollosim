@@ -30,7 +30,7 @@
         <a href="#replay">Replay</a>
         <a href="#about">About</a>
         <a href="#screens">Screens</a>
-        <a href="#install">Install</a>
+        <a href="#download">Download</a>
         <a href="#controls">Controls</a>
         <a href="#learn">Learn more</a>
         <a href="https://github.com/jjmartres/apollosim">GitHub</a>
@@ -48,6 +48,22 @@
         <h1 id="hero-title">Land on the Moon <em>from your terminal</em></h1>
         <p>A terminal simulator of the Apollo missions, built around the Apollo Guidance Computer.
           Below: Apollo&nbsp;11's powered descent, replayed from the historical record.</p>
+        <div id="download" class="dl" data-version="@VERSION@">
+          <a id="dl-main" class="dl-button" href="https://github.com/jjmartres/apollosim/releases">Download apollosim</a>
+          <p class="dl-meta">
+            <span id="dl-label">Linux · macOS · Windows</span> · @VERSION@ (pre-release) ·
+            <a id="dl-sum" href="https://github.com/jjmartres/apollosim/releases">checksum</a>
+            <label id="dl-choose" class="dl-choose" hidden>Other platform:
+              <select id="dl-select">
+                <option value="aarch64-apple-darwin">macOS (Apple Silicon)</option>
+                <option value="x86_64-apple-darwin">macOS (Intel)</option>
+                <option value="x86_64-pc-windows-msvc">Windows</option>
+                <option value="x86_64-unknown-linux-gnu">Linux (x86_64)</option>
+                <option value="aarch64-unknown-linux-gnu">Linux (ARM64)</option>
+              </select>
+            </label>
+          </p>
+        </div>
       </div>
 
       <figure id="fallback" class="fallback">
@@ -188,47 +204,6 @@
           <figcaption>1202 program alarm in P63</figcaption>
         </figure>
       </div>
-    </section>
-
-    <section id="install" class="block wrap">
-      <h2>Install</h2>
-      <div class="dl">
-        <a id="dl-main" class="dl-button" href="https://github.com/jjmartres/apollosim/releases">Download apollosim</a>
-        <p class="dl-meta"><span id="dl-label">One executable for Linux, macOS and Windows</span> ·
-          @VERSION@ (pre-release) · <a id="dl-sum" href="https://github.com/jjmartres/apollosim/releases">checksum</a></p>
-        <p class="dl-other"><span>Other platforms:</span>
-          <a data-target="x86_64-unknown-linux-gnu" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-x86_64-unknown-linux-gnu.tar.gz">Linux x86_64</a>
-          <a data-target="aarch64-unknown-linux-gnu" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-aarch64-unknown-linux-gnu.tar.gz">Linux ARM64</a>
-          <a data-target="aarch64-apple-darwin" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-aarch64-apple-darwin.tar.gz">macOS Apple Silicon</a>
-          <a data-target="x86_64-apple-darwin" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-x86_64-apple-darwin.tar.gz">macOS Intel</a>
-          <a data-target="x86_64-pc-windows-msvc" href="https://github.com/jjmartres/apollosim/releases/download/@VERSION@/apollosim-@VERSION@-x86_64-pc-windows-msvc.zip">Windows</a></p>
-      </div>
-
-      <ol class="steps">
-        <li><strong>Download</strong> the archive with the button above.</li>
-        <li id="step-extract"><strong>Extract</strong> it (double-click it, or <code>tar -xzf</code> the archive).</li>
-        <li id="step-run"><strong>Run</strong> <code>./apollosim</code> in a terminal with true color and a
-          <a href="https://www.nerdfonts.com">Nerd Font</a> (kitty, WezTerm, Ghostty, iTerm2, Windows Terminal…).</li>
-      </ol>
-
-      <details>
-        <summary>Verify the checksum, use the command line or build from source</summary>
-        <p>Each archive has a <code>.sha256</code> file next to it. In the folder holding both:</p>
-        <pre><code># Linux
-sha256sum -c apollosim-@VERSION@-x86_64-unknown-linux-gnu.sha256
-# macOS
-shasum -a 256 -c apollosim-@VERSION@-aarch64-apple-darwin.sha256
-# Windows (PowerShell): compare with the first word of the .sha256 file
-(Get-FileHash apollosim-@VERSION@-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash</code></pre>
-        <p>With the <a href="https://cli.github.com">GitHub CLI</a>:</p>
-        <pre><code>gh release download @VERSION@ --repo jjmartres/apollosim --pattern 'apollosim-@VERSION@-x86_64-unknown-linux-gnu.*'</code></pre>
-        <p>From source, with Rust 1.89 or newer:</p>
-        <pre><code>cargo install --git https://github.com/jjmartres/apollosim --tag @VERSION@</code></pre>
-        <p>The binaries are not signed. If macOS refuses to open a browser download, run
-          <code>xattr -d com.apple.quarantine apollosim</code> once; on Windows, SmartScreen may ask
-          for confirmation (<em>More info → Run anyway</em>). The mock-ups are drawn at 160 × 48
-          characters; the minimum terminal size comes with APS-15.</p>
-      </details>
     </section>
 
     <section id="controls" class="block wrap">
