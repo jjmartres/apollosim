@@ -1,10 +1,29 @@
+# Weekly version updates, grouped to limit noise. Security updates are enabled
+# separately (scripts/repo-security.sh) and are not grouped.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+      include: scope # → "build(deps): …"
+    labels: [dependencies]
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+      include: scope # → "ci(deps): …"; actions are pinned by SHA, Dependabot bumps SHA + comment
+    labels: [dependencies]
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]

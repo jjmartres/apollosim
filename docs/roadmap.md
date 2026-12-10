@@ -29,7 +29,7 @@ on its own branch, and governed by the project constitution (APS-2).
 
 | Key | Epic | Release | Points |
 | --- | --- | --- | --- |
-| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 24 |
+| [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 27 |
 | [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 29 |
 | [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
 | [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 42 |
@@ -272,6 +272,33 @@ repository.
 - The README links to the site, and `CONTRIBUTING.md` explains how to preview
   it locally and that it is updated in the same pull request as the features it
   presents (constitution principle XI).
+
+### APS-101 · [Story] Vulnerability scanning and automated security updates
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-1 |
+| Priority | High |
+| Story points | 3 |
+| Labels | `ci`, `security` |
+| Depends on | APS-5 |
+
+> Keys are sequential: the APS-1 block (APS-2…APS-9) was full, so this follow-up of APS-5 takes
+> the next free key.
+
+**User story:** As the maintainer, I want the repository scanned for vulnerabilities, leaked
+secrets and misconfigurations, and vulnerable dependencies fixed automatically, so that security
+issues surface in GitHub's Security tab and get patched without manual watch.
+
+**Acceptance criteria**
+
+- A Trivy filesystem scan (vulnerabilities, secrets, misconfigurations) runs on pull requests,
+  pushes to `main`, weekly and on demand; all findings go to code scanning (SARIF) and fixable
+  HIGH/CRITICAL ones fail the `Trivy` check, which is required on `main`.
+- Every action in the workflows is pinned to a full commit SHA with its version in a comment.
+- Dependabot vulnerability alerts and automated security fixes are enabled by
+  `scripts/repo-security.sh`; version updates are grouped (minor/patch), prefixed
+  `build(deps)`/`ci(deps)` and labelled `dependencies`.
 
 ---
 

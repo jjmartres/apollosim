@@ -1,0 +1,3 @@
+# Trivy findings deliberately ignored (see CONTRIBUTING.md, "Security scanning").
+# One finding id per line (CVE-…, GHSA-…, RUSTSEC-…, secret rule id or AVD-…),
+# always preceded by a comment: why it does not apply, tracking issue, revisit-by date.
