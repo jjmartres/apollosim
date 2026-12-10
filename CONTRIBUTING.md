@@ -134,8 +134,30 @@ scripts/check-deny-policy.sh        # after editing deny.toml: the policy still 
 - a crate under another licence: add a `[[licenses.exceptions]]` entry for that crate only, with a
   comment explaining why it is compatible.
 
+**Security scanning.** The **Trivy** job scans the repository for vulnerable dependencies, leaked
+secrets and misconfigurations. Every finding is published in the Security tab (code scanning);
+fixable HIGH or CRITICAL ones fail the check. Run it locally with
+[Trivy](https://trivy.dev):
+
+```sh
+trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
+```
+
+A false positive (e.g. a test fixture that looks like a secret) goes in
+[`.trivyignore`](.trivyignore): one finding id per line, preceded by a comment with the reason,
+the tracking issue and a revisit-by date.
+
+**Dependabot** opens grouped weekly update pull requests (`build(deps): …` for crates,
+`ci(deps): …` for actions) and, for vulnerable dependencies, security update pull requests. Alerts
+and security updates are enabled by [`scripts/repo-security.sh`](scripts/repo-security.sh).
+
+**Pinned actions.** Every action in `.github/workflows` is referenced by a full commit SHA with its
+version in a comment (`uses: owner/action@<sha> # vX.Y.Z`), so a moved or compromised tag cannot
+change what runs in CI. Follow this form when adding an action; Dependabot keeps the pins current.
+
 **Branch protection.** `main` only accepts pull requests whose required checks pass on an
-up-to-date branch: Format, Clippy, Test (Linux, macOS, Windows), MSRV, Layering and Dependencies.
+up-to-date branch: Format, Clippy, Test (Linux, macOS, Windows), MSRV, Layering, Dependencies and
+Trivy.
 The settings live in [`scripts/protect-main.sh`](scripts/protect-main.sh). When you add or rename a
 CI job, update its list in the same pull request; the maintainer re-runs the script after merge.
 

@@ -51,7 +51,7 @@ must fail against a permissive policy before the real policy is accepted.
 - [X] T010 [P] Add a "Dependencies and supply chain" section to CONTRIBUTING.md (local `cargo deny check`, install, exception process per contracts/dependency-policy.md, licence rule, required checks and `scripts/protect-main.sh` when CI jobs change)
 - [X] T011 [P] Add `cargo deny check` to the Development commands in README.md and a supply-chain badge; add CHANGELOG.md `[Unreleased]` entry
 - [X] T012 Commit, push `aps-5-supply-chain`, open the PR with the constitution checklist, wait for green CI including `Dependencies`
-- [ ] T013 After the user merges: run `scripts/protect-main.sh`, verify with quickstart §4, trigger `gh workflow run supply-chain.yml` once
+- [X] T013 After the user merges: run `scripts/protect-main.sh`, verify with quickstart §4, trigger `gh workflow run supply-chain.yml` once
 
 ## Dependencies & Execution Order
 

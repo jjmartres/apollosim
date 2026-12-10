@@ -21,3 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`scripts/check-layering.sh`) run in CI.
 - Supply-chain policy (`deny.toml`) checked by cargo-deny on every pull request and weekly,
   and reproducible branch protection for `main` (`scripts/protect-main.sh`).
+- Trivy scan (vulnerabilities, secrets, misconfigurations) with results in code scanning,
+  Dependabot security updates (`scripts/repo-security.sh`), grouped Dependabot updates, and
+  every CI action pinned to a commit SHA.
