@@ -1,0 +1,36 @@
+---
+source: crates/apollosim-tui/src/widgets/mod.rs
+expression: "format!(\"{buf:?}\")"
+---
+Buffer {
+    area: Rect { x: 0, y: 0, width: 40, height: 4 },
+    content: [
+        "╭ ● CDR window ────╮╭ ● DSKY · LGC ────╮",
+        "│                  ││                  │",
+        "│                  ││                  │",
+        "╰──────────────────╯╰──────────────────╯",
+    ],
+    styles: [
+        x: 0, y: 0, fg: Rgb(30, 102, 245), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 4, y: 0, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: BOLD,
+        x: 14, y: 0, fg: Rgb(30, 102, 245), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 20, y: 0, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 21, y: 0, fg: Rgb(64, 160, 43), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 24, y: 0, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: BOLD,
+        x: 34, y: 0, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 0, y: 1, fg: Rgb(30, 102, 245), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 1, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 19, y: 1, fg: Rgb(30, 102, 245), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 20, y: 1, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 21, y: 1, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 39, y: 1, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 0, y: 2, fg: Rgb(30, 102, 245), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 2, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 19, y: 2, fg: Rgb(30, 102, 245), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 20, y: 2, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 21, y: 2, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 39, y: 2, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 0, y: 3, fg: Rgb(30, 102, 245), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 20, y: 3, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+    ]
+}

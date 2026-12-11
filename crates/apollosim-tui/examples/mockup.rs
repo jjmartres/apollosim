@@ -14,7 +14,14 @@
 
 use std::{fs, io, path::Path};
 
-use apollosim_tui::theme::{Flavor, Theme, mix};
+use apollosim_tui::{
+    theme::{Flavor, Theme, mix},
+    tone::Tone,
+    widgets::{
+        Entry, Gauge, HalfBlocks, Panel, Pill, Register, StatusLight, Tape, Timeline,
+        canvas::{bitmap, overlay},
+    },
+};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::{
     Frame, Terminal,
@@ -22,15 +29,11 @@ use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Margin, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span},
     widgets::{Block, BorderType, Widget},
 };
 
 const WIDTH: u16 = 160;
 const HEIGHT: u16 = 48;
-
-const CAP_L: &str = "\u{e0b6}";
-const CAP_R: &str = "\u{e0b4}";
 
 // ---------------------------------------------------------------------------
 // Scenes
@@ -117,15 +120,6 @@ enum View {
     Surface { alt_ft: f64, lpd_deg: f64 },
     /// Windows up: black sky with the Earth.
     Sky,
-}
-
-#[derive(Clone, Copy)]
-enum Tone {
-    Normal,
-    Good,
-    Info,
-    Warn,
-    Alarm,
 }
 
 struct Cockpit {
@@ -230,16 +224,6 @@ fn draw_alarm_1202(frame: &mut Frame, t: &Theme) {
     );
 }
 
-fn tone(t: &Theme, tone: Tone) -> Color {
-    match tone {
-        Tone::Normal => t.subtext1,
-        Tone::Good => t.green,
-        Tone::Info => t.sapphire,
-        Tone::Warn => t.yellow,
-        Tone::Alarm => t.red,
-    }
-}
-
 fn cockpit(frame: &mut Frame, t: &Theme, c: &Cockpit) {
     let area = frame.area();
     let buf = frame.buffer_mut();
@@ -301,16 +285,25 @@ fn cockpit(frame: &mut Frame, t: &Theme, c: &Cockpit) {
 // Chrome: bars, panels, pills
 // ---------------------------------------------------------------------------
 
-/// Draws a rounded pill and returns its width.
-fn pill(buf: &mut Buffer, x: u16, y: u16, text: &str, fg: Color, bg: Color, outside: Color) -> u16 {
-    let cap = Style::new().fg(bg).bg(outside);
-    buf.set_string(x, y, CAP_L, cap);
-    let body = format!(" {text} ");
-    let style = Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD);
-    buf.set_string(x + 1, y, &body, style);
-    let w = body.chars().count() as u16;
-    buf.set_string(x + 1 + w, y, CAP_R, cap);
-    w + 2
+/// Draws a library [`Pill`] at (`x`, `y`) and returns its width.
+#[allow(clippy::too_many_arguments)]
+fn pill(
+    buf: &mut Buffer,
+    t: &Theme,
+    x: u16,
+    y: u16,
+    text: &str,
+    fg: Color,
+    bg: Color,
+    outside: Option<Color>,
+) -> u16 {
+    let mut pill = Pill::new(t, text).fg(fg).bg(bg);
+    if let Some(outside) = outside {
+        pill = pill.outside(outside);
+    }
+    let width = pill.width();
+    pill.render(Rect::new(x, y, width, 1), buf);
+    width
 }
 
 /// Writes a string and returns the position right after it.
@@ -318,15 +311,20 @@ fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, style: Style) -> (u16, u16)
     buf.set_stringn(x, y, text, usize::MAX, style)
 }
 
-fn pill_width(text: &str) -> u16 {
-    text.chars().count() as u16 + 4
-}
-
 fn header_bar(buf: &mut Buffer, t: &Theme, area: Rect, crumbs: &[&str], program: &str, met: &str) {
     buf.set_style(area, Style::new().bg(t.mantle));
     let y = area.y;
     let mut x = area.x + 1;
-    x += pill(buf, x, y, "◉ APOLLOSIM", t.crust, t.mauve, t.mantle) + 2;
+    x += pill(
+        buf,
+        t,
+        x,
+        y,
+        "◉ APOLLOSIM",
+        t.crust,
+        t.mauve,
+        Some(t.mantle),
+    ) + 2;
     for (i, crumb) in crumbs.iter().enumerate() {
         let style = if i + 1 == crumbs.len() {
             Style::new().fg(t.text).add_modifier(Modifier::BOLD)
@@ -344,14 +342,14 @@ fn header_bar(buf: &mut Buffer, t: &Theme, area: Rect, crumbs: &[&str], program:
     let flavor = format!("◐ {}", t.flavor.name());
     let mut rx = area.right()
         - 1
-        - pill_width(&met_text)
-        - pill_width("×1")
+        - Pill::new(t, met_text.as_str()).width()
+        - Pill::new(t, "×1").width()
         - flavor.chars().count() as u16
         - 3;
     let (nx, _) = put(buf, rx, y, &flavor, Style::new().fg(t.overlay1));
     rx = nx + 2;
-    rx += pill(buf, rx, y, "×1", t.text, t.surface1, t.mantle) + 1;
-    pill(buf, rx, y, &met_text, t.crust, t.green, t.mantle);
+    rx += pill(buf, t, rx, y, "×1", t.text, t.surface1, Some(t.mantle)) + 1;
+    pill(buf, t, rx, y, &met_text, t.crust, t.green, Some(t.mantle));
 }
 
 fn footer_bar(buf: &mut Buffer, t: &Theme, area: Rect, keys: &[(&str, &str)]) {
@@ -363,18 +361,6 @@ fn footer_bar(buf: &mut Buffer, t: &Theme, area: Rect, keys: &[(&str, &str)]) {
         let (nx, _) = put(buf, nx + 1, area.y, label, Style::new().fg(t.overlay1));
         x = nx + 3;
     }
-}
-
-fn panel<'a>(t: &Theme, title: &'a str, accent: Color, focused: bool) -> Block<'a> {
-    Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(if focused { accent } else { t.surface1 }))
-        .title(Line::from(vec![
-            Span::styled(" ● ", Style::new().fg(accent)),
-            Span::styled(title, Style::new().fg(t.text).add_modifier(Modifier::BOLD)),
-            Span::raw(" "),
-        ]))
-        .style(Style::new().bg(t.base))
 }
 
 // ---------------------------------------------------------------------------
@@ -449,82 +435,8 @@ fn crater_shade(gx: f64, gy: f64, min_cell: f64) -> f64 {
     b
 }
 
-/// Averages four sub-pixel samples to soften procedural noise.
-fn supersample(pixel: &impl Fn(f64, f64) -> Color, x: f64, y: f64) -> Color {
-    let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
-    for (dx, dy) in [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
-        if let Color::Rgb(pr, pg, pb) = pixel(x + dx, y + dy) {
-            r += pr as f64;
-            g += pg as f64;
-            b += pb as f64;
-        }
-    }
-    Color::Rgb((r / 4.0) as u8, (g / 4.0) as u8, (b / 4.0) as u8)
-}
-
-/// Paints `area` with half-block "pixels": two square-ish pixels per cell.
-fn paint(buf: &mut Buffer, area: Rect, pixel: impl Fn(f64, f64) -> Color) {
-    for row in 0..area.height {
-        for col in 0..area.width {
-            let (x, y) = (col as f64 + 0.5, row as f64 * 2.0 + 0.5);
-            let top = supersample(&pixel, x, y);
-            let bottom = supersample(&pixel, x, y + 1.0);
-            buf[(area.x + col, area.y + row)]
-                .set_symbol("▀")
-                .set_fg(top)
-                .set_bg(bottom);
-        }
-    }
-}
-
-/// Paints a pixel bitmap (`w`×`h` pixels, two pixel rows per cell) at (`x`, `y`).
-fn bitmap(
-    buf: &mut Buffer,
-    x: u16,
-    y: u16,
-    w: usize,
-    h: usize,
-    color: impl Fn(usize, usize) -> Color,
-) {
-    for row in 0..h.div_ceil(2) {
-        for col in 0..w {
-            let (cx, cy) = (x + col as u16, y + row as u16);
-            let top = color(col, row * 2);
-            let bottom = if row * 2 + 1 < h {
-                color(col, row * 2 + 1)
-            } else {
-                under(buf, cx, cy)
-            };
-            buf[(cx, cy)].set_symbol("▀").set_fg(top).set_bg(bottom);
-        }
-    }
-}
-
-/// The colour visible behind a cell (top pixel of a half-block, or its background).
-fn under(buf: &Buffer, x: u16, y: u16) -> Color {
-    let cell = &buf[(x, y)];
-    if cell.symbol() == "▀" {
-        cell.fg
-    } else {
-        cell.bg
-    }
-}
-
-/// Writes text over pixels, keeping what is visible behind each cell.
-fn overlay(buf: &mut Buffer, x: u16, y: u16, text: &str, fg: Color, bold: bool) {
-    for (i, ch) in text.chars().enumerate() {
-        let x = x + i as u16;
-        let mut style = Style::new().fg(fg).bg(under(buf, x, y));
-        if bold {
-            style = style.add_modifier(Modifier::BOLD);
-        }
-        buf[(x, y)].set_symbol(&ch.to_string()).set_style(style);
-    }
-}
-
-fn pill_over(buf: &mut Buffer, x: u16, y: u16, text: &str, fg: Color, bg: Color) -> u16 {
-    let outside = under(buf, x, y);
-    pill(buf, x, y, text, fg, bg, outside)
+fn pill_over(buf: &mut Buffer, t: &Theme, x: u16, y: u16, text: &str, fg: Color, bg: Color) -> u16 {
+    pill(buf, t, x, y, text, fg, bg, None)
 }
 
 fn inside(poly: &[(f64, f64)], x: f64, y: f64) -> bool {
@@ -574,7 +486,7 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
         View::Surface { .. } => "CDR window · landing point designator",
         View::Sky => "CDR window · windows up",
     };
-    let block = panel(t, title, t.blue, true);
+    let block = Panel::new(t, title).accent(t.blue).focused(true).block();
     let inner = block.inner(area);
     block.render(area, buf);
 
@@ -588,7 +500,7 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
         View::Surface { alt_ft, .. } => {
             let alt_m = alt_ft * 0.3048;
             let dip = (2.0 * alt_m / 1_737_400.0).sqrt().to_degrees();
-            paint(buf, inner, |x, y| {
+            HalfBlocks::new(t, |_: &Theme, x: f64, y: f64| {
                 let d = LPD_TOP + y * k;
                 let a = (x - axis) * k;
                 if d <= dip {
@@ -603,11 +515,12 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
                 let relief = crater_shade(gx, gy, footprint * 3.0);
                 let horizon = (1.0 - (d - dip) / 6.0).clamp(0.0, 1.0);
                 t.shade(albedo + 0.8 * relief * (1.0 - horizon) + 0.12 * horizon)
-            });
+            })
+            .render(inner, buf);
         }
         View::Sky => {
             let (ex, ey, er) = (axis - w * 0.30, h * 0.34, 8.0);
-            paint(buf, inner, |x, y| {
+            HalfBlocks::new(t, |_: &Theme, x: f64, y: f64| {
                 let (dx, dy) = (x - ex, y - ey);
                 let r = (dx * dx + dy * dy).sqrt();
                 if r < er {
@@ -618,7 +531,8 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
                     return mix(void, star(t), 0.3 + unit(s) * 0.7);
                 }
                 void
-            });
+            })
+            .render(inner, buf);
             let lx = inner.x + ex as u16 - 3;
             let ly = inner.y + ((ey + er) / 2.0) as u16 + 2;
             overlay(buf, lx, ly, "EARTH", t.overlay1, false);
@@ -661,7 +575,7 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
         let r = row_of(deg as f64);
         if deg % 10 == 0 {
             overlay(buf, col - 1, r, "─┼─", reticle, false);
-            pill_over(buf, col - 7, r, &format!("{deg:>2}"), t.crust, reticle);
+            pill_over(buf, t, col - 7, r, &format!("{deg:>2}"), t.crust, reticle);
         } else {
             overlay(buf, col - 1, r, "─┤", reticle, false);
         }
@@ -679,6 +593,7 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
         overlay(buf, col + 1, r, "──", t.yellow, false);
         pill_over(
             buf,
+            t,
             col + 3,
             r,
             &format!("◆ LS {lpd_deg:.0}°"),
@@ -692,7 +607,7 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
     let y = inner.y + 1;
     for (label, value) in c.hud {
         let text = format!("{label} {value}");
-        x += pill_over(buf, x, y, &text, t.text, t.surface0) + 1;
+        x += pill_over(buf, t, x, y, &text, t.text, t.surface0) + 1;
     }
 }
 
@@ -700,88 +615,25 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
 // DSKY
 // ---------------------------------------------------------------------------
 
-/// Which segments each seven-segment glyph lights.
-fn segments(ch: char) -> &'static str {
-    match ch {
-        '0' => "abcdef",
-        '1' => "bc",
-        '2' => "abged",
-        '3' => "abgcd",
-        '4' => "fgbc",
-        '5' => "afgcd",
-        '6' => "afgedc",
-        '7' => "abc",
-        '8' => "abcdefg",
-        '9' => "abcdfg",
-        '-' => "g",
-        _ => "",
-    }
-}
-
-/// Pixels of each segment in a 3×7 glyph.
-fn segment_pixels(seg: char) -> &'static [(usize, usize)] {
-    match seg {
-        'a' => &[(0, 0), (1, 0), (2, 0)],
-        'b' => &[(2, 0), (2, 1), (2, 2), (2, 3)],
-        'c' => &[(2, 3), (2, 4), (2, 5), (2, 6)],
-        'd' => &[(0, 6), (1, 6), (2, 6)],
-        'e' => &[(0, 3), (0, 4), (0, 5), (0, 6)],
-        'f' => &[(0, 0), (0, 1), (0, 2), (0, 3)],
-        'g' => &[(0, 3), (1, 3), (2, 3)],
-        _ => &[],
-    }
-}
-
-/// Draws a DSKY register (optional sign + digits) as 3×7-pixel seven-segment
-/// glyphs, with unlit segments faintly visible like a real EL panel.
-fn seven_seg(buf: &mut Buffer, t: &Theme, x: u16, y: u16, text: &str, bg: Color) {
-    let ghost = mix(bg, t.green, 0.07);
-    let signed = text.chars().count() == 6;
-    for (i, ch) in text.chars().enumerate() {
-        let sign = signed && i == 0;
-        bitmap(buf, x + i as u16 * 4, y, 3, 8, |px, py| {
-            if sign {
-                let plus = [(1, 2), (0, 3), (1, 3), (2, 3), (1, 4)];
-                let on = match ch {
-                    '+' => plus.contains(&(px, py)),
-                    '-' => py == 3,
-                    _ => false,
-                };
-                return if on {
-                    t.green
-                } else if plus.contains(&(px, py)) {
-                    ghost
-                } else {
-                    bg
-                };
-            }
-            let hit = |s: char| segment_pixels(s).contains(&(px, py));
-            if segments(ch).chars().any(hit) {
-                t.green
-            } else if "abcdefg".chars().any(hit) {
-                ghost
-            } else {
-                bg
-            }
-        });
-    }
-}
-
-fn status_light(buf: &mut Buffer, t: &Theme, x: u16, y: u16, label: &str, lit: bool) {
-    let warning = matches!(
+/// The LM DSKY lights that show a warning (yellow) rather than a status.
+fn is_warning(label: &str) -> bool {
+    matches!(
         label,
         "PROG" | "TEMP" | "GIMB LOCK" | "RESTART" | "TRACKER" | "ALT" | "VEL"
-    );
-    let (fg, bg) = match (lit, warning) {
-        (false, _) => (t.overlay0, t.surface0),
-        (true, true) => (t.crust, t.yellow),
-        (true, false) => (t.crust, t.rosewater),
-    };
-    pill(buf, x, y, &format!("{label:^9}"), fg, bg, t.base);
+    )
+}
+
+fn seven_seg(buf: &mut Buffer, t: &Theme, x: u16, y: u16, text: &str, bg: Color) {
+    let register = Register::new(t, text).background(bg);
+    let width = register.width();
+    register.render(Rect::new(x, y, width, 4), buf);
 }
 
 fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
-    let block = panel(t, "DSKY · LGC", t.green, false);
+    let block = Panel::new(t, "DSKY · LGC")
+        .accent(t.green)
+        .focused(false)
+        .block();
     let inner = block.inner(area).inner(Margin::new(1, 0));
     block.render(area, buf);
     let [lights, _, screen] = Layout::horizontal([
@@ -805,8 +657,12 @@ fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
     let lit = |l: &str| c.lit.contains(&l);
     for (i, (l, r)) in left.iter().zip(right).enumerate() {
         let y = lights.y + 2 + i as u16 * 4;
-        status_light(buf, t, lights.x, y, l, lit(l));
-        status_light(buf, t, lights.x + 14, y, r, lit(r));
+        for (x, label) in [(lights.x, *l), (lights.x + 14, r)] {
+            StatusLight::new(t, label)
+                .lit(lit(label))
+                .warning(is_warning(label))
+                .render(Rect::new(x, y, 13, 1), buf);
+        }
     }
 
     // Electroluminescent display in its own bezel.
@@ -824,7 +680,7 @@ fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
         } else {
             (t.surface1, t.surface0)
         };
-        pill(buf, x, y, text, fg, b, bg);
+        pill(buf, t, x, y, text, fg, b, Some(bg));
     };
     label(buf, x, y, "COMP ACTY", lit("COMP ACTY"));
     label(buf, x + 15, y, "PROG", true);
@@ -860,7 +716,7 @@ fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
                     "CLR" | "KEY REL" | "RSET" => (t.text, t.surface2),
                     _ => (t.text, t.surface1),
                 };
-                pill(buf, kx, ky, &text, fg, bg, t.base);
+                pill(buf, t, kx, ky, &text, fg, bg, Some(t.base));
             }
             kx += w + 1;
         }
@@ -872,7 +728,10 @@ fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
 // ---------------------------------------------------------------------------
 
 fn fdai_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
-    let block = panel(t, "FDAI", t.lavender, false);
+    let block = Panel::new(t, "FDAI")
+        .accent(t.lavender)
+        .focused(false)
+        .block();
     let inner = block.inner(area);
     block.render(area, buf);
     let ball = Rect::new(inner.x + 1, inner.y, 21, inner.height);
@@ -882,7 +741,7 @@ fn fdai_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
     let scale = r / 60.0;
     let sky = mix(t.void(), t.glow(), 0.80);
     let ground = mix(t.void(), t.glow(), 0.12);
-    paint(buf, ball, |x, y| {
+    HalfBlocks::new(t, |_: &Theme, x: f64, y: f64| {
         let (dx, dy) = (x - cx, y - cy);
         let d = (dx * dx + dy * dy).sqrt();
         if d > r + 0.5 {
@@ -901,7 +760,8 @@ fn fdai_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
             ground
         };
         mix(t.void(), base, rim)
-    });
+    })
+    .render(ball, buf);
     let mid = ball.y + ball.height / 2;
     overlay(buf, ball.x + 4, mid, "━━━", t.yellow, true);
     overlay(buf, ball.x + 10, mid, "◆", t.yellow, true);
@@ -921,46 +781,27 @@ fn fdai_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
 }
 
 fn tapes_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
-    let block = panel(t, "ALT · ALT RATE", t.sky, false);
+    let block = Panel::new(t, "ALT · ALT RATE")
+        .accent(t.sky)
+        .focused(false)
+        .block();
     let inner = block.inner(area);
     block.render(area, buf);
-    let mid = inner.height / 2;
-    let mut tape = |x: u16, value: i32, step: i32, unit: &str, accent: Color| {
-        let base = value - value.rem_euclid(step);
-        for r in 0..inner.height {
-            let v = base + (mid as i32 - r as i32) * step;
-            let dist = (r as i32 - mid as i32).unsigned_abs() as f64 / mid as f64;
-            let fg = mix(t.subtext0, t.mantle, dist * 0.8);
-            let style = Style::new().fg(fg).bg(t.mantle);
-            buf.set_string(x, inner.y + r, format!(" {v:>6} ─"), style);
-        }
-        let text = format!("{value:>6} {unit}");
-        pill(buf, x - 1, inner.y + mid, &text, t.crust, accent, t.mantle);
-    };
     let step = if c.alt_ft > 10_000 { 500 } else { 100 };
-    tape(inner.x + 2, c.alt_ft, step, "ft", t.green);
-    tape(inner.x + 18, c.alt_rate, 10, "f/s", t.sky);
-}
-
-fn bar(buf: &mut Buffer, t: &Theme, area: Rect, label: &str, ratio: f64, color: Color) {
-    buf.set_string(area.x, area.y, label, Style::new().fg(t.subtext1));
-    let value = format!("{:>4.0}%", ratio * 100.0);
-    let value_style = Style::new().fg(color).add_modifier(Modifier::BOLD);
-    buf.set_string(area.right() - 5, area.y, &value, value_style);
-    let (x0, width) = (area.x + 13, area.width - 19);
-    let filled = (width as f64 * ratio).round() as u16;
-    for i in 0..width {
-        let fg = if i < filled {
-            mix(t.surface2, color, 0.35 + 0.65 * i as f64 / width as f64)
-        } else {
-            t.surface0
-        };
-        buf.set_string(x0 + i, area.y, "━", Style::new().fg(fg));
-    }
+    let column = |dx: u16| Rect::new(inner.x + dx, inner.y, 15, inner.height);
+    Tape::new(t, c.alt_ft, step, "ft")
+        .accent(t.green)
+        .render(column(1), buf);
+    Tape::new(t, c.alt_rate, 10, "f/s")
+        .accent(t.sky)
+        .render(column(17), buf);
 }
 
 fn propulsion_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
-    let block = panel(t, "PROPULSION", t.peach, false);
+    let block = Panel::new(t, "PROPULSION")
+        .accent(t.peach)
+        .focused(false)
+        .block();
     let inner = block.inner(area).inner(Margin::new(1, 0));
     block.render(area, buf);
     let fuel = if c.fuel < 0.1 { t.red } else { t.green };
@@ -973,37 +814,23 @@ fn propulsion_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
     ];
     for (i, (label, ratio, color)) in gauges.into_iter().enumerate() {
         let row = Rect::new(inner.x, inner.y + i as u16 * 2, inner.width, 1);
-        bar(buf, t, row, label, ratio, color);
+        Gauge::new(t, label, ratio).color(color).render(row, buf);
     }
 }
 
 fn log_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
-    let block = panel(t, "MISSION LOG · CAPCOM", t.mauve, false);
+    let block = Panel::new(t, "MISSION LOG · CAPCOM")
+        .accent(t.mauve)
+        .focused(false)
+        .block();
     let inner = block.inner(area).inner(Margin::new(1, 0));
     block.render(area, buf);
-    for (i, (time, msg, kind)) in c.log.iter().enumerate() {
-        let y = inner.y + i as u16 * 2;
-        let color = tone(t, *kind);
-        let last = i + 1 == c.log.len();
-        buf.set_string(
-            inner.x,
-            y,
-            if last { "◉" } else { "●" },
-            Style::new().fg(color),
-        );
-        buf.set_string(inner.x + 2, y, *time, Style::new().fg(t.overlay1));
-        let mut style = Style::new().fg(match kind {
-            Tone::Normal => t.text,
-            _ => color,
-        });
-        if last {
-            style = style.add_modifier(Modifier::BOLD);
-        }
-        buf.set_string(inner.x + 13, y, *msg, style);
-        if !last {
-            buf.set_string(inner.x, y + 1, "│", Style::new().fg(t.surface1));
-        }
-    }
+    let entries: Vec<Entry> = c
+        .log
+        .iter()
+        .map(|&(time, text, tone)| Entry { time, text, tone })
+        .collect();
+    Timeline::new(t, &entries).render(inner, buf);
 }
 
 // ---------------------------------------------------------------------------
@@ -1114,7 +941,10 @@ fn draw_mission_select(frame: &mut Frame, t: &Theme) {
     let art = art.inner(Margin::new(1, 0));
 
     // Space art: the Moon, close, with the Earth rising behind it.
-    let block = panel(t, "Earthrise", t.blue, false);
+    let block = Panel::new(t, "Earthrise")
+        .accent(t.blue)
+        .focused(false)
+        .block();
     let canvas = block.inner(art);
     block.render(art, buf);
     let w = canvas.width as f64;
@@ -1123,7 +953,7 @@ fn draw_mission_select(frame: &mut Frame, t: &Theme) {
     let (ex, ey, er) = (w * 0.80, h * 0.20, h * 0.09);
     let light = (-0.62f64, -0.30f64, 0.72f64);
     let void = t.void();
-    paint(buf, canvas, |x, y| {
+    HalfBlocks::new(t, |_: &Theme, x: f64, y: f64| {
         let (dx, dy) = ((x - mx) / mr, (y - my) / mr);
         let d2 = dx * dx + dy * dy;
         if d2 < 1.0 {
@@ -1144,7 +974,8 @@ fn draw_mission_select(frame: &mut Frame, t: &Theme) {
             return mix(void, star(t), 0.25 + unit(s) * 0.75);
         }
         void
-    });
+    })
+    .render(canvas, buf);
     let caption = "Earthrise · Apollo 8 · 24 Dec 1968";
     overlay(buf, canvas.x + 2, canvas.y + 1, caption, t.overlay1, false);
 
@@ -1167,7 +998,10 @@ fn draw_mission_select(frame: &mut Frame, t: &Theme) {
     let rest = " · July 1969 · Luminary099 / Comanche055";
     buf.set_string(nx, subtitle.y, rest, Style::new().fg(t.overlay1));
 
-    let block = panel(t, "Mission phases", t.green, true);
+    let block = Panel::new(t, "Mission phases")
+        .accent(t.green)
+        .focused(true)
+        .block();
     let inner = block.inner(list);
     block.render(list, buf);
     let phases: [(&str, &str, &str, bool); 9] = [
@@ -1199,15 +1033,18 @@ fn draw_mission_select(frame: &mut Frame, t: &Theme) {
             Style::new().fg(t.subtext1).bg(bg)
         };
         buf.set_string(row.x + 6, y, *name, name_style);
-        let tx = row.right() - pill_width(prog) - 1;
+        let tx = row.right() - Pill::new(t, *prog).width() - 1;
         if *selected {
-            pill(buf, tx, y, prog, t.crust, t.green, bg);
+            pill(buf, t, tx, y, prog, t.crust, t.green, Some(bg));
         } else {
             buf.set_string(tx + 2, y, *prog, Style::new().fg(t.overlay0).bg(bg));
         }
     }
 
-    let block = panel(t, "Briefing", t.peach, false);
+    let block = Panel::new(t, "Briefing")
+        .accent(t.peach)
+        .focused(false)
+        .block();
     let inner = block.inner(brief).inner(Margin::new(1, 1));
     block.render(brief, buf);
     let heading = Style::new().fg(t.peach).add_modifier(Modifier::BOLD);
@@ -1227,9 +1064,27 @@ fn draw_mission_select(frame: &mut Frame, t: &Theme) {
     }
     let y = inner.y + 6;
     let mut x = inner.x;
-    x += pill(buf, x, y, "difficulty ●●●○○", t.crust, t.yellow, t.base) + 1;
-    x += pill(buf, x, y, "12 min", t.text, t.surface1, t.base) + 1;
-    pill(buf, x, y, "alarms 1201 · 1202", t.crust, t.red, t.base);
+    x += pill(
+        buf,
+        t,
+        x,
+        y,
+        "difficulty ●●●○○",
+        t.crust,
+        t.yellow,
+        Some(t.base),
+    ) + 1;
+    x += pill(buf, t, x, y, "12 min", t.text, t.surface1, Some(t.base)) + 1;
+    pill(
+        buf,
+        t,
+        x,
+        y,
+        "alarms 1201 · 1202",
+        t.crust,
+        t.red,
+        Some(t.base),
+    );
 }
 
 // ---------------------------------------------------------------------------

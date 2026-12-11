@@ -17,6 +17,7 @@ ratatui.workspace = true
 
 [dev-dependencies]
 crossterm.workspace = true
+insta = "1.49.0"
 
 [lints]
 workspace = true

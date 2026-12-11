@@ -108,6 +108,15 @@ scripts/coverage.sh                          # line coverage > 90% (see below)
 
 - **Tests first** (constitution IV): unit tests for logic, snapshot tests for widgets, golden tests
   for flight scenarios; a bug fix starts with a failing test.
+- **Widget snapshots** ([insta](https://insta.rs)): each widget is rendered in the four flavors.
+  The references are committed under `crates/apollosim-tui/src/widgets/snapshots/`.
+  - A new or changed snapshot makes `cargo test` fail and leaves a `.snap.new` file next to the
+    reference. Review it with `cargo insta review` (`cargo install cargo-insta`), or compare the
+    files and rename the `.snap.new`.
+  - In CI (`CI=true`) unreviewed snapshots are rejected rather than written.
+  - A change to the mock-ups must leave their HTML export identical, unless the change is
+    intended:
+    `cargo run -p apollosim-tui --example mockup -- --html <dir>` before and after, then `cmp`.
 - **Coverage** (constitution X): workspace line coverage must stay **strictly above 90%**; the
   `Coverage` job fails otherwise, publishes the per-file table in the run summary and attaches the
   `lcov` report as the `coverage-lcov` artifact. The README badge shows the figure for `main`.

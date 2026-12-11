@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Widget library in `apollosim_tui::widgets`, taken from the mock-ups:
+  - `Panel`, `Pill`, `StatusLight`, a seven-segment `Register`, a half-block canvas
+    (`HalfBlocks`), `Gauge`, `Tape` and `Timeline`;
+  - a shared `tone::Tone` that gives each meaning (normal, good, info, warning, alarm) its theme
+    colour.
+
+  Every widget is drawn with the theme and has snapshot tests in the four flavors. The mock-up
+  example is rebuilt on top of them, and its output is unchanged.
 - Live mission clock: simulated time advances in fixed 20 ms steps, independently of the redraw
   rate (about 60 frames per second), with input handled without blocking. `space` pauses and
   resumes; `+`/`=` and `-` set the time warp (×1, ×2, ×5, ×10). After a stall (suspended process,

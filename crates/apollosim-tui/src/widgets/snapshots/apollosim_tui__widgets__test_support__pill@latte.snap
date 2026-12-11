@@ -1,0 +1,23 @@
+---
+source: crates/apollosim-tui/src/widgets/mod.rs
+expression: "format!(\"{buf:?}\")"
+---
+Buffer {
+    area: Rect { x: 0, y: 0, width: 24, height: 3 },
+    content: [
+        "  ALT 5 200 ft        ",
+        "                        ",
+        "  MET 102:42:17       ",
+    ],
+    styles: [
+        x: 0, y: 0, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 0, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 2, y: 0, fg: Rgb(76, 79, 105), bg: Rgb(188, 192, 204), underline: Reset, modifier: BOLD,
+        x: 16, y: 0, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 17, y: 0, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 2, fg: Rgb(64, 160, 43), bg: Rgb(230, 233, 239), underline: Reset, modifier: NONE,
+        x: 2, y: 2, fg: Rgb(220, 224, 232), bg: Rgb(64, 160, 43), underline: Reset, modifier: BOLD,
+        x: 17, y: 2, fg: Rgb(64, 160, 43), bg: Rgb(230, 233, 239), underline: Reset, modifier: NONE,
+        x: 18, y: 2, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+    ]
+}
