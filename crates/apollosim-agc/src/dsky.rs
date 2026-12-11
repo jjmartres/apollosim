@@ -244,6 +244,100 @@ impl Display {
     }
 }
 
+/// A DSKY keypad key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// VERB.
+    Verb,
+    /// NOUN.
+    Noun,
+    /// `+`.
+    Plus,
+    /// `-`.
+    Minus,
+    /// A digit key, 0–9.
+    Digit(u8),
+    /// CLR.
+    Clr,
+    /// PRO (proceed).
+    Pro,
+    /// KEY REL.
+    KeyRel,
+    /// ENTR.
+    Entr,
+    /// RSET.
+    Rset,
+}
+
+/// What a key press sends to the computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// A 5-bit keycode, as on input channel 15.
+    Keycode(u8),
+    /// The PRO key, which is a discrete (channel 32, bit 14) rather than a keycode.
+    Pro,
+}
+
+impl Key {
+    /// The 19 keys.
+    pub const ALL: [Self; 19] = [
+        Self::Verb,
+        Self::Noun,
+        Self::Plus,
+        Self::Minus,
+        Self::Digit(0),
+        Self::Digit(1),
+        Self::Digit(2),
+        Self::Digit(3),
+        Self::Digit(4),
+        Self::Digit(5),
+        Self::Digit(6),
+        Self::Digit(7),
+        Self::Digit(8),
+        Self::Digit(9),
+        Self::Clr,
+        Self::Pro,
+        Self::KeyRel,
+        Self::Entr,
+        Self::Rset,
+    ];
+
+    /// The label on the key.
+    pub fn label(self) -> &'static str {
+        const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+        match self {
+            Self::Verb => "VERB",
+            Self::Noun => "NOUN",
+            Self::Plus => "+",
+            Self::Minus => "-",
+            Self::Digit(n) => DIGITS[usize::from(n % 10)],
+            Self::Clr => "CLR",
+            Self::Pro => "PRO",
+            Self::KeyRel => "KEY REL",
+            Self::Entr => "ENTR",
+            Self::Rset => "RSET",
+        }
+    }
+
+    /// What pressing the key sends: its channel-15 keycode (octal 20 for 0, 01–11 for 1–9, 21
+    /// VERB, 22 RSET, 31 KEY REL, 32 +, 33 −, 34 ENTR, 36 CLR, 37 NOUN), or [`Input::Pro`].
+    pub fn input(self) -> Input {
+        Input::Keycode(match self {
+            Self::Digit(0) => 0o20,
+            Self::Digit(n) => n % 10,
+            Self::Verb => 0o21,
+            Self::Rset => 0o22,
+            Self::KeyRel => 0o31,
+            Self::Plus => 0o32,
+            Self::Minus => 0o33,
+            Self::Entr => 0o34,
+            Self::Clr => 0o36,
+            Self::Noun => 0o37,
+            Self::Pro => return Input::Pro,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,6 +462,41 @@ mod tests {
         assert_eq!(d.r[0].text(), " 01202");
         assert_eq!(d.lit().collect::<Vec<_>>(), [Light::Prog]);
         assert!(d.comp_acty);
+    }
+
+    #[test]
+    fn keys_send_the_channel_15_keycodes() {
+        use Input::Keycode;
+        let expected = [
+            (Key::Verb, "VERB", Keycode(0o21)),
+            (Key::Noun, "NOUN", Keycode(0o37)),
+            (Key::Plus, "+", Keycode(0o32)),
+            (Key::Minus, "-", Keycode(0o33)),
+            (Key::Digit(0), "0", Keycode(0o20)),
+            (Key::Digit(1), "1", Keycode(0o01)),
+            (Key::Digit(2), "2", Keycode(0o02)),
+            (Key::Digit(3), "3", Keycode(0o03)),
+            (Key::Digit(4), "4", Keycode(0o04)),
+            (Key::Digit(5), "5", Keycode(0o05)),
+            (Key::Digit(6), "6", Keycode(0o06)),
+            (Key::Digit(7), "7", Keycode(0o07)),
+            (Key::Digit(8), "8", Keycode(0o10)),
+            (Key::Digit(9), "9", Keycode(0o11)),
+            (Key::Clr, "CLR", Keycode(0o36)),
+            (Key::Pro, "PRO", Input::Pro),
+            (Key::KeyRel, "KEY REL", Keycode(0o31)),
+            (Key::Entr, "ENTR", Keycode(0o34)),
+            (Key::Rset, "RSET", Keycode(0o22)),
+        ];
+        assert_eq!(Key::ALL.len(), expected.len());
+        for (key, label, input) in expected {
+            assert!(Key::ALL.contains(&key), "{key:?}");
+            assert_eq!(key.label(), label);
+            assert_eq!(key.input(), input, "{key:?}");
+            if let Keycode(code) = input {
+                assert!(code < 32, "5 bits");
+            }
+        }
     }
 
     #[test]

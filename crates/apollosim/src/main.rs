@@ -18,7 +18,21 @@ mod settings;
 
 use std::{env, io, process::ExitCode, time::Instant};
 
-use crossterm::event;
+use crossterm::{
+    event::{self, DisableMouseCapture, EnableMouseCapture},
+    execute,
+};
+
+/// Turns mouse reporting on (clicks on the DSKY keypad), and makes sure a panic turns it off
+/// again before the terminal is restored.
+fn mouse_capture() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        previous(info);
+    }));
+    let _ = execute!(io::stdout(), EnableMouseCapture);
+}
 
 fn main() -> ExitCode {
     // Install color-eyre's panic and error report first: `ratatui::init` then
@@ -39,11 +53,14 @@ fn main() -> ExitCode {
                 &mut io::stderr(),
                 |look, save| {
                     let mut terminal = ratatui::init();
+                    mouse_capture();
                     let start = Instant::now();
                     let result = app::run(
                         &mut terminal,
                         look,
                         save,
+                        // Keypad inputs go to the computer, which comes with APS-31.
+                        |_input| {},
                         || start.elapsed(),
                         // Wait at most `timeout` for an event; `None` if none came.
                         |timeout| {
@@ -52,6 +69,7 @@ fn main() -> ExitCode {
                         },
                     )
                     .map(drop);
+                    let _ = execute!(io::stdout(), DisableMouseCapture);
                     ratatui::restore();
                     result
                 },

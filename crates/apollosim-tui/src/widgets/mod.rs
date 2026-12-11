@@ -58,7 +58,7 @@ mod tape;
 mod timeline;
 
 pub use canvas::HalfBlocks;
-pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on};
+pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};
 pub use gauge::Gauge;
 pub use help::{HelpOverlay, Section};
 pub use hints::{Hint, KeyHints};

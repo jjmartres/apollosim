@@ -34,6 +34,9 @@ DSKY (`widgets`):
   - compact at `DSKY_COMPACT` (118×23, side by side);
   - otherwise clipped.
 - `blink_on(elapsed)` gives the 1.5 Hz phase of flashing VERB/NOUN.
+- `Dsky::pressed(key)` draws a key pressed.
+- `key_at(area, column, row)` finds the key under a point; it uses the same geometry as the
+  drawing.
 
 Help and footer (`widgets`):
 - `HelpOverlay` is a centred panel listing key bindings by `Section`, cleared beneath and clipped to its area.

@@ -18,5 +18,7 @@ DSKY display model (`dsky`):
   - R1–R3 (`Register`: a sign and five digits, each `Digit` blankable);
   - the 14 status lights (`Light`, in panel order), COMP ACTY, and VERB/NOUN flashing.
 - Both computer implementations will write it; the screen reads it.
+- `Key` lists the 19 keypad keys. `Key::input()` gives what a press sends: the 5-bit channel-15
+  keycode, or `Input::Pro` for PRO, which is a discrete on channel 32.
 
 The `Agc` trait comes with APS-31.

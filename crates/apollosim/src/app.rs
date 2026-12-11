@@ -7,18 +7,18 @@
 
 use std::{io, time::Duration};
 
-use apollosim_agc::dsky::{Display, Pair};
+use apollosim_agc::dsky::{Display, Input, Key, Pair};
 use apollosim_sim::time::{SimClock, TimeControl};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
-    widgets::{Dsky, HelpOverlay, KeyHints, Panel, Pill, blink_on},
+    widgets::{Dsky, HelpOverlay, KeyHints, Panel, Pill, blink_on, key_at},
 };
 
 use crate::keys::{self, Action};
 use color_eyre::Result;
-use crossterm::event::{Event, KeyCode, KeyEventKind};
+use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame, Terminal,
     backend::Backend,
@@ -62,10 +62,11 @@ pub struct Stats {
 /// [`TimeControl::advance`]), draws, then waits for input until the next frame is due. Pending
 /// events are handled together and the screen is redrawn at once, so a key shows on the next
 /// frame.
-pub fn run<B, S, C, E>(
+pub fn run<B, S, K, C, E>(
     terminal: &mut Terminal<B>,
     look: Look,
     mut save: S,
+    mut keypad: K,
     mut now: C,
     mut next_event: E,
 ) -> Result<Stats>
@@ -73,6 +74,7 @@ where
     B: Backend,
     B::Error: Send + Sync + 'static,
     S: FnMut(Flavor),
+    K: FnMut(Input),
     C: FnMut() -> Duration,
     E: FnMut(Duration) -> io::Result<Option<Event>>,
 {
@@ -91,7 +93,8 @@ where
         }
         last = t;
         app.elapsed = t;
-        terminal.draw(|frame| draw(frame, &app))?;
+        let completed = terminal.draw(|frame| draw(frame, &app))?;
+        app.area = completed.area;
         frames += 1;
         if deadline <= t {
             // This frame was due: aim at the next one, or restart the cadence if far behind.
@@ -110,6 +113,7 @@ where
                     });
                 }
                 Flow::Themed => save(app.look.flavor),
+                Flow::Keypad(input) => keypad(input),
                 Flow::Continue => {}
             }
             // Take whatever else is pending, then redraw.
@@ -124,6 +128,8 @@ enum Flow {
     Continue,
     /// The flavor changed and is to be saved.
     Themed,
+    /// A DSKY key was pressed: this goes to the computer.
+    Keypad(Input),
     Quit,
 }
 
@@ -139,9 +145,16 @@ struct App {
     help: bool,
     /// What the DSKY shows.
     dsky: Display,
-    /// Real time since an arbitrary origin, for the DSKY's flashing.
+    /// Real time since an arbitrary origin, for the DSKY's flashing and pressed keys.
     elapsed: Duration,
+    /// The last DSKY key pressed, and when.
+    pressed: Option<(Key, Duration)>,
+    /// The area of the last frame, to find what a click hits.
+    area: Rect,
 }
+
+/// How long a DSKY key shows pressed.
+const PRESSED: Duration = Duration::from_millis(150);
 
 /// The DSKY of a computer idling in P00: PROG 00, the rest blank and dark.
 fn idle() -> Display {
@@ -151,17 +164,27 @@ fn idle() -> Display {
 }
 
 impl App {
-    /// Applies a key press (or repeat); releases and other events are ignored.
+    /// Applies a key press (or repeat) or a left click; releases and other events are ignored.
     fn handle(&mut self, event: &Event) -> Flow {
-        let Event::Key(key) = event else {
-            return Flow::Continue;
-        };
-        if key.kind == KeyEventKind::Release {
-            return Flow::Continue;
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key.code),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                ..
+            }) => match self.key_under(*column, *row) {
+                Some(key) => self.press(key),
+                None => Flow::Continue,
+            },
+            _ => Flow::Continue,
         }
-        match keys::action(key.code) {
+    }
+
+    fn key(&mut self, code: KeyCode) -> Flow {
+        match keys::action(code, self.view) {
             // Esc closes the help first; q always quits.
-            Some(Action::Quit) if self.help && key.code == KeyCode::Esc => self.help = false,
+            Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
             Some(Action::Quit) => return Flow::Quit,
             Some(Action::Help) => self.help = !self.help,
             Some(Action::Pause) => self.time.toggle_pause(),
@@ -172,9 +195,33 @@ impl App {
                 return Flow::Themed;
             }
             Some(Action::View) => self.view = self.view.toggle(),
-            None => {}
+            Some(Action::Dsky(key)) => return self.press(key),
+            Some(Action::DskyDigit) | None => {}
         }
         Flow::Continue
+    }
+
+    /// Presses a DSKY key: shown pressed, and sent to the computer.
+    fn press(&mut self, key: Key) -> Flow {
+        self.pressed = Some((key, self.elapsed));
+        Flow::Keypad(key.input())
+    }
+
+    /// The DSKY key drawn under a click, if the keypad is on screen and not under the help.
+    fn key_under(&self, column: u16, row: u16) -> Option<Key> {
+        if self.help {
+            return None;
+        }
+        let dsky = layout::cockpit(self.area, self.view)?.dsky?;
+        let inner = Panel::new(&Theme::default(), "").block().inner(dsky);
+        key_at(inner, column, row)
+    }
+
+    /// The key to draw pressed now.
+    fn pressed_now(&self) -> Option<Key> {
+        self.pressed
+            .filter(|&(_, at)| self.elapsed.saturating_sub(at) < PRESSED)
+            .map(|(key, _)| key)
     }
 }
 
@@ -190,7 +237,7 @@ fn draw(frame: &mut Frame, app: &App) {
         None => TooSmall::new(&t).render(area, buf),
         Some(c) => {
             header(buf, &t, &c, app);
-            let hints = keys::footer(app.help);
+            let hints = keys::footer(app.help, app.view);
             KeyHints::new(&t, &hints).render(c.footer, buf);
             if let Some(window) = c.window {
                 let panel = Panel::new(&t, "CDR window · pre-flight")
@@ -208,6 +255,7 @@ fn draw(frame: &mut Frame, app: &App) {
                 panel.render(dsky, buf);
                 Dsky::new(&t, &app.dsky)
                     .blink_on(blink_on(app.elapsed))
+                    .pressed(app.pressed_now())
                     .render(inner, buf);
             }
             placeholder(buf, &t, c.fdai, "FDAI", t.lavender, "APS-60", false);
@@ -453,17 +501,48 @@ mod tests {
     /// Like [`run_look`], on a terminal of `size`.
     fn run_sized(
         look: Look,
-        (width, height): (u16, u16),
+        size: (u16, u16),
         script: Vec<(Duration, Item)>,
     ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
+        let (terminal, result, saved, _) = run_full(look, size, script);
+        (terminal, result, saved)
+    }
+
+    /// Like [`run_sized`] with the default look; also returns what the keypad sent.
+    fn run_keyed(
+        size: (u16, u16),
+        script: Vec<(Duration, Item)>,
+    ) -> (
+        Terminal<TestBackend>,
+        Result<Stats>,
+        Vec<Flavor>,
+        Vec<Input>,
+    ) {
+        run_full(Look::default(), size, script)
+    }
+
+    /// Runs `script` with `look` on a `size` terminal: screen, result, saved flavors and what
+    /// the keypad sent.
+    fn run_full(
+        look: Look,
+        (width, height): (u16, u16),
+        script: Vec<(Duration, Item)>,
+    ) -> (
+        Terminal<TestBackend>,
+        Result<Stats>,
+        Vec<Flavor>,
+        Vec<Input>,
+    ) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let now = Cell::new(Duration::ZERO);
         let mut script: VecDeque<_> = script.into();
         let mut saved = Vec::new();
+        let mut sent = Vec::new();
         let result = run(
             &mut terminal,
             look,
             |f| saved.push(f),
+            |input| sent.push(input),
             || now.get(),
             |wait| match script.front() {
                 Some((at, _)) if *at <= now.get() + wait => {
@@ -484,7 +563,7 @@ mod tests {
                 None => Err(io::Error::other("script exhausted")),
             },
         );
-        (terminal, result, saved)
+        (terminal, result, saved, sent)
     }
 
     #[test]
@@ -1010,6 +1089,9 @@ mod tests {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
                 let mut app = App::default();
+                if binding.focus == keys::Focus::Dsky {
+                    app.view = View::Dsky;
+                }
                 // From ×2, so that both warp keys change something.
                 app.time.faster();
                 let before = format!("{app:?}");
@@ -1113,12 +1195,170 @@ mod tests {
         }
     }
 
+    fn keys_at(times_and_codes: &[(f64, KeyCode)], quit: f64) -> Vec<(Duration, Item)> {
+        let mut script: Vec<_> = times_and_codes
+            .iter()
+            .map(|&(t, code)| (secs(t), press(code)))
+            .collect();
+        script.push((secs(quit), press(KeyCode::Char('q'))));
+        script
+    }
+
+    fn click(column: u16, row: u16) -> Item {
+        Item::Input(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }))
+    }
+
+    /// The DSKY panel's inner area at 160×48 and in the compact DSKY view at 120×36.
+    const FULL_DSKY: Rect = Rect::new(100, 2, 59, 33);
+    const COMPACT_DSKY: Rect = Rect::new(1, 2, 118, 23);
+
+    /// A cell of `key`'s pill in the DSKY drawn in `area`.
+    fn cell_of(area: Rect, key: Key) -> (u16, u16) {
+        (area.top()..area.bottom())
+            .flat_map(|y| (area.left()..area.right()).map(move |x| (x, y)))
+            .find(|&(x, y)| key_at(area, x, y) == Some(key))
+            .unwrap()
+    }
+
+    #[test]
+    fn keying_v16n36_sends_the_channel_15_keycodes() {
+        use KeyCode::{Char, Enter};
+        let script = keys_at(
+            &[
+                (0.1, Char('v')),
+                (0.2, Char('1')),
+                (0.3, Char('6')),
+                (0.4, Char('n')),
+                (0.5, Char('3')),
+                (0.6, Char('6')),
+                (0.7, Enter),
+                (0.8, Char('p')),
+                (0.9, Char('c')),
+                (1.0, Char('k')),
+                (1.1, Char('r')),
+                (1.2, Char('0')),
+            ],
+            1.5,
+        );
+        let (_, _, _, sent) = run_keyed((160, 48), script);
+        let codes = [0o21, 0o01, 0o06, 0o37, 0o03, 0o06, 0o34];
+        let mut expected: Vec<Input> = codes.into_iter().map(Input::Keycode).collect();
+        expected.push(Input::Pro);
+        expected.extend([0o36, 0o31, 0o22, 0o20].map(Input::Keycode));
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn plus_and_minus_follow_the_focus() {
+        use KeyCode::{Char, Tab};
+        let (terminal, _, _, sent) = run_keyed((160, 48), keys_at(&[(0.1, Char('+'))], 0.2));
+        assert!(sent.is_empty() && screen(&terminal).contains("×2"));
+        let (terminal, _, _, sent) = run_keyed(
+            (160, 48),
+            keys_at(&[(0.1, Tab), (0.2, Char('+')), (0.3, Char('-'))], 0.4),
+        );
+        assert_eq!(sent, [Input::Keycode(0o32), Input::Keycode(0o33)]);
+        assert!(screen(&terminal).contains("×1"));
+    }
+
+    #[test]
+    fn a_pressed_key_shows_for_150_ms() {
+        let pressed_bg = Theme::default().text;
+        let bg = |terminal: &Terminal<TestBackend>| {
+            let (x, y) = cell_of(FULL_DSKY, Key::Verb);
+            terminal.backend().buffer()[(x + 3, y)].bg
+        };
+        // Last frame about 100 ms after the press: pressed.
+        let (terminal, ..) = run_keyed((160, 48), keys_at(&[(0.1, KeyCode::Char('v'))], 0.2));
+        assert_eq!(bg(&terminal), pressed_bg);
+        // Last frame about 180 ms after: at rest.
+        let (terminal, ..) = run_keyed((160, 48), keys_at(&[(0.1, KeyCode::Char('v'))], 0.3));
+        assert_ne!(bg(&terminal), pressed_bg);
+    }
+
+    #[test]
+    fn clicking_a_key_presses_it() {
+        let (x, y) = cell_of(FULL_DSKY, Key::Entr);
+        let (_, _, _, sent) = run_keyed(
+            (160, 48),
+            vec![
+                (secs(0.1), click(x, y)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert_eq!(sent, [Input::Keycode(0o34)]);
+        // Every key, in the compact DSKY view.
+        let mut script = vec![(secs(0.05), press(KeyCode::Tab))];
+        for (i, key) in (1u32..).zip(Key::ALL) {
+            let (x, y) = cell_of(COMPACT_DSKY, key);
+            script.push((secs(0.1 * f64::from(i)), click(x, y)));
+        }
+        script.push((secs(2.5), press(KeyCode::Char('q'))));
+        let (_, _, _, sent) = run_keyed((120, 36), script);
+        let expected: Vec<Input> = Key::ALL.iter().map(|k| k.input()).collect();
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn clicks_elsewhere_press_nothing() {
+        let (x, y) = cell_of(FULL_DSKY, Key::Entr);
+        let lamp = (FULL_DSKY.x + 5, FULL_DSKY.y + 2);
+        let gap = (x, y - 1);
+        let right_click = Item::Input(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }));
+        let script = vec![
+            (secs(0.1), click(lamp.0, lamp.1)),
+            (secs(0.2), click(gap.0, gap.1)),
+            (secs(0.3), right_click),
+            (secs(0.4), click(0, 0)),
+            // With the help open, the keypad underneath cannot be clicked.
+            (secs(0.5), press(KeyCode::Char('?'))),
+            (secs(0.6), click(x, y)),
+            (secs(0.7), press(KeyCode::Char('q'))),
+        ];
+        let (_, _, _, sent) = run_keyed((160, 48), script);
+        assert!(sent.is_empty(), "{sent:?}");
+        // Too small: no keypad at all.
+        let (_, _, _, sent) = run_keyed(
+            (100, 30),
+            vec![
+                (secs(0.1), click(50, 20)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn the_dsky_footer_and_help() {
+        let (terminal, _, _, _) = run_keyed((160, 48), keys_at(&[(0.1, KeyCode::Tab)], 0.2));
+        let footer = rows(&terminal).pop().unwrap();
+        assert_eq!(
+            footer.trim_end(),
+            " v verb   n noun   0-9 ± keys   ⏎ entr   p pro   r rset   tab view   ? help   q quit"
+        );
+        let (terminal, _, _, _) = run_keyed((160, 48), keys_at(&[(0.1, KeyCode::Char('?'))], 0.2));
+        let content = screen(&terminal);
+        assert!(content.contains("DSKY") && content.contains("KEY REL"));
+        assert!(content.contains("when the DSKY has the focus"));
+    }
+
     #[test]
     fn event_source_errors_propagate() {
         let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
         let result = run(
             &mut terminal,
             Look::default(),
+            |_| {},
             |_| {},
             || Duration::ZERO,
             |_| Err(io::Error::other("terminal gone")),
