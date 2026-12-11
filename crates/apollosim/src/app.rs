@@ -7,12 +7,13 @@
 
 use std::{io, time::Duration};
 
+use apollosim_agc::dsky::{Display, Pair};
 use apollosim_sim::time::{SimClock, TimeControl};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
-    widgets::{HelpOverlay, KeyHints, Panel, Pill},
+    widgets::{Dsky, HelpOverlay, KeyHints, Panel, Pill, blink_on},
 };
 
 use crate::keys::{self, Action};
@@ -77,6 +78,7 @@ where
 {
     let mut app = App {
         look,
+        dsky: idle(),
         ..App::default()
     };
     let mut frames = 0;
@@ -88,6 +90,7 @@ where
             app.clock.step();
         }
         last = t;
+        app.elapsed = t;
         terminal.draw(|frame| draw(frame, &app))?;
         frames += 1;
         if deadline <= t {
@@ -134,6 +137,17 @@ struct App {
     view: View,
     /// Whether the help overlay is open.
     help: bool,
+    /// What the DSKY shows.
+    dsky: Display,
+    /// Real time since an arbitrary origin, for the DSKY's flashing.
+    elapsed: Duration,
+}
+
+/// The DSKY of a computer idling in P00: PROG 00, the rest blank and dark.
+fn idle() -> Display {
+    let mut display = Display::default();
+    display.prog = Pair::number(0).unwrap_or(Pair::BLANK);
+    display
 }
 
 impl App {
@@ -187,15 +201,14 @@ fn draw(frame: &mut Frame, app: &App) {
                 preflight(buf, &t, inner, app);
             }
             if let Some(dsky) = c.dsky {
-                placeholder(
-                    buf,
-                    &t,
-                    dsky,
-                    "DSKY · LGC",
-                    t.green,
-                    "APS-20",
-                    app.view == View::Dsky,
-                );
+                let panel = Panel::new(&t, "DSKY · LGC")
+                    .accent(t.green)
+                    .focused(app.view == View::Dsky);
+                let inner = panel.block().inner(dsky);
+                panel.render(dsky, buf);
+                Dsky::new(&t, &app.dsky)
+                    .blink_on(blink_on(app.elapsed))
+                    .render(inner, buf);
             }
             placeholder(buf, &t, c.fdai, "FDAI", t.lavender, "APS-60", false);
             placeholder(
@@ -798,7 +811,6 @@ mod tests {
             "ALT · ALT RATE",
             "PROPULSION",
             "MISSION LOG",
-            "APS-20",
             "APS-60",
             "APS-40",
             "APS-70",
@@ -1007,6 +1019,97 @@ mod tests {
                     "{code:?} does nothing"
                 );
             }
+        }
+    }
+
+    /// The screen of `app` drawn at `size`.
+    fn drawn(app: &App, (w, h): (u16, u16)) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        terminal
+    }
+
+    #[test]
+    fn the_dsky_panel_shows_the_idle_computer() {
+        let (terminal, _, _) = run_look(Look::default(), quit_at(0.1));
+        let content = screen(&terminal);
+        for part in [
+            "DSKY · LGC",
+            "UPLINK ACTY",
+            "GIMBAL LOCK",
+            "COMP ACTY",
+            "KEY REL",
+            "ENTR",
+        ] {
+            assert!(content.contains(part), "{part}");
+        }
+        assert!(!content.contains("APS-20"));
+        // PROG 00: the run shows lit digits that a blank display does not.
+        let blank = drawn(&App::default(), (160, 48));
+        assert_ne!(
+            terminal.backend().buffer(),
+            blank.backend().buffer(),
+            "PROG 00 is lit"
+        );
+        let idle = App {
+            dsky: idle(),
+            ..App::default()
+        };
+        let idle = drawn(&idle, (160, 48));
+        // Inside the DSKY panel, the run is exactly an idle display.
+        let dsky = Rect::new(99, 1, 61, 35);
+        for y in dsky.top()..dsky.bottom() {
+            for x in dsky.left()..dsky.right() {
+                assert_eq!(
+                    terminal.backend().buffer()[(x, y)],
+                    idle.backend().buffer()[(x, y)],
+                    "({x}, {y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flashing_verb_and_noun_blink_with_real_time() {
+        let mut app = App {
+            dsky: idle(),
+            ..App::default()
+        };
+        app.dsky.verb = Pair::number(37).unwrap();
+        app.dsky.noun = Pair::number(0).unwrap();
+        app.dsky.flashing = true;
+        let at = |app: &mut App, ms| {
+            app.elapsed = Duration::from_millis(ms);
+            drawn(app, (160, 48)).backend().buffer().clone()
+        };
+        assert_ne!(at(&mut app, 100), at(&mut app, 500));
+        assert_eq!(at(&mut app, 100), at(&mut app, 800));
+        app.dsky.flashing = false;
+        assert_eq!(at(&mut app, 100), at(&mut app, 500));
+    }
+
+    #[test]
+    fn the_compact_dsky_view_shows_the_whole_dsky() {
+        let (terminal, _, _) = run_sized(
+            Look::default(),
+            (120, 36),
+            vec![
+                (secs(0.1), press(KeyCode::Tab)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        let content = screen(&terminal);
+        for part in [
+            "UPLINK ACTY",
+            "VEL",
+            "COMP ACTY",
+            "PROG",
+            "VERB",
+            "NOUN",
+            "KEY REL",
+            "RSET",
+        ] {
+            assert!(content.contains(part), "{part}");
         }
     }
 

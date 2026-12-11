@@ -12,6 +12,7 @@ keywords = ["apollo", "tui", "ratatui", "catppuccin"]
 categories = ["command-line-interface", "simulation"]
 
 [dependencies]
+apollosim-agc.workspace = true
 catppuccin.workspace = true
 ratatui.workspace = true
 

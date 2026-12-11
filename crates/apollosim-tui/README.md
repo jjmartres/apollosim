@@ -24,6 +24,17 @@ in the four flavors:
 | `Tape` | Scrolling scale with the current value highlighted |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
 
+DSKY (`widgets`):
+- `Dsky` draws an `apollosim_agc::dsky::Display`:
+  - the 14 status lamps;
+  - the electroluminescent display (seven-segment digits with ghost segments);
+  - the keypad.
+- Arrangements:
+  - full at `DSKY_FULL` (59×33, as in the mock-ups);
+  - compact at `DSKY_COMPACT` (118×23, side by side);
+  - otherwise clipped.
+- `blink_on(elapsed)` gives the 1.5 Hz phase of flashing VERB/NOUN.
+
 Help and footer (`widgets`):
 - `HelpOverlay` is a centred panel listing key bindings by `Section`, cleared beneath and clipped to its area.
 - `KeyHints` is a one-row footer of `Hint`s. It drops whole entries, lowest priority first, when the row is too narrow.

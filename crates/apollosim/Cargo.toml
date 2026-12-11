@@ -12,6 +12,7 @@ keywords = ["apollo", "agc", "simulator", "tui", "ratatui"]
 categories = ["simulation", "command-line-utilities"]
 
 [dependencies]
+apollosim-agc.workspace = true
 apollosim-sim.workspace = true
 apollosim-tui.workspace = true
 color-eyre.workspace = true
