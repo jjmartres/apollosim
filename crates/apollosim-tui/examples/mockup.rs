@@ -15,12 +15,13 @@
 
 use std::{fs, io, path::Path};
 
+use apollosim_agc::dsky::{Digit, Display, Light, Pair, Register, Sign};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     theme::{Flavor, Theme, mix},
     tone::Tone,
     widgets::{
-        Entry, Gauge, HalfBlocks, Panel, Pill, Register, StatusLight, Tape, Timeline,
+        Dsky, Entry, Gauge, HalfBlocks, Panel, Pill, Tape, Timeline,
         canvas::{bitmap, overlay},
     },
 };
@@ -31,7 +32,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Margin, Rect},
     style::{Color, Modifier, Style},
-    widgets::{Block, BorderType, Widget},
+    widgets::Widget,
 };
 
 const WIDTH: u16 = 160;
@@ -629,112 +630,47 @@ fn window_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
 // DSKY
 // ---------------------------------------------------------------------------
 
-/// The LM DSKY lights that show a warning (yellow) rather than a status.
-fn is_warning(label: &str) -> bool {
-    matches!(
-        label,
-        "PROG" | "TEMP" | "GIMB LOCK" | "RESTART" | "TRACKER" | "ALT" | "VEL"
-    )
-}
-
-fn seven_seg(buf: &mut Buffer, t: &Theme, x: u16, y: u16, text: &str, bg: Color) {
-    let register = Register::new(t, text).background(bg);
-    let width = register.width();
-    register.render(Rect::new(x, y, width, 4), buf);
+/// The cockpit's DSKY state as the display model.
+fn display(c: &Cockpit) -> Display {
+    let pair = |text: &str| Pair::number(text.parse().unwrap()).unwrap();
+    let register = |text: &str| {
+        let mut chars = text.chars();
+        let sign = match chars.next() {
+            Some('+') => Sign::Plus,
+            Some('-') => Sign::Minus,
+            _ => Sign::Blank,
+        };
+        let mut digits = [Digit::BLANK; 5];
+        for (digit, ch) in digits.iter_mut().zip(chars) {
+            *digit = ch
+                .to_digit(10)
+                .and_then(|n| Digit::new(n as u8))
+                .unwrap_or(Digit::BLANK);
+        }
+        Register { sign, digits }
+    };
+    let mut d = Display::default();
+    d.prog = pair(c.prog);
+    d.verb = pair(c.verb);
+    d.noun = pair(c.noun);
+    for (r, text) in d.r.iter_mut().zip(c.regs) {
+        *r = register(text);
+    }
+    d.comp_acty = c.lit.contains(&"COMP ACTY");
+    for light in Light::ALL {
+        d.set_light(
+            light,
+            !light.label().is_empty() && c.lit.contains(&light.label()),
+        );
+    }
+    d
 }
 
 fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, c: &Cockpit) {
-    let block = Panel::new(t, "DSKY · LGC")
-        .accent(t.green)
-        .focused(false)
-        .block();
-    let inner = block.inner(area).inner(Margin::new(1, 0));
-    block.render(area, buf);
-    let [lights, _, screen] = Layout::horizontal([
-        Constraint::Length(27),
-        Constraint::Length(1),
-        Constraint::Length(29),
-    ])
-    .areas(Rect::new(inner.x, inner.y, inner.width, 27));
-
-    // Status lights: two columns of seven, as on the LM DSKY.
-    let left = ["UPLINK", "NO ATT", "STBY", "KEY REL", "OPR ERR", "", ""];
-    let right = [
-        "TEMP",
-        "GIMB LOCK",
-        "PROG",
-        "RESTART",
-        "TRACKER",
-        "ALT",
-        "VEL",
-    ];
-    let lit = |l: &str| c.lit.contains(&l);
-    for (i, (l, r)) in left.iter().zip(right).enumerate() {
-        let y = lights.y + 2 + i as u16 * 4;
-        for (x, label) in [(lights.x, *l), (lights.x + 14, r)] {
-            StatusLight::new(t, label)
-                .lit(lit(label))
-                .warning(is_warning(label))
-                .render(Rect::new(x, y, 13, 1), buf);
-        }
-    }
-
-    // Electroluminescent display in its own bezel.
-    let bezel = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(t.surface1))
-        .style(Style::new().bg(t.crust));
-    let el = bezel.inner(screen);
-    bezel.render(screen, buf);
-    let (x, y) = (el.x + 2, el.y);
-    let bg = t.crust;
-    let label = |buf: &mut Buffer, x: u16, y: u16, text: &str, on: bool| {
-        let (fg, b) = if on {
-            (t.crust, t.green)
-        } else {
-            (t.surface1, t.surface0)
-        };
-        pill(buf, t, x, y, text, fg, b, Some(bg));
-    };
-    label(buf, x, y, "COMP ACTY", lit("COMP ACTY"));
-    label(buf, x + 15, y, "PROG", true);
-    seven_seg(buf, t, x + 17, y + 1, c.prog, bg);
-    label(buf, x, y + 5, "VERB", true);
-    label(buf, x + 15, y + 5, "NOUN", true);
-    seven_seg(buf, t, x + 1, y + 6, c.verb, bg);
-    seven_seg(buf, t, x + 17, y + 6, c.noun, bg);
-    let rule = Style::new().fg(mix(bg, t.green, 0.45)).bg(bg);
-    for (i, reg) in c.regs.iter().enumerate() {
-        let ry = y + 10 + i as u16 * 5;
-        buf.set_string(x, ry, "━".repeat(23), rule);
-        seven_seg(buf, t, x, ry + 1, reg, bg);
-    }
-
-    // Keypad, laid out as the real DSKY.
-    let rows: [&[&str]; 3] = [
-        &["", "+", "7", "8", "9", "CLR", ""],
-        &["VERB", "-", "4", "5", "6", "PRO", "ENTR"],
-        &["NOUN", "0", "1", "2", "3", "KEY REL", "RSET"],
-    ];
-    let widths = [8u16, 5, 5, 5, 5, 11, 8];
-    for (r, keys) in rows.iter().enumerate() {
-        let ky = inner.y + 28 + r as u16 * 2;
-        let mut kx = inner.x + 2;
-        for (label, w) in keys.iter().zip(widths) {
-            if !label.is_empty() {
-                let text = format!("{label:^width$}", width = w as usize - 4);
-                let (fg, bg) = match *label {
-                    "ENTR" => (t.crust, t.green),
-                    "PRO" => (t.crust, t.peach),
-                    "VERB" | "NOUN" => (t.crust, t.lavender),
-                    "CLR" | "KEY REL" | "RSET" => (t.text, t.surface2),
-                    _ => (t.text, t.surface1),
-                };
-                pill(buf, t, kx, ky, &text, fg, bg, Some(t.base));
-            }
-            kx += w + 1;
-        }
-    }
+    let panel = Panel::new(t, "DSKY · LGC").accent(t.green).focused(false);
+    let inner = panel.block().inner(area);
+    panel.render(area, buf);
+    Dsky::new(t, &display(c)).render(inner, buf);
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- DSKY in the cockpit:
+  - status lamps, the seven-segment display with ghost segments, and the keypad, as in the
+    mock-ups;
+  - a side-by-side arrangement in the compact layout;
+  - flashing VERB/NOUN blink at 1.5 Hz;
+  - it shows the idle computer (PROG 00) until a computer drives it.
+
 - DSKY display model in `apollosim-agc` (`dsky`), independent of the screen:
   - PROG, VERB, NOUN, and R1–R3 with a sign and five digits, each digit blankable;
   - the 14 status lights of the Apollo 11 LM DSKY, plus COMP ACTY;
