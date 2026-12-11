@@ -13,6 +13,7 @@
 mod app;
 mod caps;
 mod cli;
+mod keys;
 mod settings;
 
 use std::{env, io, process::ExitCode, time::Instant};

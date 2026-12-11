@@ -47,6 +47,8 @@
 
 pub mod canvas;
 mod gauge;
+mod help;
+mod hints;
 mod light;
 mod panel;
 mod pill;
@@ -56,6 +58,8 @@ mod timeline;
 
 pub use canvas::HalfBlocks;
 pub use gauge::Gauge;
+pub use help::{HelpOverlay, Section};
+pub use hints::{Hint, KeyHints};
 pub use light::StatusLight;
 pub use panel::Panel;
 pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
