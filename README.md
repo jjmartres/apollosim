@@ -91,6 +91,7 @@ No state is shown by colour alone:
 | `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10 |
 | `t` | Next colour theme: Latte → Frappé → Macchiato → Mocha |
 | `tab` | Window or DSKY: which one is shown (compact layout) or focused (full layout) |
+| `?` | Show or hide the help: every key, by context. `Esc` closes it |
 | `q` or `Esc` | Quit |
 
 The screen adapts to the terminal size:

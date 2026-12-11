@@ -12,8 +12,10 @@ use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
-    widgets::{Panel, Pill},
+    widgets::{HelpOverlay, KeyHints, Panel, Pill},
 };
+
+use crate::keys::{self, Action};
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use ratatui::{
@@ -130,6 +132,8 @@ struct App {
     look: Look,
     /// The main view: shown in compact mode, focused in full mode.
     view: View,
+    /// Whether the help overlay is open.
+    help: bool,
 }
 
 impl App {
@@ -141,18 +145,20 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return Flow::Continue;
         }
-        match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => return Flow::Quit,
-            KeyCode::Char(' ') => self.time.toggle_pause(),
-            // `=` is `+` without Shift on most layouts.
-            KeyCode::Char('+' | '=') => self.time.faster(),
-            KeyCode::Char('-') => self.time.slower(),
-            KeyCode::Char('t') => {
+        match keys::action(key.code) {
+            // Esc closes the help first; q always quits.
+            Some(Action::Quit) if self.help && key.code == KeyCode::Esc => self.help = false,
+            Some(Action::Quit) => return Flow::Quit,
+            Some(Action::Help) => self.help = !self.help,
+            Some(Action::Pause) => self.time.toggle_pause(),
+            Some(Action::Faster) => self.time.faster(),
+            Some(Action::Slower) => self.time.slower(),
+            Some(Action::Theme) => {
                 self.look.flavor = self.look.flavor.next();
                 return Flow::Themed;
             }
-            KeyCode::Tab => self.view = self.view.toggle(),
-            _ => {}
+            Some(Action::View) => self.view = self.view.toggle(),
+            None => {}
         }
         Flow::Continue
     }
@@ -170,7 +176,8 @@ fn draw(frame: &mut Frame, app: &App) {
         None => TooSmall::new(&t).render(area, buf),
         Some(c) => {
             header(buf, &t, &c, app);
-            footer(buf, &t, c.footer);
+            let hints = keys::footer(app.help);
+            KeyHints::new(&t, &hints).render(c.footer, buf);
             if let Some(window) = c.window {
                 let panel = Panel::new(&t, "CDR window · pre-flight")
                     .accent(t.blue)
@@ -211,6 +218,10 @@ fn draw(frame: &mut Frame, app: &App) {
             );
             placeholder(buf, &t, c.log, "MISSION LOG", t.mauve, "APS-70", false);
         }
+    }
+    if app.help {
+        let sections = keys::sections();
+        HelpOverlay::new(&t, "Help", &sections).render(area, buf);
     }
     reduce(buf, look.depth);
 }
@@ -261,27 +272,6 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     put(buf, area, x, flavor, Style::new().fg(t.lavender));
     x += flavor_width + 1;
     met.render(Rect { x, ..area }.intersection(area), buf);
-}
-
-/// Footer: the keys of this screen.
-fn footer(buf: &mut Buffer, t: &Theme, area: Rect) {
-    let mut x = area.x + 1;
-    for (key, label) in [
-        ("space", "pause"),
-        ("+/-", "warp"),
-        ("tab", "view"),
-        ("t", "theme"),
-        ("q", "quit"),
-    ] {
-        x = put(buf, area, x, key, Style::new().fg(t.lavender).bold());
-        x = put(
-            buf,
-            area,
-            x,
-            &format!(" {label}"),
-            Style::new().fg(t.subtext0),
-        ) + 3;
-    }
 }
 
 /// Writes `text` at column `x` of the one-row `area`, clipped; returns the column after it.
@@ -901,6 +891,122 @@ mod tests {
         // Tiny terminals do not panic.
         for (w, h) in [(0, 0), (1, 1), (5, 0), (0, 5)] {
             draw_at(w, h);
+        }
+    }
+
+    fn help_at(times: &[f64]) -> Vec<(Duration, Item)> {
+        times
+            .iter()
+            .map(|&t| (secs(t), press(KeyCode::Char('?'))))
+            .collect()
+    }
+
+    #[test]
+    fn question_mark_opens_and_closes_the_help() {
+        let mut script = help_at(&[0.1]);
+        script.push((secs(0.2), press(KeyCode::Char('q'))));
+        let (terminal, _, _) = run_look(Look::default(), script);
+        let content = screen(&terminal);
+        for part in [
+            "◆ Help",
+            "Mission",
+            "View",
+            "General",
+            "Show or hide this help",
+        ] {
+            assert!(content.contains(part), "{part}");
+        }
+        // The cockpit is still drawn around it, and the footer says how to close it.
+        assert!(content.contains("APOLLOSIM") && content.contains("?/esc close"));
+        assert!(!content.contains("? help"));
+
+        let mut script = help_at(&[0.1, 0.2]);
+        script.push((secs(0.3), press(KeyCode::Char('q'))));
+        let (terminal, _, _) = run_look(Look::default(), script);
+        let content = screen(&terminal);
+        assert!(!content.contains("◆ Help") && content.contains("? help"));
+    }
+
+    #[test]
+    fn shifted_question_mark_counts() {
+        let shifted = Item::Input(Event::Key(KeyEvent::new(
+            KeyCode::Char('?'),
+            KeyModifiers::SHIFT,
+        )));
+        let (terminal, _, _) = run_look(
+            Look::default(),
+            vec![(secs(0.1), shifted), (secs(0.2), press(KeyCode::Char('q')))],
+        );
+        assert!(screen(&terminal).contains("◆ Help"));
+    }
+
+    #[test]
+    fn esc_closes_the_help_before_quitting() {
+        let mut script = help_at(&[0.1]);
+        script.push((secs(0.5), press(KeyCode::Esc)));
+        script.push((secs(1.0), press(KeyCode::Esc)));
+        let (terminal, stats, _) = run_look(Look::default(), script);
+        // The second Esc quit, at 1 s (about 50 steps), not the first at 0.5 s (about 25).
+        assert!((48..=51).contains(&stats.unwrap().steps));
+        assert!(!screen(&terminal).contains("◆ Help"));
+    }
+
+    #[test]
+    fn other_keys_work_under_the_help_and_q_quits() {
+        let mut script = help_at(&[0.1]);
+        for (t, code) in [
+            (0.2, KeyCode::Char(' ')),
+            (0.3, KeyCode::Tab),
+            (0.4, KeyCode::Char('t')),
+            (0.5, KeyCode::Char('q')),
+        ] {
+            script.push((secs(t), press(code)));
+        }
+        let (terminal, stats, saved) = run_look(Look::default(), script);
+        let content = screen(&terminal);
+        assert!(content.contains("◆ Help") && content.contains("PAUSED"));
+        assert!(find(&terminal, "◆ DSKY · LGC").is_some());
+        assert_eq!(saved, [Flavor::Mocha.next()]);
+        assert!(stats.unwrap().steps <= 11);
+    }
+
+    #[test]
+    fn the_help_opens_on_a_small_terminal() {
+        for size in [(100, 30), (40, 10), (1, 1)] {
+            let mut script = help_at(&[0.1]);
+            script.push((secs(0.2), press(KeyCode::Char('q'))));
+            let (terminal, stats, _) = run_sized(Look::default(), size, script);
+            assert!(stats.is_ok());
+            if size.0 >= 100 {
+                assert!(screen(&terminal).contains("◆ Help"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_footer_lists_the_cockpit_keys() {
+        let (terminal, _, _) = run_look(Look::default(), quit_at(0.1));
+        let footer = rows(&terminal).pop().unwrap();
+        assert_eq!(
+            footer.trim_end(),
+            " space pause   +/- warp   tab view   t theme   ? help   q quit"
+        );
+    }
+
+    #[test]
+    fn every_binding_does_something() {
+        for binding in keys::BINDINGS {
+            for &code in binding.codes {
+                let mut app = App::default();
+                // From ×2, so that both warp keys change something.
+                app.time.faster();
+                let before = format!("{app:?}");
+                let flow = app.handle(&Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+                assert!(
+                    flow != Flow::Continue || format!("{app:?}") != before,
+                    "{code:?} does nothing"
+                );
+            }
         }
     }
 

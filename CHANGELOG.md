@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Help overlay:
+  - `?` shows every key, grouped by context (Mission, View, General); `?` or `Esc` closes it,
+    and the other keys keep working underneath;
+  - the footer shows the keys of the current screen and drops whole entries, keeping `? help` and
+    `q quit`, when the terminal is narrow;
+  - the overlay, the footer and the Keys section of `--help` come from one binding table.
+
 - Responsive cockpit:
   - the screen is the cockpit shell: header, window, DSKY, four instrument panels and a footer of
     keys;

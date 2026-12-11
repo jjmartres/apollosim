@@ -24,6 +24,10 @@ in the four flavors:
 | `Tape` | Scrolling scale with the current value highlighted |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
 
+Help and footer (`widgets`):
+- `HelpOverlay` is a centred panel listing key bindings by `Section`, cleared beneath and clipped to its area.
+- `KeyHints` is a one-row footer of `Hint`s. It drops whole entries, lowest priority first, when the row is too narrow.
+
 Layout (`layout`):
 - `cockpit(area, view)` gives the cockpit regions:
   - full at 160×48 or more, as in the mock-ups;

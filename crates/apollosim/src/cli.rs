@@ -41,9 +41,9 @@ where
         }
         Ok(Command::Version) => writeln!(out, "apollosim {VERSION}").map(|()| OK),
         Ok(Command::Help) => {
-            write!(out, "apollosim {VERSION}\n{ABOUT}\n\n{USAGE_TEXT}").map(|()| OK)
+            write!(out, "apollosim {VERSION}\n{ABOUT}\n\n{}", usage()).map(|()| OK)
         }
-        Err(message) => write!(err, "error: {message}\n\n{USAGE_TEXT}").map(|()| USAGE),
+        Err(message) => write!(err, "error: {message}\n\n{}", usage()).map(|()| USAGE),
     };
     outcome.unwrap_or(FAILURE)
 }
@@ -119,6 +119,7 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ABOUT: &str = "A graphical terminal simulator of the Apollo missions.";
 const FLAVORS: &str = "latte, frappe, macchiato or mocha";
+/// The text before the Keys section.
 const USAGE_TEXT: &str = "\
 Usage: apollosim [OPTIONS]
 
@@ -133,13 +134,10 @@ Options:
   -h, --help            Print help and exit
   -V, --version         Print version and exit
 
-Keys:
-  space          Pause or resume the mission clock
-  + or =, -      Time warp up or down (x1, x2, x5, x10)
-  t              Next colour theme, saved for the next start
-  tab            Window or DSKY: shown (compact layout) or focused (full)
-  q or Esc       Quit
+";
 
+/// The text after the Keys section.
+const SETTINGS_TEXT: &str = "\
 Settings:
   The theme chosen with t is saved in settings.toml, in the configuration
   folder: $XDG_CONFIG_HOME/apollosim or ~/.config/apollosim on Linux,
@@ -149,6 +147,11 @@ Settings:
     colors = \"256\"
   Options on the command line win over the file.
 ";
+
+/// The whole usage text, with the Keys section from the binding table.
+fn usage() -> String {
+    format!("{USAGE_TEXT}{}\n{SETTINGS_TEXT}", crate::keys::help_text())
+}
 
 /// Whether `arg` is `--version` or `--help` (in either form).
 fn is_flag(arg: &OsString) -> bool {
@@ -348,9 +351,8 @@ mod tests {
             ] {
                 assert!(out.contains(option), "{option}");
             }
-            for key in ["space", "+ or =, -", "q or Esc", "\n  t ", "\n  tab "] {
-                assert!(out.contains(key), "{key}");
-            }
+            // The Keys section is the one generated from the binding table, followed by Settings.
+            assert!(out.contains(&format!("\n\n{}\nSettings:", crate::keys::help_text())));
         }
     }
 
