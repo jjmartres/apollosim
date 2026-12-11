@@ -1,17 +1,18 @@
 //! apollosim — a graphical terminal simulator of the Apollo missions.
 //!
 //! This is the bootstrap binary: a splash screen with a live mission clock,
-//! pause and time acceleration, until the simulator itself is built (see the
-//! project roadmap).
+//! pause, time acceleration and a remembered colour theme, until the simulator
+//! itself is built (see the project roadmap).
 //!
 //! Coverage exclusion (constitution X): this file is excluded from the coverage
 //! measurement (`scripts/coverage.sh`) because it only wires the real process
-//! arguments, output streams, clock and terminal, which tests cannot provide.
-//! All decisions live in [`cli`] and [`app`], which are tested; keep this file
-//! free of branching logic.
+//! arguments, output streams, settings folder, clock and terminal, which tests
+//! cannot provide. All decisions live in [`cli`], [`settings`] and [`app`],
+//! which are tested; keep this file free of branching logic.
 
 mod app;
 mod cli;
+mod settings;
 
 use std::{env, io, process::ExitCode, time::Instant};
 
@@ -27,20 +28,31 @@ fn main() -> ExitCode {
         env::args_os().skip(1),
         &mut io::stdout(),
         &mut io::stderr(),
-        || {
-            let mut terminal = ratatui::init();
-            let start = Instant::now();
-            let result = app::run(
-                &mut terminal,
-                || start.elapsed(),
-                // Wait at most `timeout` for an event; `None` if none came.
-                |timeout| {
-                    event::poll(timeout).and_then(|ready| ready.then(event::read).transpose())
+        |theme| {
+            // Settings warnings are written by `session` once the terminal is restored.
+            settings::session(
+                theme,
+                &settings::Store::platform(),
+                &mut io::stderr(),
+                |flavor, save| {
+                    let mut terminal = ratatui::init();
+                    let start = Instant::now();
+                    let result = app::run(
+                        &mut terminal,
+                        flavor,
+                        save,
+                        || start.elapsed(),
+                        // Wait at most `timeout` for an event; `None` if none came.
+                        |timeout| {
+                            event::poll(timeout)
+                                .and_then(|ready| ready.then(event::read).transpose())
+                        },
+                    )
+                    .map(drop);
+                    ratatui::restore();
+                    result
                 },
             )
-            .map(drop);
-            ratatui::restore();
-            result
         },
     );
     ExitCode::from(status)

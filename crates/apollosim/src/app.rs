@@ -8,7 +8,7 @@
 use std::{io, time::Duration};
 
 use apollosim_sim::time::{SimClock, TimeControl};
-use apollosim_tui::theme::Theme;
+use apollosim_tui::theme::{Flavor, Theme};
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use ratatui::{
@@ -34,6 +34,7 @@ pub struct Stats {
 
 /// Runs the simulator until a quit key (`q` or `Esc`) or an error.
 ///
+/// - `flavor` is the theme to start with; `t` switches to the next one and hands it to `save`.
 /// - `now` gives monotonic real time since an arbitrary origin.
 /// - `next_event` waits at most the given time for an input event and returns `None` if none came.
 ///
@@ -41,14 +42,24 @@ pub struct Stats {
 /// [`TimeControl::advance`]), draws, then waits for input until the next frame is due. Pending
 /// events are handled together and the screen is redrawn at once, so a key shows on the next
 /// frame.
-pub fn run<B, C, E>(terminal: &mut Terminal<B>, mut now: C, mut next_event: E) -> Result<Stats>
+pub fn run<B, S, C, E>(
+    terminal: &mut Terminal<B>,
+    flavor: Flavor,
+    mut save: S,
+    mut now: C,
+    mut next_event: E,
+) -> Result<Stats>
 where
     B: Backend,
     B::Error: Send + Sync + 'static,
+    S: FnMut(Flavor),
     C: FnMut() -> Duration,
     E: FnMut(Duration) -> io::Result<Option<Event>>,
 {
-    let mut app = App::default();
+    let mut app = App {
+        flavor,
+        ..App::default()
+    };
     let mut frames = 0;
     let mut last = now();
     let mut deadline = last;
@@ -69,11 +80,15 @@ where
         }
         let mut wait = deadline.saturating_sub(now());
         while let Some(event) = next_event(wait)? {
-            if app.handle(&event) == Flow::Quit {
-                return Ok(Stats {
-                    frames,
-                    steps: app.clock.steps(),
-                });
+            match app.handle(&event) {
+                Flow::Quit => {
+                    return Ok(Stats {
+                        frames,
+                        steps: app.clock.steps(),
+                    });
+                }
+                Flow::Themed => save(app.flavor),
+                Flow::Continue => {}
             }
             // Take whatever else is pending, then redraw.
             wait = Duration::ZERO;
@@ -85,6 +100,8 @@ where
 #[derive(Debug, PartialEq, Eq)]
 enum Flow {
     Continue,
+    /// The flavor changed and is to be saved.
+    Themed,
     Quit,
 }
 
@@ -93,6 +110,7 @@ enum Flow {
 struct App {
     clock: SimClock,
     time: TimeControl,
+    flavor: Flavor,
 }
 
 impl App {
@@ -110,20 +128,24 @@ impl App {
             // `=` is `+` without Shift on most layouts.
             KeyCode::Char('+' | '=') => self.time.faster(),
             KeyCode::Char('-') => self.time.slower(),
+            KeyCode::Char('t') => {
+                self.flavor = self.flavor.next();
+                return Flow::Themed;
+            }
             _ => {}
         }
         Flow::Continue
     }
 }
 
-/// Renders the splash screen with the mission clock, the run state and the time warp.
+/// Renders the splash screen with the mission clock, the run state, the time warp and the theme.
 fn draw(frame: &mut Frame, app: &App) {
-    let t = Theme::default();
+    let t = Theme::new(app.flavor);
     let full = frame.area();
     frame
         .buffer_mut()
         .set_style(full, Style::new().bg(t.crust).fg(t.text));
-    let [area] = Layout::vertical([Constraint::Length(10)])
+    let [area] = Layout::vertical([Constraint::Length(11)])
         .flex(Flex::Center)
         .areas(full);
     let state = if app.time.is_paused() {
@@ -144,8 +166,12 @@ fn draw(frame: &mut Frame, app: &App) {
             Span::from("  "),
             Span::from(app.time.warp().to_string()).fg(t.sky),
         ]),
+        Line::from(vec![
+            Span::from("THEME ").fg(t.subtext0),
+            Span::from(app.flavor.name()).fg(t.lavender),
+        ]),
         Line::from(""),
-        Line::from("space pause · +/- time warp · q quit").fg(t.overlay1),
+        Line::from("space pause · +/- time warp · t theme · q quit").fg(t.overlay1),
     ];
     let splash = Paragraph::new(text).centered().block(
         Block::bordered()
@@ -160,6 +186,7 @@ fn draw(frame: &mut Frame, app: &App) {
 mod tests {
     use super::*;
     use apollosim_sim::time::{MAX_CATCH_UP, STEP};
+    use apollosim_tui::theme::Flavor;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use std::{cell::Cell, collections::VecDeque};
@@ -199,13 +226,25 @@ mod tests {
     }
 
     /// Runs the loop on a fake clock that only moves when the loop waits for input, and on a
-    /// timed script; drawing takes no time.
+    /// timed script; drawing takes no time. Starts in Mocha.
     fn run_script(script: Vec<(Duration, Item)>) -> (Terminal<TestBackend>, Result<Stats>) {
+        let (terminal, result, _) = run_themed(Flavor::Mocha, script);
+        (terminal, result)
+    }
+
+    /// Like [`run_script`], from `flavor`; also returns every flavor handed to the save callback.
+    fn run_themed(
+        flavor: Flavor,
+        script: Vec<(Duration, Item)>,
+    ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
         let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
         let now = Cell::new(Duration::ZERO);
         let mut script: VecDeque<_> = script.into();
+        let mut saved = Vec::new();
         let result = run(
             &mut terminal,
+            flavor,
+            |f| saved.push(f),
             || now.get(),
             |wait| match script.front() {
                 Some((at, _)) if *at <= now.get() + wait => {
@@ -226,7 +265,7 @@ mod tests {
                 None => Err(io::Error::other("script exhausted")),
             },
         );
-        (terminal, result)
+        (terminal, result, saved)
     }
 
     #[test]
@@ -370,11 +409,95 @@ mod tests {
         assert!(content.contains("RUNNING"));
     }
 
+    /// The background colour of the top-left cell.
+    fn background(terminal: &Terminal<TestBackend>) -> ratatui::style::Color {
+        terminal.backend().buffer()[(0, 0)].bg
+    }
+
+    #[test]
+    fn the_start_flavor_is_used_and_named() {
+        for flavor in Flavor::ALL {
+            let (terminal, _, saved) =
+                run_themed(flavor, vec![(secs(0.1), press(KeyCode::Char('q')))]);
+            assert_eq!(background(&terminal), Theme::new(flavor).crust);
+            let content = screen(&terminal);
+            assert!(
+                content.contains(&format!("THEME {}", flavor.name())),
+                "{content}"
+            );
+            assert!(saved.is_empty(), "nothing is saved without a key");
+        }
+    }
+
+    #[test]
+    fn t_cycles_the_flavors_wraps_and_saves_each_choice() {
+        let t = || press(KeyCode::Char('t'));
+        let (terminal, _, saved) = run_themed(
+            Flavor::Mocha,
+            vec![(secs(0.1), t()), (secs(0.2), press(KeyCode::Char('q')))],
+        );
+        assert!(screen(&terminal).contains("THEME Latte"));
+        assert_eq!(background(&terminal), Theme::new(Flavor::Latte).crust);
+        assert_eq!(saved, [Flavor::Latte]);
+
+        let (terminal, _, saved) = run_themed(
+            Flavor::Mocha,
+            vec![
+                (secs(0.1), t()),
+                (secs(0.2), key(KeyCode::Char('t'), KeyEventKind::Repeat)),
+                (secs(0.3), key(KeyCode::Char('t'), KeyEventKind::Release)),
+                (secs(0.4), t()),
+                (secs(0.5), t()),
+                (secs(0.6), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert_eq!(
+            saved,
+            [
+                Flavor::Latte,
+                Flavor::Frappe,
+                Flavor::Macchiato,
+                Flavor::Mocha
+            ]
+        );
+        assert!(screen(&terminal).contains("THEME Mocha"));
+    }
+
+    #[test]
+    fn switching_flavor_leaves_time_alone() {
+        let (terminal, stats, _) = run_themed(
+            Flavor::Mocha,
+            vec![
+                (secs(0.1), press(KeyCode::Char('+'))),
+                (secs(0.2), press(KeyCode::Char(' '))),
+                (secs(0.3), press(KeyCode::Char('t'))),
+                (secs(0.4), press(KeyCode::Char('t'))),
+                (secs(0.5), press(KeyCode::Char('q'))),
+            ],
+        );
+        // 0.1 s at ×1 then 0.1 s at ×2 before the pause: 15 steps, give or take a frame.
+        let steps = stats.unwrap().steps;
+        assert!((13..=15).contains(&steps), "{steps}");
+        let content = screen(&terminal);
+        assert!(
+            content.contains("PAUSED") && content.contains("×2"),
+            "{content}"
+        );
+    }
+
+    #[test]
+    fn the_key_line_lists_t() {
+        let (terminal, _) = run_script(vec![(secs(0.1), press(KeyCode::Char('q')))]);
+        assert!(screen(&terminal).contains("t theme"));
+    }
+
     #[test]
     fn event_source_errors_propagate() {
         let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
         let result = run(
             &mut terminal,
+            Flavor::Mocha,
+            |_| {},
             || Duration::ZERO,
             |_| Err(io::Error::other("terminal gone")),
         );

@@ -72,10 +72,34 @@ A true-color terminal and a [Nerd Font](https://www.nerdfonts.com) are recommend
 | --- | --- |
 | `space` | Pause or resume the mission clock |
 | `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10 |
+| `t` | Next colour theme: Latte → Frappé → Macchiato → Mocha |
 | `q` or `Esc` | Quit |
 
 Simulated time advances in fixed 20 ms steps, independently of how fast the terminal draws, and the
 screen redraws about 60 times per second.
+
+## Settings
+
+The theme you pick with `t` is remembered. It is saved in `settings.toml` in your configuration
+folder:
+
+| System | File |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/apollosim/settings.toml`, or `~/.config/apollosim/settings.toml` |
+| macOS | `~/Library/Application Support/apollosim/settings.toml` |
+| Windows | `%APPDATA%\apollosim\settings.toml` |
+
+The file is plain text, and you can edit it by hand:
+
+```toml
+theme = "latte"   # latte, frappe, macchiato or mocha
+```
+
+- `apollosim --theme <flavor>` (or `--theme=<flavor>`) uses a flavor for one session without
+  saving it.
+- Without a file, the theme is Mocha.
+- A damaged file is ignored, with a warning after you quit.
+- Saving keeps any other key in the file, but not its comments.
 
 ## Development
 

@@ -17,6 +17,7 @@ apollosim-tui.workspace = true
 color-eyre.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

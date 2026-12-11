@@ -49,6 +49,15 @@ impl Flavor {
         }
     }
 
+    /// The flavor called `name`: its [`slug`](Flavor::slug) or its [`name`](Flavor::name), in any
+    /// letter case, so `"frappe"`, `"Frappé"` and `"FRAPPE"` all give [`Flavor::Frappe`].
+    pub fn from_name(name: &str) -> Option<Flavor> {
+        let name = name.to_lowercase();
+        Flavor::ALL
+            .into_iter()
+            .find(|f| name == f.slug() || name == f.name().to_lowercase())
+    }
+
     /// The following flavor in [`Flavor::ALL`], wrapping around.
     pub fn next(self) -> Flavor {
         let i = Flavor::ALL.iter().position(|f| *f == self).unwrap_or(0);
@@ -204,6 +213,24 @@ pub fn mix(a: Color, b: Color, t: f64) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flavors_are_found_by_slug_or_name_in_any_case() {
+        for flavor in Flavor::ALL {
+            assert_eq!(Flavor::from_name(flavor.slug()), Some(flavor));
+            assert_eq!(Flavor::from_name(flavor.name()), Some(flavor));
+            assert_eq!(
+                Flavor::from_name(&flavor.slug().to_uppercase()),
+                Some(flavor)
+            );
+        }
+        for frappe in ["frappé", "FRAPPÉ", "Frappe", "fRaPpE"] {
+            assert_eq!(Flavor::from_name(frappe), Some(Flavor::Frappe), "{frappe}");
+        }
+        for bad in ["", " mocha", "dracula", "mochaa", "frappè", "latté"] {
+            assert_eq!(Flavor::from_name(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn every_flavor_builds() {
