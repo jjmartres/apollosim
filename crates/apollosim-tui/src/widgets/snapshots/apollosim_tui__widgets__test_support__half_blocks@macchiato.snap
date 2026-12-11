@@ -1,0 +1,50 @@
+---
+source: crates/apollosim-tui/src/widgets/mod.rs
+expression: "format!(\"{buf:?}\")"
+---
+Buffer {
+    area: Rect { x: 0, y: 0, width: 12, height: 3 },
+    content: [
+        "▀▀▀▀▀▀▀▀▀▀▀▀",
+        "▀▀▀▀▀▀▀▀▀▀▀▀",
+        "▀▀▀▀▀▀▀▀▀▀▀▀",
+    ],
+    styles: [
+        x: 0, y: 0, fg: Rgb(132, 159, 223), bg: Rgb(112, 134, 189), underline: Reset, modifier: NONE,
+        x: 1, y: 0, fg: Rgb(139, 156, 216), bg: Rgb(118, 132, 183), underline: Reset, modifier: NONE,
+        x: 2, y: 0, fg: Rgb(147, 153, 208), bg: Rgb(125, 130, 177), underline: Reset, modifier: NONE,
+        x: 3, y: 0, fg: Rgb(155, 150, 202), bg: Rgb(131, 127, 172), underline: Reset, modifier: NONE,
+        x: 4, y: 0, fg: Rgb(162, 147, 194), bg: Rgb(137, 125, 166), underline: Reset, modifier: NONE,
+        x: 5, y: 0, fg: Rgb(169, 145, 187), bg: Rgb(143, 123, 160), underline: Reset, modifier: NONE,
+        x: 6, y: 0, fg: Rgb(178, 142, 180), bg: Rgb(150, 120, 154), underline: Reset, modifier: NONE,
+        x: 7, y: 0, fg: Rgb(185, 138, 172), bg: Rgb(156, 118, 148), underline: Reset, modifier: NONE,
+        x: 8, y: 0, fg: Rgb(192, 136, 165), bg: Rgb(162, 115, 142), underline: Reset, modifier: NONE,
+        x: 9, y: 0, fg: Rgb(200, 133, 159), bg: Rgb(168, 113, 137), underline: Reset, modifier: NONE,
+        x: 10, y: 0, fg: Rgb(208, 130, 151), bg: Rgb(175, 111, 131), underline: Reset, modifier: NONE,
+        x: 11, y: 0, fg: Rgb(215, 127, 144), bg: Rgb(180, 108, 125), underline: Reset, modifier: NONE,
+        x: 0, y: 1, fg: Rgb(93, 110, 156), bg: Rgb(73, 86, 122), underline: Reset, modifier: NONE,
+        x: 1, y: 1, fg: Rgb(97, 108, 151), bg: Rgb(76, 84, 119), underline: Reset, modifier: NONE,
+        x: 2, y: 1, fg: Rgb(102, 106, 146), bg: Rgb(80, 83, 115), underline: Reset, modifier: NONE,
+        x: 3, y: 1, fg: Rgb(107, 105, 142), bg: Rgb(83, 82, 112), underline: Reset, modifier: NONE,
+        x: 4, y: 1, fg: Rgb(112, 103, 138), bg: Rgb(86, 81, 109), underline: Reset, modifier: NONE,
+        x: 5, y: 1, fg: Rgb(116, 101, 133), bg: Rgb(90, 79, 106), underline: Reset, modifier: NONE,
+        x: 6, y: 1, fg: Rgb(122, 99, 128), bg: Rgb(94, 78, 102), underline: Reset, modifier: NONE,
+        x: 7, y: 1, fg: Rgb(126, 97, 124), bg: Rgb(97, 76, 99), underline: Reset, modifier: NONE,
+        x: 8, y: 1, fg: Rgb(131, 95, 119), bg: Rgb(100, 75, 96), underline: Reset, modifier: NONE,
+        x: 9, y: 1, fg: Rgb(136, 93, 115), bg: Rgb(104, 74, 93), underline: Reset, modifier: NONE,
+        x: 10, y: 1, fg: Rgb(141, 92, 110), bg: Rgb(107, 73, 89), underline: Reset, modifier: NONE,
+        x: 11, y: 1, fg: Rgb(145, 90, 105), bg: Rgb(111, 71, 86), underline: Reset, modifier: NONE,
+        x: 0, y: 2, fg: Rgb(53, 61, 88), bg: Rgb(34, 37, 55), underline: Reset, modifier: NONE,
+        x: 1, y: 2, fg: Rgb(55, 60, 86), bg: Rgb(34, 37, 54), underline: Reset, modifier: NONE,
+        x: 2, y: 2, fg: Rgb(58, 60, 84), bg: Rgb(35, 36, 53), underline: Reset, modifier: NONE,
+        x: 3, y: 2, fg: Rgb(59, 59, 83), bg: Rgb(36, 36, 53), underline: Reset, modifier: NONE,
+        x: 4, y: 2, fg: Rgb(61, 58, 80), bg: Rgb(36, 36, 52), underline: Reset, modifier: NONE,
+        x: 5, y: 2, fg: Rgb(64, 57, 78), bg: Rgb(37, 35, 51), underline: Reset, modifier: NONE,
+        x: 6, y: 2, fg: Rgb(66, 56, 77), bg: Rgb(38, 35, 51), underline: Reset, modifier: NONE,
+        x: 7, y: 2, fg: Rgb(68, 56, 74), bg: Rgb(38, 35, 50), underline: Reset, modifier: NONE,
+        x: 8, y: 2, fg: Rgb(70, 55, 72), bg: Rgb(39, 35, 49), underline: Reset, modifier: NONE,
+        x: 9, y: 2, fg: Rgb(72, 54, 71), bg: Rgb(40, 35, 49), underline: Reset, modifier: NONE,
+        x: 10, y: 2, fg: Rgb(74, 53, 69), bg: Rgb(40, 34, 48), underline: Reset, modifier: NONE,
+        x: 11, y: 2, fg: Rgb(76, 52, 67), bg: Rgb(41, 34, 47), underline: Reset, modifier: NONE,
+    ]
+}

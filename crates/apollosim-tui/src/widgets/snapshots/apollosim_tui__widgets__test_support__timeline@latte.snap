@@ -1,0 +1,37 @@
+---
+source: crates/apollosim-tui/src/widgets/mod.rs
+expression: "format!(\"{buf:?}\")"
+---
+Buffer {
+    area: Rect { x: 0, y: 0, width: 36, height: 6 },
+    content: [
+        "● 102:33:05  PDI, P63 braking       ",
+        "│                                   ",
+        "● 102:38:26  1202 program alarm     ",
+        "│                                   ",
+        "◉ 102:41:32  High gate, P64         ",
+        "                                    ",
+    ],
+    styles: [
+        x: 0, y: 0, fg: Rgb(92, 95, 119), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 0, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 2, y: 0, fg: Rgb(140, 143, 161), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 11, y: 0, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 0, y: 1, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 1, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 0, y: 2, fg: Rgb(210, 15, 57), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 2, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 2, y: 2, fg: Rgb(140, 143, 161), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 11, y: 2, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 13, y: 2, fg: Rgb(210, 15, 57), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 31, y: 2, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 0, y: 3, fg: Rgb(188, 192, 204), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 3, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 0, y: 4, fg: Rgb(64, 160, 43), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 1, y: 4, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 2, y: 4, fg: Rgb(140, 143, 161), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 11, y: 4, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+        x: 13, y: 4, fg: Rgb(64, 160, 43), bg: Rgb(239, 241, 245), underline: Reset, modifier: BOLD,
+        x: 27, y: 4, fg: Rgb(76, 79, 105), bg: Rgb(239, 241, 245), underline: Reset, modifier: NONE,
+    ]
+}

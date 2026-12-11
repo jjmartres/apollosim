@@ -1,0 +1,26 @@
+---
+source: crates/apollosim-tui/src/widgets/mod.rs
+expression: "format!(\"{buf:?}\")"
+---
+Buffer {
+    area: Rect { x: 0, y: 0, width: 14, height: 3 },
+    content: [
+        "  UPLINK    ",
+        " COMP ACTY  ",
+        "   PROG     ",
+    ],
+    styles: [
+        x: 0, y: 0, fg: Rgb(49, 50, 68), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 1, y: 0, fg: Rgb(108, 112, 134), bg: Rgb(49, 50, 68), underline: Reset, modifier: BOLD,
+        x: 12, y: 0, fg: Rgb(49, 50, 68), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 13, y: 0, fg: Rgb(205, 214, 244), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 0, y: 1, fg: Rgb(245, 224, 220), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 1, y: 1, fg: Rgb(17, 17, 27), bg: Rgb(245, 224, 220), underline: Reset, modifier: BOLD,
+        x: 12, y: 1, fg: Rgb(245, 224, 220), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 13, y: 1, fg: Rgb(205, 214, 244), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 0, y: 2, fg: Rgb(249, 226, 175), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 1, y: 2, fg: Rgb(17, 17, 27), bg: Rgb(249, 226, 175), underline: Reset, modifier: BOLD,
+        x: 12, y: 2, fg: Rgb(249, 226, 175), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+        x: 13, y: 2, fg: Rgb(205, 214, 244), bg: Rgb(30, 30, 46), underline: Reset, modifier: NONE,
+    ]
+}

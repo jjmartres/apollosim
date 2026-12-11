@@ -5,3 +5,5 @@
 //! and may depend on the simulation and AGC crates, never the other way round.
 
 pub mod theme;
+pub mod tone;
+pub mod widgets;
