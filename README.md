@@ -88,10 +88,13 @@ No state is shown by colour alone:
 | Key | Action |
 | --- | --- |
 | `space` | Pause or resume the mission clock |
-| `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10 |
+| `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10 (when the window has the focus) |
 | `t` | Next colour theme: Latte → Frappé → Macchiato → Mocha |
 | `tab` | Window or DSKY: which one is shown (compact layout) or focused (full layout) |
 | `?` | Show or hide the help: every key, by context. `Esc` closes it |
+| `v` `n` `0`–`9` `Enter` `c` `p` `k` `r` | DSKY keys: VERB, NOUN, digits, ENTR, CLR, PRO, KEY REL, RSET |
+| `+` / `-` (DSKY focused) | DSKY sign keys |
+| Mouse click | Presses the DSKY key under the pointer |
 | `q` or `Esc` | Quit |
 
 The screen adapts to the terminal size:

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- DSKY keypad input:
+  - from the keyboard: `v` VERB, `n` NOUN, `0-9`, `Enter` ENTR, `c` CLR, `p` PRO, `k` KEY REL,
+    `r` RSET;
+  - `+` and `-` press the sign keys when the DSKY has the focus;
+  - by clicking a key with the mouse;
+  - the key shows pressed for 150 ms;
+  - presses produce channel-15 keycodes, for the computer to come (APS-31);
+  - the help, the footer and `--help` list the DSKY keys.
+
 - DSKY in the cockpit:
   - status lamps, the seven-segment display with ghost segments, and the keypad, as in the
     mock-ups;

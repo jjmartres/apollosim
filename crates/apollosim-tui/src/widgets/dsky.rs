@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use apollosim_agc::dsky::{Display, Light, Pair};
+use apollosim_agc::dsky::{Display, Key, Light, Pair};
 use ratatui::{
     buffer::Buffer,
     layout::{Rect, Size},
@@ -30,12 +30,74 @@ pub fn blink_on(elapsed: Duration) -> bool {
 }
 
 /// The keypad rows, as on the real DSKY, with the cell width of each column.
-const KEYPAD: [[&str; 7]; 3] = [
-    ["", "+", "7", "8", "9", "CLR", ""],
-    ["VERB", "-", "4", "5", "6", "PRO", "ENTR"],
-    ["NOUN", "0", "1", "2", "3", "KEY REL", "RSET"],
+const KEYPAD: [[Option<Key>; 7]; 3] = [
+    [
+        None,
+        Some(Key::Plus),
+        Some(Key::Digit(7)),
+        Some(Key::Digit(8)),
+        Some(Key::Digit(9)),
+        Some(Key::Clr),
+        None,
+    ],
+    [
+        Some(Key::Verb),
+        Some(Key::Minus),
+        Some(Key::Digit(4)),
+        Some(Key::Digit(5)),
+        Some(Key::Digit(6)),
+        Some(Key::Pro),
+        Some(Key::Entr),
+    ],
+    [
+        Some(Key::Noun),
+        Some(Key::Digit(0)),
+        Some(Key::Digit(1)),
+        Some(Key::Digit(2)),
+        Some(Key::Digit(3)),
+        Some(Key::KeyRel),
+        Some(Key::Rset),
+    ],
 ];
 const KEY_WIDTHS: [u16; 7] = [8, 5, 5, 5, 5, 11, 8];
+
+/// Which arrangement a [`Dsky`] takes in `area`: compact or full.
+fn is_compact(area: Rect) -> bool {
+    let fits = |size: Size| area.width >= size.width && area.height >= size.height;
+    !fits(DSKY_FULL) && fits(DSKY_COMPACT)
+}
+
+/// Every key with the cells of its pill, for a [`Dsky`] filling `area` (before clipping).
+fn keys(area: Rect) -> impl Iterator<Item = (Key, Rect)> {
+    let (x, y) = if is_compact(area) {
+        (area.x + 59, area.y + 9)
+    } else {
+        (area.x + 3, area.y + 28)
+    };
+    (0u16..).zip(KEYPAD).flat_map(move |(r, row)| {
+        let mut kx = x;
+        row.into_iter()
+            .zip(KEY_WIDTHS)
+            .filter_map(move |(key, w)| {
+                let cell = Rect::new(kx, y + r * 2, w, 1);
+                kx += w + 1;
+                key.map(|key| (key, cell))
+            })
+            .collect::<Vec<_>>()
+    })
+}
+
+/// The key drawn at (`column`, `row`) when a [`Dsky`] fills `area`, if any.
+pub fn key_at(area: Rect, column: u16, row: u16) -> Option<Key> {
+    keys(area)
+        .find(|(_, cell)| {
+            // Only a key drawn whole can be hit.
+            area.contains(cell.as_position())
+                && area.contains((cell.right() - 1, cell.y).into())
+                && cell.contains((column, row).into())
+        })
+        .map(|(key, _)| key)
+}
 
 /// The DSKY: status lamps, the electroluminescent display and the keypad.
 ///
@@ -47,6 +109,7 @@ pub struct Dsky<'a> {
     theme: &'a Theme,
     display: &'a Display,
     blink_on: bool,
+    pressed: Option<Key>,
 }
 
 impl<'a> Dsky<'a> {
@@ -56,7 +119,14 @@ impl<'a> Dsky<'a> {
             theme,
             display,
             blink_on: true,
+            pressed: None,
         }
+    }
+
+    /// Draws `key` pressed.
+    pub fn pressed(mut self, key: Option<Key>) -> Self {
+        self.pressed = key;
+        self
     }
 
     /// The blink phase (see [`blink_on`]): when false, flashing VERB/NOUN digits are dark.
@@ -124,25 +194,25 @@ impl<'a> Dsky<'a> {
         }
     }
 
-    /// The keypad, its first row at `y`, rows two apart.
-    fn keypad(&self, buf: &mut Buffer, x: u16, y: u16) {
+    /// The keypad of the arrangement filling `area`.
+    fn keypad(&self, buf: &mut Buffer, area: Rect) {
         let t = self.theme;
-        for (r, keys) in (0u16..).zip(KEYPAD) {
-            let mut kx = x;
-            for (label, w) in keys.iter().zip(KEY_WIDTHS) {
-                if !label.is_empty() {
-                    let text = format!("{label:^width$}", width = usize::from(w - 4));
-                    let (fg, bg) = match *label {
-                        "ENTR" => (t.crust, t.green),
-                        "PRO" => (t.crust, t.peach),
-                        "VERB" | "NOUN" => (t.crust, t.lavender),
-                        "CLR" | "KEY REL" | "RSET" => (t.text, t.surface2),
-                        _ => (t.text, t.surface1),
-                    };
-                    pill(buf, t, kx, y + r * 2, &text, fg, bg, t.base);
+        for (key, cell) in keys(area) {
+            let label = key.label();
+            // The pill adds a space and a cap on each side.
+            let text = format!("{label:^width$}", width = usize::from(cell.width - 4));
+            let (fg, bg) = if self.pressed == Some(key) {
+                (t.crust, t.text)
+            } else {
+                match key {
+                    Key::Entr => (t.crust, t.green),
+                    Key::Pro => (t.crust, t.peach),
+                    Key::Verb | Key::Noun => (t.crust, t.lavender),
+                    Key::Clr | Key::KeyRel | Key::Rset => (t.text, t.surface2),
+                    _ => (t.text, t.surface1),
                 }
-                kx += w + 1;
-            }
+            };
+            pill(buf, t, cell.x, cell.y, &text, fg, bg, t.base);
         }
     }
 
@@ -163,7 +233,7 @@ impl<'a> Dsky<'a> {
         self.digits(buf, x + 1, y + 6, &verb.text());
         self.digits(buf, x + 17, y + 6, &noun.text());
         self.registers(buf, x, y + 10);
-        self.keypad(buf, x0 + 2, area.y + 28);
+        self.keypad(buf, area);
     }
 
     /// Lamps, display and keypad side by side in 118×23 at `area`'s corner.
@@ -186,7 +256,7 @@ impl<'a> Dsky<'a> {
             self.digits(buf, x + dx + 1, y + 2, &pair.text());
         }
         self.registers(buf, x + 2, y + 6);
-        self.keypad(buf, x0 + 58, area.y + 9);
+        self.keypad(buf, area);
     }
 }
 
@@ -213,8 +283,7 @@ impl Widget for Dsky<'_> {
         if clip.is_empty() {
             return;
         }
-        let fits = |size: Size| area.width >= size.width && area.height >= size.height;
-        let compact = !fits(DSKY_FULL) && fits(DSKY_COMPACT);
+        let compact = is_compact(area);
         let size = if compact { DSKY_COMPACT } else { DSKY_FULL };
         // Draw on a scratch buffer of the arrangement's size, seeded with what is under it, then
         // copy back only the cells inside the area.
@@ -424,6 +493,75 @@ mod tests {
         let each = start.elapsed() / runs;
         println!("DSKY draw: {each:?}");
         assert!(each < Duration::from_millis(1), "{each:?}");
+    }
+
+    #[test]
+    fn key_at_finds_every_key_in_both_arrangements() {
+        for (size, offset) in [(DSKY_FULL, (5, 3)), (DSKY_COMPACT, (2, 1))] {
+            let area = Rect::new(offset.0, offset.1, size.width, size.height);
+            let t = Theme::default();
+            let mut buf = Buffer::empty(Rect::new(0, 0, area.right() + 2, area.bottom() + 2));
+            Dsky::new(&t, &p64()).render(area, &mut buf);
+            let mut hits = 0;
+            for key in Key::ALL {
+                // Every cell of the key's pill hits it; the cells beside it do not.
+                let cells: Vec<(u16, u16)> = (area.top()..area.bottom())
+                    .flat_map(|y| (area.left()..area.right()).map(move |x| (x, y)))
+                    .filter(|&(x, y)| key_at(area, x, y) == Some(key))
+                    .collect();
+                assert!(!cells.is_empty(), "{key:?} at {size:?}");
+                let row = cells[0].1;
+                assert!(cells.iter().all(|&(_, y)| y == row), "{key:?} on one row");
+                let text: String = cells.iter().map(|&(x, y)| buf[(x, y)].symbol()).collect();
+                assert!(text.contains(key.label()), "{key:?}: {text:?} at {size:?}");
+                hits += 1;
+            }
+            assert_eq!(hits, 19);
+            // Misses: the top-left corner (a lamp column), the row between key rows, outside.
+            assert_eq!(key_at(area, area.x + 2, area.y + 2), None);
+            let (_, entr_row) = (area.top()..area.bottom())
+                .flat_map(|y| (area.left()..area.right()).map(move |x| (x, y)))
+                .find(|&(x, y)| key_at(area, x, y) == Some(Key::Entr))
+                .unwrap();
+            assert!((area.left()..area.right()).all(|x| key_at(area, x, entr_row - 1).is_none()));
+            assert_eq!(key_at(area, area.right(), entr_row), None);
+            assert_eq!(key_at(area, 0, 0), None);
+        }
+    }
+
+    #[test]
+    fn key_at_respects_a_clipped_area() {
+        // Full arrangement in a short area: the keypad is cut off and cannot be hit.
+        let area = Rect::new(0, 0, 59, 20);
+        for y in 0..60 {
+            for x in 0..80 {
+                assert_eq!(key_at(area, x, y), None, "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pressed_key_changes_only_its_own_cells() {
+        let area = Rect::new(0, 0, 59, 33);
+        let d = p64();
+        let t = Theme::default();
+        for key in Key::ALL {
+            let mut rest = Buffer::empty(area);
+            Dsky::new(&t, &d).render(area, &mut rest);
+            let mut pressed = Buffer::empty(area);
+            Dsky::new(&t, &d)
+                .pressed(Some(key))
+                .render(area, &mut pressed);
+            let mut changed = 0;
+            for (i, (a, b)) in rest.content().iter().zip(pressed.content()).enumerate() {
+                if a != b {
+                    let (x, y) = rest.pos_of(i);
+                    assert_eq!(key_at(area, x, y), Some(key), "({x}, {y})");
+                    changed += 1;
+                }
+            }
+            assert!(changed > 0, "{key:?}");
+        }
     }
 
     #[test]
