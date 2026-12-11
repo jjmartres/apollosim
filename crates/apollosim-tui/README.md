@@ -15,20 +15,30 @@ in the four flavors:
 
 | Widget | What it draws |
 | --- | --- |
-| `Panel` | Rounded frame with an accent dot and a title |
+| `Panel` | Rounded frame with an accent dot (`◆` when focused) and a title |
 | `Pill` | Rounded label |
-| `StatusLight` | DSKY indicator: unlit, lit, lit as a warning |
+| `StatusLight` | DSKY indicator: unlit (dim), lit (bold), lit as a warning |
 | `Register` | Seven-segment digits with faint unlit segments |
 | `HalfBlocks` | Canvas of two square pixels per cell (`canvas` also has `bitmap`, `overlay`, `under`) |
 | `Gauge` | Labelled bar with a percentage |
 | `Tape` | Scrolling scale with the current value highlighted |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
 
+Display fallbacks:
+
+- **Glyphs**: `Theme::with_nerd_font(false)` makes every pill end with plain half blocks (`▐`
+  `▌`) instead of the Nerd Font caps, at the same width.
+- **Colours**: `color::reduce(buffer, ColorDepth::Palette256)`, applied after drawing a frame,
+  maps every RGB colour to the nearest xterm palette entry from 16 to 255.
+- **Status**: lights are bold when lit and dim when unlit, and focused panels show `◆`, so no
+  state rests on colour alone.
+
 The UI mock-ups live here as an example, built on these widgets:
 
 ```sh
 cargo run --example mockup                  # ←/→ scene, t theme, q quit
 cargo run --example mockup -- --html <dir>  # export scenes × flavors as HTML
+cargo run --example mockup -- --no-nerd-font --colors 256   # preview the fallbacks
 ```
 
 See the [workspace layout](../../README.md#workspace-layout).

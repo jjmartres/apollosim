@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Display fallbacks:
+  - `--no-nerd-font` (or `nerd_font = false` in `settings.toml`) draws plain half-block label
+    ends instead of the Nerd Font caps;
+  - on terminals without 24-bit colour (detected from the environment, or forced with
+    `--colors 256` / `colors = "256"`), every colour is mapped to the nearest entry of the
+    256-colour palette;
+  - the splash shows the display mode and writes the clock state in a pill.
+
 - Theme selection: `t` cycles the Catppuccin flavor (Latte → Frappé → Macchiato → Mocha). The
   screen names the current flavor.
   - The choice is saved in `settings.toml` in the platform configuration folder and restored at
@@ -38,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   crew and CAPCOM callouts, every time and quote from the Lunar Surface Journal — followed by the
   screens, install guide and today's controls. The `Site` check assembles it and verifies its links
   on every pull request; pushes to `main` and release tags deploy it to GitHub Pages.
+
+### Changed
+
+- No state is shown by colour alone: unlit DSKY lights are dim and not bold, and a focused
+  panel's title starts with `◆`. The screenshots are regenerated.
 
 ## [0.1.0-rc.1] - 2026-12-10
 

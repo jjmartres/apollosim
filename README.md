@@ -64,7 +64,24 @@ cargo install --git https://github.com/jjmartres/apollosim
 ```
 
 A true-color terminal and a [Nerd Font](https://www.nerdfonts.com) are recommended
-(e.g. kitty, WezTerm, Alacritty, Ghostty, Windows Terminal).
+(e.g. kitty, WezTerm, Alacritty, Ghostty, Windows Terminal). Without them, the simulator stays
+readable:
+
+- **No Nerd Font**: `apollosim --no-nerd-font`, or `nerd_font = false` in the
+  [settings file](#settings), draws labels with plain half-block ends instead of the rounded Nerd
+  Font glyphs.
+- **256 colours**: the colour depth is detected from the environment. 24-bit colour is used when:
+  - `COLORTERM` is `truecolor` or `24bit`;
+  - you are in Windows Terminal;
+  - or the terminal is iTerm2, WezTerm, VS Code, Ghostty, kitty, Alacritty or foot.
+
+  Otherwise every colour is mapped to the nearest entry of the 256-colour palette. Force a mode
+  with `--colors truecolor`, `--colors 256` or `colors = "256"` in the settings file.
+
+No state is shown by colour alone:
+- lit DSKY lights are bold, unlit ones dim;
+- the focused panel's title starts with `◆`;
+- the clock state is written (RUNNING, PAUSED).
 
 ## Controls
 
@@ -93,10 +110,13 @@ The file is plain text, and you can edit it by hand:
 
 ```toml
 theme = "latte"   # latte, frappe, macchiato or mocha
+nerd_font = false # plain glyphs, for fonts without Nerd Font symbols
+colors = "256"    # auto (detected, the default), truecolor or 256
 ```
 
 - `apollosim --theme <flavor>` (or `--theme=<flavor>`) uses a flavor for one session without
-  saving it.
+  saving it. `--no-nerd-font` and `--colors <mode>` also win over the file.
+- `t` only writes `theme`; you set `nerd_font` and `colors` by hand.
 - Without a file, the theme is Mocha.
 - A damaged file is ignored, with a warning after you quit.
 - Saving keeps any other key in the file, but not its comments.
@@ -105,7 +125,8 @@ theme = "latte"   # latte, frappe, macchiato or mocha
 
 ```sh
 cargo run                    # launch the simulator
-cargo run --example mockup   # browse the UI mock-ups (←/→ scene, t theme, q)
+cargo run --example mockup   # browse the UI mock-ups (←/→ scene, t theme, q;
+                             # --no-nerd-font, --colors 256 to preview the fallbacks)
 cargo test                   # run the test suite
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check

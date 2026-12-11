@@ -11,7 +11,7 @@ Buffer {
     ],
     styles: [
         x: 0, y: 0, fg: Rgb(65, 69, 89), bg: Rgb(48, 52, 70), underline: Reset, modifier: NONE,
-        x: 1, y: 0, fg: Rgb(115, 121, 148), bg: Rgb(65, 69, 89), underline: Reset, modifier: BOLD,
+        x: 1, y: 0, fg: Rgb(115, 121, 148), bg: Rgb(65, 69, 89), underline: Reset, modifier: DIM,
         x: 12, y: 0, fg: Rgb(65, 69, 89), bg: Rgb(48, 52, 70), underline: Reset, modifier: NONE,
         x: 13, y: 0, fg: Rgb(198, 208, 245), bg: Rgb(48, 52, 70), underline: Reset, modifier: NONE,
         x: 0, y: 1, fg: Rgb(242, 213, 207), bg: Rgb(48, 52, 70), underline: Reset, modifier: NONE,

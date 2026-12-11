@@ -11,6 +11,7 @@
 //! which are tested; keep this file free of branching logic.
 
 mod app;
+mod caps;
 mod cli;
 mod settings;
 
@@ -28,18 +29,19 @@ fn main() -> ExitCode {
         env::args_os().skip(1),
         &mut io::stdout(),
         &mut io::stderr(),
-        |theme| {
+        |options| {
             // Settings warnings are written by `session` once the terminal is restored.
             settings::session(
-                theme,
+                options,
+                caps::detect(|name| env::var_os(name)),
                 &settings::Store::platform(),
                 &mut io::stderr(),
-                |flavor, save| {
+                |look, save| {
                     let mut terminal = ratatui::init();
                     let start = Instant::now();
                     let result = app::run(
                         &mut terminal,
-                        flavor,
+                        look,
                         save,
                         || start.elapsed(),
                         // Wait at most `timeout` for an event; `None` if none came.

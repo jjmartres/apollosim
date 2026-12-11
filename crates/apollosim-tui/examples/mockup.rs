@@ -7,6 +7,7 @@
 //! ```sh
 //! cargo run --example mockup                  # preview (←/→ scene, t theme, q quit)
 //! cargo run --example mockup -- --html <dir>  # export scenes × flavors as HTML
+//! cargo run --example mockup -- --no-nerd-font --colors 256   # preview the fallbacks
 //! ```
 //!
 //! A Nerd Font (for the rounded powerline caps) and a true-color terminal are
@@ -15,6 +16,7 @@
 use std::{fs, io, path::Path};
 
 use apollosim_tui::{
+    color::{ColorDepth, reduce},
     theme::{Flavor, Theme, mix},
     tone::Tone,
     widgets::{
@@ -65,15 +67,27 @@ fn main() -> io::Result<()> {
         let dir = args.get(pos + 1).map(String::as_str).unwrap_or("mockups");
         return export_html(Path::new(dir));
     }
-    preview()
+    // Capability fallbacks, for checking them in a terminal (the HTML export always uses 24-bit
+    // colour and Nerd Font caps).
+    let nerd_font = !args.iter().any(|a| a == "--no-nerd-font");
+    let depth = if args.windows(2).any(|w| w[0] == "--colors" && w[1] == "256") {
+        ColorDepth::Palette256
+    } else {
+        ColorDepth::TrueColor
+    };
+    preview(nerd_font, depth)
 }
 
-fn preview() -> io::Result<()> {
+fn preview(nerd_font: bool, depth: ColorDepth) -> io::Result<()> {
     let mut terminal = ratatui::init();
     let (mut index, mut flavor) = (0usize, Flavor::Mocha);
     let result = loop {
-        let theme = Theme::new(flavor);
-        if let Err(e) = terminal.draw(|f| (SCENES[index].draw)(f, &theme)) {
+        let theme = Theme::new(flavor).with_nerd_font(nerd_font);
+        let drawn = terminal.draw(|f| {
+            (SCENES[index].draw)(f, &theme);
+            reduce(f.buffer_mut(), depth);
+        });
+        if let Err(e) = drawn {
             break Err(e);
         }
         match event::read() {

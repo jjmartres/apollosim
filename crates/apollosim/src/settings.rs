@@ -5,6 +5,8 @@
 //!
 //! ```toml
 //! theme = "latte"
+//! nerd_font = false   # plain glyphs instead of the Nerd Font pill caps
+//! colors = "256"      # auto (default), truecolor or 256
 //! ```
 //!
 //! Loading never fails: a missing file gives the defaults, a damaged one gives the defaults and a
@@ -19,7 +21,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use apollosim_tui::theme::Flavor;
+use apollosim_tui::{color::ColorDepth, theme::Flavor};
+
+use crate::{
+    app::Look,
+    caps::{ColorMode, MODES},
+};
 
 /// Name of the settings file inside the configuration folder.
 pub const FILE: &str = "settings.toml";
@@ -29,6 +36,21 @@ pub const FILE: &str = "settings.toml";
 pub struct Settings {
     /// The flavor chosen with `t`, if any.
     pub theme: Option<Flavor>,
+    /// Whether the font has the Nerd Font glyphs (key `nerd_font`, edited by hand).
+    pub nerd_font: Option<bool>,
+    /// The colour mode (key `colors`, edited by hand).
+    pub colors: Option<ColorMode>,
+}
+
+/// The choices made on the command line; each wins over the settings file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// `--theme <flavor>`.
+    pub theme: Option<Flavor>,
+    /// `Some(false)` for `--no-nerd-font`.
+    pub nerd_font: Option<bool>,
+    /// `--colors <mode>`.
+    pub colors: Option<ColorMode>,
 }
 
 /// Operating-system families with different configuration folder conventions.
@@ -145,7 +167,25 @@ fn parse(text: &str) -> Result<Settings, String> {
         }
         Some(_) => return Err("theme must be a string".into()),
     };
-    Ok(Settings { theme })
+    let nerd_font = match table.get("nerd_font") {
+        None => None,
+        Some(toml::Value::Boolean(on)) => Some(*on),
+        Some(_) => return Err("nerd_font must be true or false".into()),
+    };
+    let colors = match table.get("colors") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(ColorMode::from_name)
+                .ok_or_else(|| format!("colors must be {MODES}"))?,
+        ),
+    };
+    Ok(Settings {
+        theme,
+        nerd_font,
+        colors,
+    })
 }
 
 /// Writes `text` to `path` in one step: a temporary file next to it, flushed, then renamed over
@@ -168,25 +208,35 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
     renamed
 }
 
-/// Runs a session: loads the settings, starts `play` with the effective flavor (`theme`, else
-/// the saved one, else the default) and a save callback, then writes any load warning and the
-/// first save failure on `err`, one line each, after `play` returns.
+/// Runs a session: loads the settings, starts `play` with the effective look and a save
+/// callback, then writes any load warning and the first save failure on `err`, one line each,
+/// after `play` returns.
+///
+/// Each part of the look comes from `options`, else the settings file, else the default (Mocha,
+/// Nerd Font glyphs, auto colours); auto colours mean the `detected` depth.
 pub fn session<E>(
-    theme: Option<Flavor>,
+    options: Options,
+    detected: ColorDepth,
     store: &Store,
     err: &mut dyn Write,
-    play: impl FnOnce(Flavor, &mut dyn FnMut(Flavor)) -> Result<(), E>,
+    play: impl FnOnce(Look, &mut dyn FnMut(Flavor)) -> Result<(), E>,
 ) -> Result<(), E> {
     let (settings, warning) = store.load();
+    let look = Look {
+        flavor: options.theme.or(settings.theme).unwrap_or_default(),
+        nerd_font: options.nerd_font.or(settings.nerd_font).unwrap_or(true),
+        depth: options
+            .colors
+            .or(settings.colors)
+            .unwrap_or_default()
+            .depth(detected),
+    };
     let mut failure = None;
-    let result = play(
-        theme.or(settings.theme).unwrap_or_default(),
-        &mut |flavor| {
-            if let Err(e) = store.save(flavor) {
-                failure.get_or_insert(e);
-            }
-        },
-    );
+    let result = play(look, &mut |flavor| {
+        if let Err(e) = store.save(flavor) {
+            failure.get_or_insert(e);
+        }
+    });
     for line in warning.into_iter().chain(failure) {
         // Nothing more can be done if stderr itself is gone.
         let _ = writeln!(err, "warning: {line}");
@@ -197,6 +247,7 @@ pub fn session<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apollosim_tui::color::ColorDepth;
     use std::process;
 
     /// A fresh, empty folder for one test.
@@ -292,7 +343,11 @@ mod tests {
         ];
         for (i, (content, theme)) in cases.into_iter().enumerate() {
             let (store, _) = store_with(&format!("load-ok-{i}"), content);
-            assert_eq!(store.load(), (Settings { theme }, None), "{content:?}");
+            let expected = Settings {
+                theme,
+                ..Settings::default()
+            };
+            assert_eq!(store.load(), (expected, None), "{content:?}");
         }
         assert_eq!(Store::new(None).load(), (Settings::default(), None));
     }
@@ -337,7 +392,8 @@ mod tests {
             store.load(),
             (
                 Settings {
-                    theme: Some(Flavor::Latte)
+                    theme: Some(Flavor::Latte),
+                    ..Settings::default()
                 },
                 None
             )
@@ -386,11 +442,26 @@ mod tests {
     /// Runs `session` with a fake screen that presses `t` `presses` times; returns the flavor the
     /// screen started with and what was written on stderr.
     fn play(theme: Option<Flavor>, store: &Store, presses: usize) -> (Flavor, String) {
+        let options = Options {
+            theme,
+            ..Options::default()
+        };
+        let (look, err) = play_with(options, ColorDepth::TrueColor, store, presses);
+        (look.flavor, err)
+    }
+
+    /// Like [`play`], with every option and a detected depth; returns the whole look.
+    fn play_with(
+        options: Options,
+        detected: ColorDepth,
+        store: &Store,
+        presses: usize,
+    ) -> (Look, String) {
         let mut err = Vec::new();
         let mut started = None;
-        session(theme, store, &mut err, |flavor, save| {
-            started = Some(flavor);
-            let mut f = flavor;
+        session(options, detected, store, &mut err, |look, save| {
+            started = Some(look);
+            let mut f = look.flavor;
             for _ in 0..presses {
                 f = f.next();
                 save(f);
@@ -447,8 +518,113 @@ mod tests {
     fn the_screen_result_is_returned_and_warnings_still_written() {
         let (store, _) = store_with("session-err", Some("theme = 3"));
         let mut err = Vec::new();
-        let result = session(None, &store, &mut err, |_, _| Err::<(), _>("boom"));
+        let result = session(
+            Options::default(),
+            ColorDepth::TrueColor,
+            &store,
+            &mut err,
+            |_, _| Err::<(), _>("boom"),
+        );
         assert_eq!(result, Err("boom"));
         assert!(String::from_utf8(err).unwrap().starts_with("warning: "));
+    }
+
+    #[test]
+    fn display_keys_are_read() {
+        let (store, _) = store_with(
+            "display-ok",
+            Some("nerd_font = false\ncolors = \"256\"\ntheme = \"latte\"\n"),
+        );
+        assert_eq!(
+            store.load(),
+            (
+                Settings {
+                    theme: Some(Flavor::Latte),
+                    nerd_font: Some(false),
+                    colors: Some(ColorMode::Palette256),
+                },
+                None
+            )
+        );
+        let (store, _) = store_with("display-true", Some("nerd_font = true\ncolors = \"24bit\""));
+        let settings = store.load().0;
+        assert_eq!(
+            (settings.nerd_font, settings.colors),
+            (Some(true), Some(ColorMode::TrueColor))
+        );
+    }
+
+    #[test]
+    fn bad_display_values_make_the_file_ignored() {
+        for (i, (content, reason)) in [
+            ("nerd_font = \"no\"", "nerd_font must be true or false"),
+            ("nerd_font = 0", "nerd_font must be true or false"),
+            ("colors = \"16\"", "colors must be auto, truecolor or 256"),
+            ("colors = 256", "colors must be auto, truecolor or 256"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (store, _) = store_with(&format!("display-bad-{i}"), Some(content));
+            let (settings, warning) = store.load();
+            assert_eq!(settings, Settings::default(), "{content}");
+            assert!(warning.unwrap().contains(reason), "{content}");
+        }
+    }
+
+    #[test]
+    fn saving_the_theme_keeps_the_display_keys() {
+        let (store, _) = store_with("display-keep", Some("nerd_font = false\ncolors = \"256\""));
+        store.save(Flavor::Frappe).unwrap();
+        assert_eq!(
+            store.load().0,
+            Settings {
+                theme: Some(Flavor::Frappe),
+                nerd_font: Some(false),
+                colors: Some(ColorMode::Palette256),
+            }
+        );
+    }
+
+    #[test]
+    fn each_display_choice_is_option_then_file_then_default() {
+        let (empty, _) = store_with("look-empty", None);
+        let (look, _) = play_with(Options::default(), ColorDepth::Palette256, &empty, 0);
+        assert_eq!(
+            look,
+            Look {
+                flavor: Flavor::Mocha,
+                nerd_font: true,
+                depth: ColorDepth::Palette256,
+            }
+        );
+        let (look, _) = play_with(Options::default(), ColorDepth::TrueColor, &empty, 0);
+        assert_eq!(look.depth, ColorDepth::TrueColor);
+
+        let (file, _) = store_with(
+            "look-file",
+            Some("nerd_font = false\ncolors = \"truecolor\""),
+        );
+        let (look, _) = play_with(Options::default(), ColorDepth::Palette256, &file, 0);
+        assert_eq!((look.nerd_font, look.depth), (false, ColorDepth::TrueColor));
+
+        let options = Options {
+            theme: None,
+            nerd_font: Some(true),
+            colors: Some(ColorMode::Palette256),
+        };
+        let (look, _) = play_with(options, ColorDepth::TrueColor, &file, 0);
+        assert_eq!((look.nerd_font, look.depth), (true, ColorDepth::Palette256));
+
+        let auto = Options {
+            colors: Some(ColorMode::Auto),
+            ..Options::default()
+        };
+        let (look, _) = play_with(auto, ColorDepth::Palette256, &file, 0);
+        assert_eq!(
+            look.depth,
+            ColorDepth::Palette256,
+            "auto on the command line wins"
+        );
     }
 }
