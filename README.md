@@ -90,7 +90,19 @@ No state is shown by colour alone:
 | `space` | Pause or resume the mission clock |
 | `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10 |
 | `t` | Next colour theme: Latte → Frappé → Macchiato → Mocha |
+| `tab` | Window or DSKY: which one is shown (compact layout) or focused (full layout) |
 | `q` or `Esc` | Quit |
+
+The screen adapts to the terminal size:
+
+| Size | Layout |
+| --- | --- |
+| 160×48 or more | Full cockpit: window and DSKY side by side, instruments below |
+| 120×36 or more | Compact cockpit: the window or the DSKY (`tab` swaps), instruments below |
+| smaller | A message giving the current size and the size needed; keys keep working |
+
+Today the window panel holds the pre-flight information (mission clock, theme, display). The other
+panels name the epic that will fill them.
 
 Simulated time advances in fixed 20 ms steps, independently of how fast the terminal draws, and the
 screen redraws about 60 times per second.

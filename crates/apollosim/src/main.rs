@@ -1,6 +1,6 @@
 //! apollosim — a graphical terminal simulator of the Apollo missions.
 //!
-//! This is the bootstrap binary: a splash screen with a live mission clock,
+//! This is the bootstrap binary: the cockpit shell with a live mission clock,
 //! pause, time acceleration and a remembered colour theme, until the simulator
 //! itself is built (see the project roadmap).
 //!

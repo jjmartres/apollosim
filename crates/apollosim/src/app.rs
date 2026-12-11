@@ -10,18 +10,20 @@ use std::{io, time::Duration};
 use apollosim_sim::time::{SimClock, TimeControl};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
+    layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
-    widgets::Pill,
+    widgets::{Panel, Pill},
 };
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use ratatui::{
     Frame, Terminal,
     backend::Backend,
-    layout::{Constraint, Flex, Layout, Rect},
-    style::{Style, Stylize},
+    buffer::Buffer,
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, BorderType, Paragraph, Widget},
+    widgets::{Paragraph, Widget},
 };
 
 /// Time between two frames: 60 frames per second.
@@ -126,6 +128,8 @@ struct App {
     clock: SimClock,
     time: TimeControl,
     look: Look,
+    /// The main view: shown in compact mode, focused in full mode.
+    view: View,
 }
 
 impl App {
@@ -147,24 +151,152 @@ impl App {
                 self.look.flavor = self.look.flavor.next();
                 return Flow::Themed;
             }
+            KeyCode::Tab => self.view = self.view.toggle(),
             _ => {}
         }
         Flow::Continue
     }
 }
 
-/// Renders the splash screen with the mission clock, the run state, the time warp, the theme and
-/// the display mode, then maps the colours to the terminal's depth.
+/// Renders the cockpit for the terminal size (or the too-small message), then maps the colours to
+/// the terminal's depth.
 fn draw(frame: &mut Frame, app: &App) {
     let look = app.look;
     let t = Theme::new(look.flavor).with_nerd_font(look.nerd_font);
-    let full = frame.area();
-    frame
-        .buffer_mut()
-        .set_style(full, Style::new().bg(t.crust).fg(t.text));
-    let [area] = Layout::vertical([Constraint::Length(12)])
-        .flex(Flex::Center)
-        .areas(full);
+    let area = frame.area();
+    let buf = frame.buffer_mut();
+    buf.set_style(area, Style::new().bg(t.crust).fg(t.text));
+    match layout::cockpit(area, app.view) {
+        None => TooSmall::new(&t).render(area, buf),
+        Some(c) => {
+            header(buf, &t, &c, app);
+            footer(buf, &t, c.footer);
+            if let Some(window) = c.window {
+                let panel = Panel::new(&t, "CDR window · pre-flight")
+                    .accent(t.blue)
+                    .focused(app.view == View::Window);
+                let inner = panel.block().inner(window);
+                panel.render(window, buf);
+                preflight(buf, &t, inner, app);
+            }
+            if let Some(dsky) = c.dsky {
+                placeholder(
+                    buf,
+                    &t,
+                    dsky,
+                    "DSKY · LGC",
+                    t.green,
+                    "APS-20",
+                    app.view == View::Dsky,
+                );
+            }
+            placeholder(buf, &t, c.fdai, "FDAI", t.lavender, "APS-60", false);
+            placeholder(
+                buf,
+                &t,
+                c.tapes,
+                "ALT · ALT RATE",
+                t.sapphire,
+                "APS-60",
+                false,
+            );
+            placeholder(
+                buf,
+                &t,
+                c.propulsion,
+                "PROPULSION",
+                t.peach,
+                "APS-40",
+                false,
+            );
+            placeholder(buf, &t, c.log, "MISSION LOG", t.mauve, "APS-70", false);
+        }
+    }
+    reduce(buf, look.depth);
+}
+
+/// The run state as a pill: the word, not only the colour.
+fn state_pill<'a>(t: &Theme, app: &App) -> Pill<'a> {
+    let (state, colour) = if app.time.is_paused() {
+        ("PAUSED", t.peach)
+    } else {
+        ("RUNNING", t.green)
+    };
+    Pill::new(t, state).fg(t.crust).bg(colour)
+}
+
+/// Header: name and stage on the left (and the view in compact mode); state, warp, flavor and MET
+/// on the right.
+fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
+    let area = c.header;
+    let name = Pill::new(t, "APOLLOSIM")
+        .fg(t.crust)
+        .bg(t.mauve)
+        .outside(t.crust);
+    let mut x = area.x + 1;
+    let width = name.width();
+    name.render(Rect { x, ..area }.intersection(area), buf);
+    x += width + 1;
+    let mut stage = format!("pre-flight · v{}", env!("CARGO_PKG_VERSION"));
+    if c.mode == Mode::Compact {
+        stage = format!("{stage} › {}", app.view.name());
+    }
+    put(buf, area, x, &stage, Style::new().fg(t.subtext1));
+
+    // Right side, from right to left.
+    let met = Pill::new(t, format!("MET {}", app.clock))
+        .fg(t.crust)
+        .bg(t.green)
+        .outside(t.crust);
+    let warp = Pill::new(t, app.time.warp().to_string()).outside(t.crust);
+    let flavor = app.look.flavor.name();
+    let state = state_pill(t, app).outside(t.crust);
+    let flavor_width = u16::try_from(flavor.chars().count()).unwrap_or(0);
+    let total = state.width() + 1 + warp.width() + 1 + flavor_width + 1 + met.width();
+    let mut x = area.right().saturating_sub(total + 1).max(x);
+    for (width, pill) in [(state.width(), state), (warp.width(), warp)] {
+        pill.render(Rect { x, ..area }.intersection(area), buf);
+        x += width + 1;
+    }
+    put(buf, area, x, flavor, Style::new().fg(t.lavender));
+    x += flavor_width + 1;
+    met.render(Rect { x, ..area }.intersection(area), buf);
+}
+
+/// Footer: the keys of this screen.
+fn footer(buf: &mut Buffer, t: &Theme, area: Rect) {
+    let mut x = area.x + 1;
+    for (key, label) in [
+        ("space", "pause"),
+        ("+/-", "warp"),
+        ("tab", "view"),
+        ("t", "theme"),
+        ("q", "quit"),
+    ] {
+        x = put(buf, area, x, key, Style::new().fg(t.lavender).bold());
+        x = put(
+            buf,
+            area,
+            x,
+            &format!(" {label}"),
+            Style::new().fg(t.subtext0),
+        ) + 3;
+    }
+}
+
+/// Writes `text` at column `x` of the one-row `area`, clipped; returns the column after it.
+fn put(buf: &mut Buffer, area: Rect, x: u16, text: &str, style: Style) -> u16 {
+    if x >= area.right() || area.height == 0 {
+        return x;
+    }
+    buf.set_stringn(x, area.y, text, usize::from(area.right() - x), style)
+        .0
+}
+
+/// The pre-flight information, centred in the window panel: title, version, mission clock, run
+/// state and warp, theme and display mode.
+fn preflight(buf: &mut Buffer, t: &Theme, inner: Rect, app: &App) {
+    let look = app.look;
     let display = format!(
         "{} · {}",
         match look.depth {
@@ -195,43 +327,53 @@ fn draw(frame: &mut Frame, app: &App) {
             Span::from("DISPLAY ").fg(t.subtext0),
             Span::from(display).fg(t.lavender),
         ]),
-        Line::from(""),
-        Line::from("space pause · +/- time warp · t theme · q quit").fg(t.overlay1),
     ];
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(t.surface1))
-        .style(Style::new().bg(t.base));
-    let inner = block.inner(area);
-    frame.render_widget(Paragraph::new(text).centered().block(block), area);
+    let height = u16::try_from(text.len()).unwrap_or(0);
+    let [_, middle, _] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(height),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    Paragraph::new(text).centered().render(middle, buf);
 
-    // The run state is written as a word in a pill (never by colour alone), then the warp.
-    let (state, colour) = if app.time.is_paused() {
-        ("PAUSED", t.peach)
-    } else {
-        ("RUNNING", t.green)
-    };
-    let pill = Pill::new(&t, state).fg(t.crust).bg(colour).outside(t.base);
+    let pill = state_pill(t, app).outside(t.base);
     let warp = format!(" {}", app.time.warp());
     let width = pill.width() + u16::try_from(warp.chars().count()).unwrap_or(0);
-    let x = inner.x + inner.width.saturating_sub(width) / 2;
-    let row = Rect::new(x, inner.y + 4, width, 1).intersection(inner);
-    let buf = frame.buffer_mut();
+    let row = Rect::new(
+        middle.x + middle.width.saturating_sub(width) / 2,
+        middle.y + 4,
+        width,
+        1,
+    )
+    .intersection(middle);
     let pill_width = pill.width();
     pill.render(row, buf);
-    let rest = Rect {
-        x: row.x.saturating_add(pill_width),
-        ..row
-    }
-    .intersection(row);
-    buf.set_stringn(
-        rest.x,
-        rest.y,
-        warp,
-        usize::from(rest.width),
-        Style::new().fg(t.sky),
-    );
-    reduce(buf, look.depth);
+    put(buf, row, row.x + pill_width, &warp, Style::new().fg(t.sky));
+}
+
+/// A panel that a later epic fills: its title and, centred, which story brings it.
+fn placeholder(
+    buf: &mut Buffer,
+    t: &Theme,
+    area: Rect,
+    title: &str,
+    accent: Color,
+    epic: &str,
+    focused: bool,
+) {
+    let panel = Panel::new(t, title).accent(accent).focused(focused);
+    let inner = panel.block().inner(area);
+    panel.render(area, buf);
+    let [_, middle, _] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    Paragraph::new(Line::from(format!("coming with {epic}")).fg(t.overlay0))
+        .centered()
+        .render(middle, buf);
 }
 
 #[cfg(test)]
@@ -297,12 +439,21 @@ mod tests {
         run_look(look, script)
     }
 
-    /// Like [`run_themed`], with a whole look.
+    /// Like [`run_themed`], with a whole look, on the full 160×48 cockpit.
     fn run_look(
         look: Look,
         script: Vec<(Duration, Item)>,
     ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
-        let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        run_sized(look, (160, 48), script)
+    }
+
+    /// Like [`run_look`], on a terminal of `size`.
+    fn run_sized(
+        look: Look,
+        (width, height): (u16, u16),
+        script: Vec<(Duration, Item)>,
+    ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let now = Cell::new(Duration::ZERO);
         let mut script: VecDeque<_> = script.into();
         let mut saved = Vec::new();
@@ -349,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn splash_still_shows_title_and_version() {
+    fn the_title_and_version_are_shown() {
         let (terminal, _) = run_script(vec![(secs(0.1), press(KeyCode::Char('q')))]);
         let content = screen(&terminal);
         assert!(content.contains("APOLLOSIM"));
@@ -625,9 +776,137 @@ mod tests {
         assert_eq!(colours(ColorDepth::Palette256), 0);
     }
 
+    /// The rows of the screen, as text.
+    fn rows(terminal: &Terminal<TestBackend>) -> Vec<String> {
+        let buf = terminal.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// Position (column in characters, row) of the first occurrence of `text` on screen.
+    fn find(terminal: &Terminal<TestBackend>, text: &str) -> Option<(usize, usize)> {
+        rows(terminal)
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| row.find(text).map(|byte| (row[..byte].chars().count(), y)))
+    }
+
+    fn quit_at(s: f64) -> Vec<(Duration, Item)> {
+        vec![(secs(s), press(KeyCode::Char('q')))]
+    }
+
+    #[test]
+    fn the_full_cockpit_shows_every_panel() {
+        let (terminal, _, _) = run_look(Look::default(), quit_at(0.1));
+        let content = screen(&terminal);
+        for part in [
+            "APOLLOSIM",
+            "CDR window · pre-flight",
+            "DSKY · LGC",
+            "FDAI",
+            "ALT · ALT RATE",
+            "PROPULSION",
+            "MISSION LOG",
+            "APS-20",
+            "APS-60",
+            "APS-40",
+            "APS-70",
+            "MET 000:00:00",
+            "tab view",
+        ] {
+            assert!(content.contains(part), "{part}");
+        }
+        // The pre-flight information is inside the window, left of the DSKY (column 99).
+        let (x, y) = find(&terminal, "MISSION CLOCK").unwrap();
+        assert!(x < 99 && (1..36).contains(&y), "({x}, {y})");
+        let (x, _) = find(&terminal, "DSKY · LGC").unwrap();
+        assert!(x > 99, "{x}");
+    }
+
+    #[test]
+    fn tab_moves_the_focus_in_the_full_cockpit() {
+        let (terminal, _, _) = run_look(Look::default(), quit_at(0.1));
+        assert!(find(&terminal, "◆ CDR window").is_some());
+        assert!(find(&terminal, "● DSKY · LGC").is_some());
+        let (terminal, _, _) = run_look(
+            Look::default(),
+            vec![
+                (secs(0.1), press(KeyCode::Tab)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(find(&terminal, "● CDR window").is_some());
+        assert!(find(&terminal, "◆ DSKY · LGC").is_some());
+    }
+
+    #[test]
+    fn the_compact_cockpit_shows_one_view_and_tab_swaps_it() {
+        let (terminal, _, _) = run_sized(Look::default(), (120, 36), quit_at(0.1));
+        let content = screen(&terminal);
+        assert!(content.contains("MISSION CLOCK") && !content.contains("DSKY · LGC"));
+        assert!(content.contains("WINDOW"));
+        assert!(content.contains("PROPULSION") && content.contains("tab view"));
+        let (terminal, _, _) = run_sized(
+            Look::default(),
+            (120, 36),
+            vec![
+                (secs(0.1), press(KeyCode::Tab)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        let content = screen(&terminal);
+        assert!(content.contains("DSKY · LGC") && !content.contains("MISSION CLOCK"));
+        assert!(find(&terminal, "◆ DSKY · LGC").is_some());
+    }
+
+    #[test]
+    fn a_small_terminal_gets_the_message_and_keys_still_work() {
+        let (terminal, stats, _) = run_sized(
+            Look::default(),
+            (100, 30),
+            vec![
+                (secs(0.1), press(KeyCode::Char(' '))),
+                (secs(1.0), press(KeyCode::Char('q'))),
+            ],
+        );
+        let content = screen(&terminal);
+        for part in ["Terminal too small", "100×30", "120×36", "160×48"] {
+            assert!(content.contains(part), "{part}");
+        }
+        // Paused at 0.1 s: about 5 steps, not 50.
+        assert!(stats.unwrap().steps <= 6);
+    }
+
+    #[test]
+    fn a_resize_changes_the_layout_on_the_next_frame() {
+        let app = App {
+            view: View::Dsky,
+            ..App::default()
+        };
+        let draw_at = |w, h| {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            terminal.draw(|frame| draw(frame, &app)).unwrap();
+            terminal
+        };
+        let small = draw_at(100, 30);
+        assert!(screen(&small).contains("Terminal too small"));
+        let compact = draw_at(120, 36);
+        assert!(
+            screen(&compact).contains("DSKY · LGC") && !screen(&compact).contains("MISSION CLOCK")
+        );
+        let full = draw_at(160, 48);
+        assert!(find(&full, "◆ DSKY · LGC").is_some());
+        assert!(find(&full, "● CDR window").is_some());
+        // Tiny terminals do not panic.
+        for (w, h) in [(0, 0), (1, 1), (5, 0), (0, 5)] {
+            draw_at(w, h);
+        }
+    }
+
     #[test]
     fn event_source_errors_propagate() {
-        let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
         let result = run(
             &mut terminal,
             Look::default(),

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Responsive cockpit:
+  - the screen is the cockpit shell: header, window, DSKY, four instrument panels and a footer of
+    keys;
+  - full at 160×48 or more, as in the mock-ups;
+  - compact at 120×36 or more: one main view at a time, `tab` swaps the window and the DSKY;
+  - smaller terminals get a message with the current and required sizes;
+  - in the full layout, `tab` moves the focus;
+  - the window panel holds the pre-flight information; the other panels name the epic that will
+    fill them.
+
 - Display fallbacks:
   - `--no-nerd-font` (or `nerd_font = false` in `settings.toml`) draws plain half-block label
     ends instead of the Nerd Font caps;

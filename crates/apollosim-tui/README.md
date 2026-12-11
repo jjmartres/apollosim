@@ -24,6 +24,13 @@ in the four flavors:
 | `Tape` | Scrolling scale with the current value highlighted |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
 
+Layout (`layout`):
+- `cockpit(area, view)` gives the cockpit regions:
+  - full at 160×48 or more, as in the mock-ups;
+  - compact at 120×36 or more, with one main view;
+  - `None` below that.
+- `TooSmall` is the message screen for small terminals.
+
 Display fallbacks:
 
 - **Glyphs**: `Theme::with_nerd_font(false)` makes every pill end with plain half blocks (`▐`

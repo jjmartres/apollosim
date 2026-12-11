@@ -3,7 +3,7 @@
 The **application**: the `apollosim` executable. It wires the layers together and owns the
 terminal lifecycle (raw mode, alternate screen, event loop). It also owns the player's settings
 file (`settings.toml` in the platform configuration folder; see the
-[settings](../../README.md#settings)). Today it shows a splash screen.
+[settings](../../README.md#settings)). Today it shows the cockpit shell with the pre-flight information.
 
 | | |
 | --- | --- |
