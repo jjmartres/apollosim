@@ -6,7 +6,9 @@
 //! cycle-level emulator running Luminary099 (APS-80). It never depends on the
 //! terminal front-end or on the simulation crate.
 //!
-//! It is a placeholder until APS-31.
+//! Today it holds the DSKY display model ([`dsky`]); the `Agc` trait comes with APS-31.
+
+pub mod dsky;
 
 /// Name of this crate, as published in the workspace.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");
