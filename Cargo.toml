@@ -11,7 +11,8 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/jjmartres/apollosim"
 
 [workspace.dependencies]
-# Internal crates (add sim, agc, rope here when first used; layering: scripts/check-layering.sh)
+# Internal crates (add agc, rope here when first used; layering: scripts/check-layering.sh)
+apollosim-sim = { path = "crates/apollosim-sim", version = "0.1.0-rc.1" }
 apollosim-tui = { path = "crates/apollosim-tui", version = "0.1.0-rc.1" }
 # External
 catppuccin = "2.9.1"

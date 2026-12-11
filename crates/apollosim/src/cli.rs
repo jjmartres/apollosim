@@ -61,11 +61,16 @@ const ABOUT: &str = "A graphical terminal simulator of the Apollo missions.";
 const USAGE_TEXT: &str = "\
 Usage: apollosim [OPTIONS]
 
-Without options, opens the simulator in the terminal (press q to quit).
+Without options, opens the simulator in the terminal.
 
 Options:
   -h, --help     Print help and exit
   -V, --version  Print version and exit
+
+Keys:
+  space          Pause or resume the mission clock
+  + or =, -      Time warp up or down (x1, x2, x5, x10)
+  q or Esc       Quit
 ";
 
 /// Whether `arg` is one of the accepted flags (used to blame the extra argument instead).
@@ -121,6 +126,10 @@ mod tests {
             assert!(out.starts_with("apollosim "));
             assert!(out.contains("Usage: apollosim [OPTIONS]"));
             assert!(out.contains("--version"));
+            assert!(out.contains("Keys:"));
+            for key in ["space", "+ or =, -", "q or Esc"] {
+                assert!(out.contains(key), "{key}");
+            }
         }
     }
 

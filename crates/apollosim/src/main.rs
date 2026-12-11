@@ -1,22 +1,26 @@
 //! apollosim — a graphical terminal simulator of the Apollo missions.
 //!
-//! This is the bootstrap binary: it only shows a splash screen until the
-//! simulator itself is built (see the project roadmap).
+//! This is the bootstrap binary: a splash screen with a live mission clock,
+//! pause and time acceleration, until the simulator itself is built (see the
+//! project roadmap).
 //!
 //! Coverage exclusion (constitution X): this file is excluded from the coverage
 //! measurement (`scripts/coverage.sh`) because it only wires the real process
-//! arguments, output streams and terminal, which tests cannot provide. All
-//! decisions live in [`cli`] and [`app`], which are tested; keep this file free
-//! of branching logic.
+//! arguments, output streams, clock and terminal, which tests cannot provide.
+//! All decisions live in [`cli`] and [`app`], which are tested; keep this file
+//! free of branching logic.
 
 mod app;
 mod cli;
 
-use std::{env, io, process::ExitCode};
+use std::{env, io, process::ExitCode, time::Instant};
 
 use crossterm::event;
 
 fn main() -> ExitCode {
+    // Install color-eyre's panic and error report first: `ratatui::init` then
+    // installs a panic hook that restores the terminal and calls the previous
+    // one, so a panic leaves a usable terminal and a readable report.
     // Only fails if a handler is already installed, which cannot happen here.
     let _ = color_eyre::install();
     let status = cli::main(
@@ -25,7 +29,16 @@ fn main() -> ExitCode {
         &mut io::stderr(),
         || {
             let mut terminal = ratatui::init();
-            let result = app::run(&mut terminal, event::read);
+            let start = Instant::now();
+            let result = app::run(
+                &mut terminal,
+                || start.elapsed(),
+                // Wait at most `timeout` for an event; `None` if none came.
+                |timeout| {
+                    event::poll(timeout).and_then(|ready| ready.then(event::read).transpose())
+                },
+            )
+            .map(drop);
             ratatui::restore();
             result
         },
