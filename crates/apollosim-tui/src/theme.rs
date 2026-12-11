@@ -81,6 +81,9 @@ pub struct Theme {
     pub flavor: Flavor,
     /// Whether the flavor is dark (every flavor except Latte).
     pub dark: bool,
+    /// Whether the terminal font has the Nerd Font glyphs (the rounded pill caps); when false,
+    /// widgets use plain glyphs that every monospace font has. `true` from [`Theme::new`].
+    pub nerd_font: bool,
     // Surfaces, from the deepest to the most raised.
     /// Catppuccin `crust`.
     pub crust: Color,
@@ -150,6 +153,7 @@ impl Theme {
         Theme {
             flavor,
             dark: f.dark,
+            nerd_font: true,
             crust: c(p.crust),
             mantle: c(p.mantle),
             base: c(p.base),
@@ -176,6 +180,11 @@ impl Theme {
             blue: c(p.blue),
             lavender: c(p.lavender),
         }
+    }
+
+    /// The same theme, with Nerd Font glyphs on or off (see [`Theme::nerd_font`]).
+    pub fn with_nerd_font(self, nerd_font: bool) -> Self {
+        Self { nerd_font, ..self }
     }
 
     /// The darkest ink of the flavor: deep space, shadows.
@@ -229,6 +238,16 @@ mod tests {
         }
         for bad in ["", " mocha", "dracula", "mochaa", "frappè", "latté"] {
             assert_eq!(Flavor::from_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn nerd_font_is_on_by_default_and_can_be_turned_off() {
+        for flavor in Flavor::ALL {
+            let t = Theme::new(flavor);
+            assert!(t.nerd_font);
+            assert!(!t.with_nerd_font(false).nerd_font);
+            assert!(t.with_nerd_font(false).with_nerd_font(true).nerd_font);
         }
     }
 

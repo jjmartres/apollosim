@@ -1,12 +1,14 @@
 //! [`StatusLight`]: a DSKY indicator light.
 
-use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
 
 use super::Pill;
 use crate::theme::Theme;
 
 /// A DSKY indicator: a pill with a centred label, unlit (overlay0 on surface0), lit (crust on
 /// rosewater) or lit as a warning (crust on yellow).
+///
+/// The state does not rest on colour alone: a lit label is bold, an unlit one dim and not bold.
 ///
 /// Which lights are warnings is the caller's choice; on the LM DSKY they are PROG, TEMP, GIMBAL
 /// LOCK, RESTART, TRACKER, ALT and VEL.
@@ -59,7 +61,16 @@ impl Widget for StatusLight<'_> {
             (true, false) => (t.crust, t.rosewater),
         };
         let text = format!("{:^width$}", self.label, width = usize::from(self.width));
-        Pill::new(t, text).fg(fg).bg(bg).render(area, buf);
+        let modifier = if self.lit {
+            Modifier::BOLD
+        } else {
+            Modifier::DIM
+        };
+        Pill::new(t, text)
+            .fg(fg)
+            .bg(bg)
+            .modifier(modifier)
+            .render(area, buf);
     }
 }
 
@@ -67,6 +78,30 @@ impl Widget for StatusLight<'_> {
 mod tests {
     use super::*;
     use crate::widgets::test_support::{snapshot_flavors, stays_inside};
+
+    use crate::widgets::test_support::without_colours;
+    use ratatui::style::Modifier;
+
+    #[test]
+    fn lit_and_unlit_differ_without_colours() {
+        let t = Theme::default();
+        let draw = |lit: bool, warning: bool| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 13, 1));
+            StatusLight::new(&t, "PROG")
+                .lit(lit)
+                .warning(warning)
+                .render(buf.area, &mut buf);
+            buf
+        };
+        let (off, on, warn) = (draw(false, false), draw(true, false), draw(true, true));
+        assert_ne!(without_colours(&off), without_colours(&on));
+        assert_ne!(without_colours(&off), without_colours(&warn));
+        let label = (6, 0);
+        assert!(on[label].modifier.contains(Modifier::BOLD));
+        assert!(warn[label].modifier.contains(Modifier::BOLD));
+        assert!(off[label].modifier.contains(Modifier::DIM));
+        assert!(!off[label].modifier.contains(Modifier::BOLD));
+    }
 
     #[test]
     fn snapshots() {

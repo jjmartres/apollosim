@@ -58,7 +58,7 @@ pub use canvas::HalfBlocks;
 pub use gauge::Gauge;
 pub use light::StatusLight;
 pub use panel::Panel;
-pub use pill::{CAP_L, CAP_R, Pill};
+pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use register::Register;
 pub use tape::Tape;
 pub use timeline::{Entry, Timeline};
@@ -71,6 +71,53 @@ fn put(buf: &mut Buffer, clip: Rect, x: u16, y: u16, text: &str, style: Style) {
         return;
     }
     buf.set_stringn(x, y, text, usize::from(clip.right() - x), style);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{theme::Theme, tone::Tone};
+    use ratatui::widgets::Widget;
+
+    /// Draws one of every widget with `t`.
+    fn every_widget(t: &Theme) -> Buffer {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 24));
+        let entries = [Entry {
+            time: "102:38:26",
+            text: "1202",
+            tone: Tone::Alarm,
+        }];
+        Panel::new(t, "P")
+            .focused(true)
+            .render(Rect::new(0, 0, 60, 24), &mut buf);
+        Pill::new(t, "PILL").render(Rect::new(1, 1, 10, 1), &mut buf);
+        StatusLight::new(t, "PROG")
+            .lit(true)
+            .render(Rect::new(1, 2, 13, 1), &mut buf);
+        Register::new(t, "+12345").render(Rect::new(1, 3, 30, 3), &mut buf);
+        Gauge::new(t, "FUEL", 0.5).render(Rect::new(1, 7, 40, 1), &mut buf);
+        Tape::new(t, 500, 100, "ft").render(Rect::new(1, 8, 15, 7), &mut buf);
+        Timeline::new(t, &entries).render(Rect::new(20, 8, 30, 4), &mut buf);
+        HalfBlocks::new(t, |t: &Theme, _, _| t.blue).render(Rect::new(1, 16, 10, 4), &mut buf);
+        buf
+    }
+
+    #[test]
+    fn plain_glyphs_leave_no_private_use_character() {
+        let private = |buf: &Buffer| {
+            buf.content()
+                .iter()
+                .flat_map(|c| c.symbol().chars())
+                .filter(|c| ('\u{e000}'..='\u{f8ff}').contains(c))
+                .count()
+        };
+        let t = Theme::default();
+        assert!(
+            private(&every_widget(&t)) > 0,
+            "the Nerd Font caps are used by default"
+        );
+        assert_eq!(private(&every_widget(&t.with_nerd_font(false))), 0);
+    }
 }
 
 #[cfg(test)]
@@ -101,6 +148,15 @@ pub(crate) mod test_support {
             draw(&t, area, &mut buf);
             insta::assert_snapshot!(format!("{name}@{}", flavor.slug()), format!("{buf:?}"));
         }
+    }
+
+    /// The buffer's symbols and modifiers, with every colour removed: what a monochrome screen
+    /// would show.
+    pub fn without_colours(buf: &Buffer) -> Vec<(String, ratatui::style::Modifier)> {
+        buf.content()
+            .iter()
+            .map(|c| (c.symbol().to_owned(), c.modifier))
+            .collect()
     }
 
     /// Renders with `draw` into every area from 0×0 to 20×6, placed inside a larger buffer

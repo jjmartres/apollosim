@@ -1,5 +1,5 @@
-//! Command-line handling: non-interactive flags (`--version`, `--help`), the `--theme` option,
-//! and dispatch to the interactive screen.
+//! Command-line handling: non-interactive flags (`--version`, `--help`), the display options
+//! (`--theme`, `--no-nerd-font`, `--colors`), and dispatch to the interactive screen.
 //!
 //! Every decision lives here, with injected output streams and screen launcher, so that it is
 //! fully tested; `main` only wires the real ones.
@@ -7,6 +7,11 @@
 use std::{ffi::OsString, fmt::Debug, io::Write};
 
 use apollosim_tui::theme::Flavor;
+
+use crate::{
+    caps::{ColorMode, MODES},
+    settings::Options,
+};
 
 /// Exit status for a successful run.
 pub const OK: u8 = 0;
@@ -17,16 +22,16 @@ pub const USAGE: u8 = 2;
 
 /// Runs the program for `args` (without the program name) and returns its exit status.
 ///
-/// `run_tui` opens the screen, with the flavor given by `--theme`, if any.
+/// `run_tui` opens the screen with the options given on the command line.
 pub fn main<I, F, E>(args: I, out: &mut dyn Write, err: &mut dyn Write, run_tui: F) -> u8
 where
     I: IntoIterator<Item = OsString>,
-    F: FnOnce(Option<Flavor>) -> Result<(), E>,
+    F: FnOnce(Options) -> Result<(), E>,
     E: Debug,
 {
     let outcome = match parse(args.into_iter().collect()) {
-        Ok(Command::Run(theme)) => {
-            return match run_tui(theme) {
+        Ok(Command::Run(options)) => {
+            return match run_tui(options) {
                 Ok(()) => OK,
                 Err(e) => {
                     let _ = writeln!(err, "error: {e:?}");
@@ -46,8 +51,8 @@ where
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
-    /// Open the screen, with this flavor if `--theme` was given.
-    Run(Option<Flavor>),
+    /// Open the screen with these options.
+    Run(Options),
     Version,
     Help,
 }
@@ -63,34 +68,51 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
         }
     }
     let unexpected = |arg: &OsString| format!("unexpected argument '{}'", arg.to_string_lossy());
-    let mut theme = None;
+    let mut options = Options::default();
     // `--version` or `--help` with other arguments: blamed unless something else is wrong.
     let mut stray_flag = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        let name = if arg == "--theme" {
-            args.next()
-                .ok_or_else(|| format!("'--theme' needs a flavor ({FLAVORS})"))?
-                .to_string_lossy()
-        } else if let Some(name) = arg.to_str().and_then(|a| a.strip_prefix("--theme=")) {
-            name.into()
-        } else if is_flag(arg) {
-            stray_flag.get_or_insert(arg);
-            continue;
-        } else {
-            return Err(unexpected(arg));
+        let text = arg.to_string_lossy();
+        // `--name value` or `--name=value`; the value is checked below.
+        let (name, inline) = match text.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_owned())),
+            _ => (text.as_ref(), None),
         };
-        if theme.is_some() {
-            return Err(unexpected(arg));
+        let mut value = |what: &str| match &inline {
+            Some(v) => Ok(v.clone()),
+            None => args
+                .next()
+                .map(|v| v.to_string_lossy().into_owned())
+                .ok_or_else(|| format!("'{name}' needs {what}")),
+        };
+        match name {
+            "--theme" if options.theme.is_none() => {
+                let flavor = value(&format!("a flavor ({FLAVORS})"))?;
+                options.theme =
+                    Some(Flavor::from_name(&flavor).ok_or_else(|| {
+                        format!("invalid flavor '{flavor}' (expected {FLAVORS})")
+                    })?);
+            }
+            "--colors" if options.colors.is_none() => {
+                let mode = value(&format!("a mode ({MODES})"))?;
+                options.colors =
+                    Some(ColorMode::from_name(&mode).ok_or_else(|| {
+                        format!("invalid colour mode '{mode}' (expected {MODES})")
+                    })?);
+            }
+            "--no-nerd-font" if inline.is_none() && options.nerd_font.is_none() => {
+                options.nerd_font = Some(false);
+            }
+            _ if is_flag(arg) => {
+                stray_flag.get_or_insert(arg);
+            }
+            _ => return Err(unexpected(arg)),
         }
-        theme = Some(
-            Flavor::from_name(&name)
-                .ok_or_else(|| format!("invalid flavor '{name}' (expected {FLAVORS})"))?,
-        );
     }
     match stray_flag {
         Some(flag) => Err(unexpected(flag)),
-        None => Ok(Command::Run(theme)),
+        None => Ok(Command::Run(options)),
     }
 }
 
@@ -105,6 +127,8 @@ Without options, opens the simulator in the terminal.
 Options:
       --theme <flavor>  Colour theme for this session, not saved:
                         latte, frappe, macchiato or mocha
+      --no-nerd-font    Plain glyphs, for fonts without the Nerd Font symbols
+      --colors <mode>   auto (detected, the default), truecolor or 256
   -h, --help            Print help and exit
   -V, --version         Print version and exit
 
@@ -118,7 +142,10 @@ Settings:
   The theme chosen with t is saved in settings.toml, in the configuration
   folder: $XDG_CONFIG_HOME/apollosim or ~/.config/apollosim on Linux,
   ~/Library/Application Support/apollosim on macOS, %APPDATA%\\apollosim on
-  Windows.
+  Windows. Add these lines to it to keep the display options:
+    nerd_font = false
+    colors = \"256\"
+  Options on the command line win over the file.
 ";
 
 /// Whether `arg` is `--version` or `--help` (in either form).
@@ -129,6 +156,7 @@ fn is_flag(arg: &OsString) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::caps::ColorMode;
     use apollosim_tui::theme::Flavor;
     use std::io;
 
@@ -138,25 +166,85 @@ mod tests {
         (status, out, err, theme.is_some())
     }
 
-    /// Like [`run`], but returns what the screen was launched with: `None` if not launched,
+    /// Like [`run`], but returns the theme the screen was launched with: `None` if not launched,
     /// `Some(theme)` otherwise.
     fn run_themed(
         args: &[&str],
         screen: Result<(), &str>,
     ) -> (u8, String, String, Option<Option<Flavor>>) {
+        let (status, out, err, options) = run_options(args, screen);
+        (status, out, err, options.map(|o| o.theme))
+    }
+
+    /// Like [`run`], but returns all the options the screen was launched with, if launched.
+    fn run_options(
+        args: &[&str],
+        screen: Result<(), &str>,
+    ) -> (u8, String, String, Option<Options>) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut launched = None;
         let status = main(
             args.iter().map(OsString::from),
             &mut out,
             &mut err,
-            |theme| {
-                launched = Some(theme);
+            |options| {
+                launched = Some(options);
                 screen
             },
         );
         let text = |v: Vec<u8>| String::from_utf8(v).unwrap();
         (status, text(out), text(err), launched)
+    }
+
+    #[test]
+    fn display_options_are_passed_in_any_order() {
+        let options = |args: &[&str]| run_options(args, Ok(())).3.unwrap();
+        assert_eq!(options(&[]), Options::default());
+        assert_eq!(options(&["--no-nerd-font"]).nerd_font, Some(false));
+        for (args, mode) in [
+            (&["--colors", "256"][..], ColorMode::Palette256),
+            (&["--colors=truecolor"], ColorMode::TrueColor),
+            (&["--colors", "AUTO"], ColorMode::Auto),
+            (&["--colors=24bit"], ColorMode::TrueColor),
+        ] {
+            assert_eq!(options(args).colors, Some(mode), "{args:?}");
+        }
+        assert_eq!(
+            options(&["--colors", "256", "--no-nerd-font", "--theme=latte"]),
+            Options {
+                theme: Some(Flavor::Latte),
+                nerd_font: Some(false),
+                colors: Some(ColorMode::Palette256),
+            }
+        );
+    }
+
+    #[test]
+    fn bad_display_options_are_usage_errors() {
+        for (args, first_line) in [
+            (&["--colors", "16"][..], "error: invalid colour mode '16'"),
+            (&["--colors="], "error: invalid colour mode ''"),
+            (&["--colors"], "error: '--colors' needs a mode"),
+            (
+                &["--no-nerd-font", "--no-nerd-font"],
+                "error: unexpected argument '--no-nerd-font'",
+            ),
+            (
+                &["--colors=256", "--colors", "256"],
+                "error: unexpected argument '--colors'",
+            ),
+            (
+                &["--no-nerd-font=yes"],
+                "error: unexpected argument '--no-nerd-font=yes'",
+            ),
+        ] {
+            let (status, _, err, launched) = run_options(args, Ok(()));
+            assert_eq!((status, launched), (USAGE, None), "{args:?}");
+            assert!(err.starts_with(first_line), "{args:?}: {err}");
+            assert!(err.contains("Usage: apollosim [OPTIONS]"));
+        }
+        let (_, _, err, _) = run_options(&["--colors", "16"], Ok(()));
+        assert!(err.contains("auto, truecolor or 256"), "{err}");
     }
 
     #[test]
@@ -250,6 +338,14 @@ mod tests {
             assert!(out.contains("--version"));
             assert!(out.contains("Keys:"));
             assert!(out.contains("--theme <flavor>"));
+            for option in [
+                "--no-nerd-font",
+                "--colors <mode>",
+                "nerd_font = false",
+                "colors = ",
+            ] {
+                assert!(out.contains(option), "{option}");
+            }
             for key in ["space", "+ or =, -", "q or Esc", "\n  t "] {
                 assert!(out.contains(key), "{key}");
             }

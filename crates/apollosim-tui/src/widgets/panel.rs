@@ -39,7 +39,8 @@ impl<'a> Panel<'a> {
         self
     }
 
-    /// Whether the panel has the focus.
+    /// Whether the panel has the focus: accent-coloured border and a `◆` title marker instead of
+    /// `●`.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
         self
@@ -56,7 +57,11 @@ impl<'a> Panel<'a> {
                 t.surface1
             }))
             .title(Line::from(vec![
-                Span::styled(" ● ", Style::new().fg(self.accent)),
+                // The marker also shows the focus, for players who cannot see the colour.
+                Span::styled(
+                    if self.focused { " ◆ " } else { " ● " },
+                    Style::new().fg(self.accent),
+                ),
                 Span::styled(
                     self.title,
                     Style::new().fg(t.text).add_modifier(Modifier::BOLD),
@@ -77,6 +82,25 @@ impl Widget for Panel<'_> {
 mod tests {
     use super::*;
     use crate::widgets::test_support::{snapshot_flavors, stays_inside};
+
+    use crate::widgets::test_support::without_colours;
+
+    #[test]
+    fn focus_shows_without_colours() {
+        let t = Theme::default();
+        let draw = |focused: bool| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 16, 3));
+            Panel::new(&t, "DSKY")
+                .focused(focused)
+                .render(buf.area, &mut buf);
+            buf
+        };
+        let (off, on) = (draw(false), draw(true));
+        assert_ne!(without_colours(&off), without_colours(&on));
+        let title = |b: &Buffer| (0..16).map(|x| b[(x, 0)].symbol()).collect::<String>();
+        assert!(title(&on).contains("◆ DSKY"), "{}", title(&on));
+        assert!(title(&off).contains("● DSKY"), "{}", title(&off));
+    }
 
     #[test]
     fn snapshots() {

@@ -8,20 +8,35 @@
 use std::{io, time::Duration};
 
 use apollosim_sim::time::{SimClock, TimeControl};
-use apollosim_tui::theme::{Flavor, Theme};
+use apollosim_tui::{
+    color::{ColorDepth, reduce},
+    theme::{Flavor, Theme},
+    widgets::Pill,
+};
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use ratatui::{
     Frame, Terminal,
     backend::Backend,
-    layout::{Constraint, Flex, Layout},
+    layout::{Constraint, Flex, Layout, Rect},
     style::{Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, BorderType, Paragraph},
+    widgets::{Block, BorderType, Paragraph, Widget},
 };
 
 /// Time between two frames: 60 frames per second.
 pub const FRAME: Duration = Duration::from_micros(16_667);
+
+/// How the screen is drawn: theme flavor, glyph set and colour depth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// The Catppuccin flavor; `t` changes it.
+    pub flavor: Flavor,
+    /// Whether the font has the Nerd Font glyphs.
+    pub nerd_font: bool,
+    /// The terminal's colour depth.
+    pub depth: ColorDepth,
+}
 
 /// What a run did, for tests and diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,7 +49,7 @@ pub struct Stats {
 
 /// Runs the simulator until a quit key (`q` or `Esc`) or an error.
 ///
-/// - `flavor` is the theme to start with; `t` switches to the next one and hands it to `save`.
+/// - `look` is how to draw; `t` switches to the next flavor and hands it to `save`.
 /// - `now` gives monotonic real time since an arbitrary origin.
 /// - `next_event` waits at most the given time for an input event and returns `None` if none came.
 ///
@@ -44,7 +59,7 @@ pub struct Stats {
 /// frame.
 pub fn run<B, S, C, E>(
     terminal: &mut Terminal<B>,
-    flavor: Flavor,
+    look: Look,
     mut save: S,
     mut now: C,
     mut next_event: E,
@@ -57,7 +72,7 @@ where
     E: FnMut(Duration) -> io::Result<Option<Event>>,
 {
     let mut app = App {
-        flavor,
+        look,
         ..App::default()
     };
     let mut frames = 0;
@@ -87,7 +102,7 @@ where
                         steps: app.clock.steps(),
                     });
                 }
-                Flow::Themed => save(app.flavor),
+                Flow::Themed => save(app.look.flavor),
                 Flow::Continue => {}
             }
             // Take whatever else is pending, then redraw.
@@ -110,7 +125,7 @@ enum Flow {
 struct App {
     clock: SimClock,
     time: TimeControl,
-    flavor: Flavor,
+    look: Look,
 }
 
 impl App {
@@ -129,7 +144,7 @@ impl App {
             KeyCode::Char('+' | '=') => self.time.faster(),
             KeyCode::Char('-') => self.time.slower(),
             KeyCode::Char('t') => {
-                self.flavor = self.flavor.next();
+                self.look.flavor = self.look.flavor.next();
                 return Flow::Themed;
             }
             _ => {}
@@ -138,21 +153,31 @@ impl App {
     }
 }
 
-/// Renders the splash screen with the mission clock, the run state, the time warp and the theme.
+/// Renders the splash screen with the mission clock, the run state, the time warp, the theme and
+/// the display mode, then maps the colours to the terminal's depth.
 fn draw(frame: &mut Frame, app: &App) {
-    let t = Theme::new(app.flavor);
+    let look = app.look;
+    let t = Theme::new(look.flavor).with_nerd_font(look.nerd_font);
     let full = frame.area();
     frame
         .buffer_mut()
         .set_style(full, Style::new().bg(t.crust).fg(t.text));
-    let [area] = Layout::vertical([Constraint::Length(11)])
+    let [area] = Layout::vertical([Constraint::Length(12)])
         .flex(Flex::Center)
         .areas(full);
-    let state = if app.time.is_paused() {
-        Span::from("PAUSED").bold().fg(t.peach)
-    } else {
-        Span::from("RUNNING").fg(t.green)
-    };
+    let display = format!(
+        "{} · {}",
+        match look.depth {
+            ColorDepth::TrueColor => "24-bit colour",
+            ColorDepth::Palette256 => "256 colours",
+        },
+        if look.nerd_font {
+            "Nerd Font"
+        } else {
+            "plain glyphs"
+        }
+    );
+    // Line 4 is left empty: the run state pill is drawn over it below.
     let text = vec![
         Line::from("APOLLOSIM").bold().fg(t.mauve),
         Line::from(format!("v{} — pre-flight", env!("CARGO_PKG_VERSION"))),
@@ -161,25 +186,52 @@ fn draw(frame: &mut Frame, app: &App) {
             Span::from("MISSION CLOCK ").fg(t.subtext0),
             Span::from(app.clock.to_string()).bold(),
         ]),
-        Line::from(vec![
-            state,
-            Span::from("  "),
-            Span::from(app.time.warp().to_string()).fg(t.sky),
-        ]),
+        Line::from(""),
         Line::from(vec![
             Span::from("THEME ").fg(t.subtext0),
-            Span::from(app.flavor.name()).fg(t.lavender),
+            Span::from(look.flavor.name()).fg(t.lavender),
+        ]),
+        Line::from(vec![
+            Span::from("DISPLAY ").fg(t.subtext0),
+            Span::from(display).fg(t.lavender),
         ]),
         Line::from(""),
         Line::from("space pause · +/- time warp · t theme · q quit").fg(t.overlay1),
     ];
-    let splash = Paragraph::new(text).centered().block(
-        Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(t.surface1))
-            .style(Style::new().bg(t.base)),
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(t.surface1))
+        .style(Style::new().bg(t.base));
+    let inner = block.inner(area);
+    frame.render_widget(Paragraph::new(text).centered().block(block), area);
+
+    // The run state is written as a word in a pill (never by colour alone), then the warp.
+    let (state, colour) = if app.time.is_paused() {
+        ("PAUSED", t.peach)
+    } else {
+        ("RUNNING", t.green)
+    };
+    let pill = Pill::new(&t, state).fg(t.crust).bg(colour).outside(t.base);
+    let warp = format!(" {}", app.time.warp());
+    let width = pill.width() + u16::try_from(warp.chars().count()).unwrap_or(0);
+    let x = inner.x + inner.width.saturating_sub(width) / 2;
+    let row = Rect::new(x, inner.y + 4, width, 1).intersection(inner);
+    let buf = frame.buffer_mut();
+    let pill_width = pill.width();
+    pill.render(row, buf);
+    let rest = Rect {
+        x: row.x.saturating_add(pill_width),
+        ..row
+    }
+    .intersection(row);
+    buf.set_stringn(
+        rest.x,
+        rest.y,
+        warp,
+        usize::from(rest.width),
+        Style::new().fg(t.sky),
     );
-    frame.render_widget(splash, area);
+    reduce(buf, look.depth);
 }
 
 #[cfg(test)]
@@ -237,13 +289,26 @@ mod tests {
         flavor: Flavor,
         script: Vec<(Duration, Item)>,
     ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
+        let look = Look {
+            flavor,
+            nerd_font: true,
+            depth: ColorDepth::TrueColor,
+        };
+        run_look(look, script)
+    }
+
+    /// Like [`run_themed`], with a whole look.
+    fn run_look(
+        look: Look,
+        script: Vec<(Duration, Item)>,
+    ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
         let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
         let now = Cell::new(Duration::ZERO);
         let mut script: VecDeque<_> = script.into();
         let mut saved = Vec::new();
         let result = run(
             &mut terminal,
-            flavor,
+            look,
             |f| saved.push(f),
             || now.get(),
             |wait| match script.front() {
@@ -492,11 +557,80 @@ mod tests {
     }
 
     #[test]
+    fn the_run_state_is_a_pill_with_the_chosen_caps() {
+        use apollosim_tui::widgets::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R};
+        for (nerd_font, (l, r)) in [(true, (CAP_L, CAP_R)), (false, (PLAIN_CAP_L, PLAIN_CAP_R))] {
+            let look = Look {
+                nerd_font,
+                ..Look::default()
+            };
+            let (terminal, _, _) = run_look(
+                look,
+                vec![
+                    (secs(0.1), press(KeyCode::Char(' '))),
+                    (secs(0.2), press(KeyCode::Char('q'))),
+                ],
+            );
+            let content = screen(&terminal);
+            assert!(content.contains(&format!("{l} PAUSED {r}")), "{content}");
+            let private = content
+                .chars()
+                .filter(|c| ('\u{e000}'..='\u{f8ff}').contains(c));
+            assert_eq!(private.count() > 0, nerd_font, "{content}");
+        }
+    }
+
+    #[test]
+    fn the_display_mode_is_named() {
+        for (nerd_font, depth, line) in [
+            (
+                true,
+                ColorDepth::TrueColor,
+                "DISPLAY 24-bit colour · Nerd Font",
+            ),
+            (
+                false,
+                ColorDepth::Palette256,
+                "DISPLAY 256 colours · plain glyphs",
+            ),
+        ] {
+            let look = Look {
+                flavor: Flavor::Latte,
+                nerd_font,
+                depth,
+            };
+            let (terminal, _, _) = run_look(look, vec![(secs(0.1), press(KeyCode::Char('q')))]);
+            assert!(screen(&terminal).contains(line), "{}", screen(&terminal));
+        }
+    }
+
+    #[test]
+    fn a_256_colour_frame_has_no_rgb_colour() {
+        let colours = |depth| {
+            let look = Look {
+                depth,
+                ..Look::default()
+            };
+            let (terminal, _, _) = run_look(look, vec![(secs(0.1), press(KeyCode::Char('q')))]);
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .flat_map(|c| [c.fg, c.bg])
+                .filter(|c| matches!(c, ratatui::style::Color::Rgb(..)))
+                .count()
+        };
+        assert!(colours(ColorDepth::TrueColor) > 0);
+        assert_eq!(colours(ColorDepth::Palette256), 0);
+    }
+
+    #[test]
     fn event_source_errors_propagate() {
         let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
         let result = run(
             &mut terminal,
-            Flavor::Mocha,
+            Look::default(),
             |_| {},
             || Duration::ZERO,
             |_| Err(io::Error::other("terminal gone")),
