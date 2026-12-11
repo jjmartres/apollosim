@@ -232,10 +232,12 @@ mod tests {
             config_dir(Os::Unix, &home),
             Some(PathBuf::from("/home/ann/.config/apollosim"))
         );
-        let xdg = env(&[("HOME", "/home/ann"), ("XDG_CONFIG_HOME", "/cfg")]);
+        // An absolute path on the system running the tests (`/cfg` is relative on Windows).
+        const CFG: &str = if cfg!(windows) { "C:\\cfg" } else { "/cfg" };
+        let xdg = env(&[("HOME", "/home/ann"), ("XDG_CONFIG_HOME", CFG)]);
         assert_eq!(
             config_dir(Os::Unix, xdg),
-            Some(PathBuf::from("/cfg/apollosim"))
+            Some(PathBuf::from(CFG).join("apollosim"))
         );
         // A relative or empty XDG_CONFIG_HOME is ignored, as the XDG specification says.
         for xdg in [
