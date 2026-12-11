@@ -1,7 +1,9 @@
 # apollosim
 
 The **application**: the `apollosim` executable. It wires the layers together and owns the
-terminal lifecycle (raw mode, alternate screen, event loop). Today it shows a splash screen.
+terminal lifecycle (raw mode, alternate screen, event loop). It also owns the player's settings
+file (`settings.toml` in the platform configuration folder; see the
+[settings](../../README.md#settings)). Today it shows a splash screen.
 
 | | |
 | --- | --- |

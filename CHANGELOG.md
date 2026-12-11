@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Theme selection: `t` cycles the Catppuccin flavor (Latte → Frappé → Macchiato → Mocha). The
+  screen names the current flavor.
+  - The choice is saved in `settings.toml` in the platform configuration folder and restored at
+    start-up.
+  - `--theme <flavor>` overrides it for one session.
+  - A damaged settings file or a failed save never stops the simulator; a warning is printed
+    after the session.
 - Widget library in `apollosim_tui::widgets`, taken from the mock-ups:
   - `Panel`, `Pill`, `StatusLight`, a seven-segment `Register`, a half-block canvas
     (`HalfBlocks`), `Gauge`, `Tape` and `Timeline`;
