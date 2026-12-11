@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Live mission clock: simulated time advances in fixed 20 ms steps, independently of the redraw
+  rate (about 60 frames per second), with input handled without blocking. `space` pauses and
+  resumes; `+`/`=` and `-` set the time warp (×1, ×2, ×5, ×10). After a stall (suspended process,
+  frozen terminal) the clock catches up at most 0.25 s instead of jumping. `apollosim --help` lists
+  the keys.
 - Historical source inventory (`docs/sources.md`): 24 primary sources with verified links, rights,
   usage and dependent epics, an epic matrix, known gaps and the `[SRC-nn location]` citation
   convention, referenced from CONTRIBUTING and the pull request template.

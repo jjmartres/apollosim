@@ -66,6 +66,17 @@ cargo install --git https://github.com/jjmartres/apollosim
 A true-color terminal and a [Nerd Font](https://www.nerdfonts.com) are recommended
 (e.g. kitty, WezTerm, Alacritty, Ghostty, Windows Terminal).
 
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `space` | Pause or resume the mission clock |
+| `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10 |
+| `q` or `Esc` | Quit |
+
+Simulated time advances in fixed 20 ms steps, independently of how fast the terminal draws, and the
+screen redraws about 60 times per second.
+
 ## Development
 
 ```sh

@@ -5,7 +5,11 @@
 //! mission scenarios. It performs no I/O and never depends on the terminal
 //! front-end: `scripts/check-layering.sh` enforces it in CI.
 //!
-//! It is a placeholder until the LM flight dynamics epic (APS-40).
+//! Today it holds simulated [`time`]: the fixed-step clock and the control (pause, time
+//! acceleration) that the application loop feeds with real elapsed time. The flight dynamics come
+//! with the LM flight dynamics epic (APS-40).
+
+pub mod time;
 
 /// Name of this crate, as published in the workspace.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");
