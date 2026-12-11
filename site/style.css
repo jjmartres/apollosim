@@ -89,6 +89,22 @@
   display: block;
 }
 
+/* ---------- Fonts (served with the site, OFL: see fonts/README.md) ---------- */
+
+@font-face {
+  font-family: "Jost";
+  src: url("fonts/jost.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
 /* ---------- Base ---------- */
 
 * {
@@ -104,7 +120,7 @@ body {
   margin: 0;
   background: var(--base);
   color: var(--text);
-  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  font: 18px/1.6 "Jost", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   transition: background-color 0.3s, color 0.3s;
 }
 
@@ -115,8 +131,7 @@ a {
 code,
 pre,
 .mono {
-  font-family: ui-monospace, "JetBrainsMono Nerd Font", "JetBrains Mono", "Cascadia Code",
-    "SF Mono", Menlo, Consolas, monospace;
+  font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 code {
@@ -144,6 +159,8 @@ pre code {
 h1,
 h2,
 h3 {
+  font-weight: 600;
+  letter-spacing: 0.01em;
   line-height: 1.2;
 }
 
@@ -187,14 +204,15 @@ header.top {
 header.top .wrap {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
-  height: 3.75rem;
+  gap: 1.1rem;
+  height: 3.1rem;
 }
 
 .brand {
   color: var(--text);
-  font-weight: 700;
-  font-size: 1.15rem;
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
   text-decoration: none;
 }
 
@@ -204,13 +222,40 @@ header.top .wrap {
 
 header.top nav {
   display: flex;
-  gap: 1.25rem;
+  gap: 1.1rem;
   margin-left: auto;
+  font-size: 0.88rem;
 }
 
 header.top nav a {
   color: var(--subtext1);
   text-decoration: none;
+}
+
+.release {
+  padding: 0.05rem 0.55rem;
+  border: 1px solid var(--surface1);
+  border-radius: 999px;
+  color: var(--mauve);
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.release:hover,
+.gh:hover {
+  border-color: var(--mauve);
+  color: var(--mauve);
+}
+
+.gh {
+  display: grid;
+  place-items: center;
+  color: var(--subtext1);
+}
+
+.gh svg {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 header.top nav a:hover {
@@ -220,8 +265,8 @@ header.top nav a:hover {
 .theme-toggle {
   display: grid;
   place-items: center;
-  width: 2.4rem;
-  height: 2.4rem;
+  width: 2rem;
+  height: 2rem;
   border: 1px solid var(--surface1);
   border-radius: 50%;
   background: var(--mantle);
@@ -234,8 +279,8 @@ header.top nav a:hover {
 }
 
 .theme-toggle svg {
-  width: 1.15rem;
-  height: 1.15rem;
+  width: 1rem;
+  height: 1rem;
 }
 
 .theme-toggle .moon,
@@ -686,13 +731,53 @@ header.top nav a:hover {
 
 .fallback img,
 .shots img {
+  /* height: auto keeps the aspect ratio; the width/height attributes only reserve the space. */
   width: 100%;
+  height: auto;
   border: 1px solid var(--surface1);
   border-radius: 10px;
 }
 
 .fallback {
   margin: 1.25rem 0 0;
+}
+
+/* ---------- Download ---------- */
+
+.dl {
+  margin: 1.1rem 0 0;
+}
+
+.dl-button {
+  display: inline-block;
+  padding: 0.7rem 1.8rem;
+  border-radius: 10px;
+  background: var(--mauve);
+  color: var(--base);
+  font-size: 1.1rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--mauve) 35%, transparent);
+  transition: translate 0.2s, box-shadow 0.2s;
+}
+
+.dl-button:hover {
+  translate: 0 -2px;
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--mauve) 45%, transparent);
+}
+
+.dl-button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+.hero .dl-other {
+  margin: 0.55rem auto 0;
+  font-size: 0.9rem;
+}
+
+.dl-other a {
+  color: var(--subtext0);
 }
 
 /* ---------- Sections ---------- */
@@ -810,7 +895,7 @@ footer {
     display: none;
   }
 
-  .theme-toggle {
+  .release {
     margin-left: auto;
   }
 

@@ -72,3 +72,17 @@ Headless Chrome renders: light and dark at 1366×657 (terminal visible above the
 DES QTY lamps), touchdown, a 390 px phone layout, and the page without scripts (still screenshot,
 no toggle). `?t=hhh:mm:ss` opens the replay paused at that GET, for checks and for sharing a
 moment. Weight: 53 kB of page code + ~0.44 MB of screenshots for one theme.
+
+## R8 — Platform detection (review follow-up, 2026-12-10)
+
+OS from `navigator.userAgentData.platform` or the user agent; architecture from User-Agent Client
+Hints (`getHighEntropyValues(["architecture"])`, Chromium only). Safari and Firefox do not expose
+it, so Macs default to Apple Silicon and PCs to x86_64, with the other archive one click away.
+Phones get "All downloads". The version in the links is the latest `v*` tag, injected when
+`scripts/site.sh` assembles the page (CI checks out with `fetch-depth: 0`): no request to the
+GitHub API from the page. Checked: all 10 archive and checksum URLs of v0.1.0-rc.1 answer 200;
+renders with Safari/macOS, Chrome/Windows and Firefox/Linux user agents show the right button.
+After review the button moved under the title, the install section was removed, "Other
+platforms" became a link to the release page, the header got slimmer with the release version and
+a GitHub icon, and the fonts became Jost and JetBrains Mono (Fontsource latin subsets, 27 kB and
+40 kB, OFL; licences in `site/fonts/`).

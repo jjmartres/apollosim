@@ -6,6 +6,7 @@
 #   scripts/site.sh serve     assemble, then serve on http://localhost:8000 (re-run after edits)
 #
 # The screenshots are taken from assets/screenshots/ at assembly time: nothing is copied in git.
+# @VERSION@ in index.html becomes the latest release tag, for the download links.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -20,9 +21,18 @@ need() {
 }
 
 assemble() {
+  # Download links point at the latest release tag (pre-releases included).
+  version=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | head -n 1)
+  if [ -z "$version" ]; then
+    echo "error: no v* tag found (in CI, check out with fetch-depth: 0)" >&2
+    exit 1
+  fi
   rm -rf "$out"
-  mkdir -p "$out/screenshots"
+  mkdir -p "$out/screenshots" "$out/fonts"
   cp site/*.html site/*.css site/*.js "$out/"
+  cp site/fonts/*.woff2 site/fonts/*.txt "$out/fonts/"
+  sed -i.bak "s/@VERSION@/$version/g" "$out/index.html" && rm "$out/index.html.bak"
+  if grep -q "@VERSION@" "$out/index.html"; then echo "error: @VERSION@ left in the page" >&2; exit 1; fi
   # The page shows the light (Latte) and dark (Mocha) flavors.
   cp assets/screenshots/*-latte.png assets/screenshots/*-mocha.png "$out/screenshots/"
 }
