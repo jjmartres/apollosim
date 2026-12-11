@@ -122,7 +122,8 @@ const FLAVORS: &str = "latte, frappe, macchiato or mocha";
 const USAGE_TEXT: &str = "\
 Usage: apollosim [OPTIONS]
 
-Without options, opens the simulator in the terminal.
+Without options, opens the simulator in the terminal (at least 120x36;
+160x48 for the full cockpit).
 
 Options:
       --theme <flavor>  Colour theme for this session, not saved:
@@ -136,6 +137,7 @@ Keys:
   space          Pause or resume the mission clock
   + or =, -      Time warp up or down (x1, x2, x5, x10)
   t              Next colour theme, saved for the next start
+  tab            Window or DSKY: shown (compact layout) or focused (full)
   q or Esc       Quit
 
 Settings:
@@ -346,7 +348,7 @@ mod tests {
             ] {
                 assert!(out.contains(option), "{option}");
             }
-            for key in ["space", "+ or =, -", "q or Esc", "\n  t "] {
+            for key in ["space", "+ or =, -", "q or Esc", "\n  t ", "\n  tab "] {
                 assert!(out.contains(key), "{key}");
             }
         }
