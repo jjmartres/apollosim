@@ -41,4 +41,35 @@ I/O types (`io`):
 Stand-in computer (`mock`):
 - `MockAgc` shows the display and returns the commands a test sets, and records every key and
   step.
-- `MockAgc::p00()` idles in P00. The application fits it until the simplified computer exists.
+- `MockAgc::p00()` idles in P00, like a freshly started computer, without logging.
+
+Simplified Lunar Guidance Computer (`simplified`):
+- `Lgc` implements `Agc`, and the application fits it. It holds:
+  - the computer clock (TIME2);
+  - the alarm codes (FAILREG);
+  - the guidance quantities, in SI units, at zero until the landing programs (APS-34 to APS-36);
+  - the current program;
+  - the radar-update flag.
+- Verb/noun processor, a subset of PINBALL (Luminary099):
+  - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
+  - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);
+  - V32 recycle, V33 proceed, V34 terminate, V35 light test (5 s), V36 fresh start, V37 change
+    program, V57 permit landing radar updates;
+  - CLR, RSET and KEY REL as on the real DSKY; program display requests wait behind the crew with
+    KEY REL lit.
+- Nouns, in the flight software's units and digit layout:
+
+  | Noun | R1 | R2 | R3 |
+  | --- | --- | --- | --- |
+  | N09 | alarm code 1 (octal) | alarm code 2 (octal) | alarm code 3 (octal) |
+  | N36 | clock hours | minutes | seconds (0XX.XX) |
+  | N60 | horizontal velocity (XXXX.X ft/s) | altitude rate (XXXX.X ft/s) | computed altitude (XXXXX. ft) |
+  | N63 | absolute velocity | altitude rate | computed altitude |
+  | N64 | LPD time left and LPD angle (D1D2, D4D5) | altitude rate | computed altitude |
+  | N68 | slant range (XXXX.X nmi) | time to go (MM SS) | LR minus computed altitude (ft) |
+
+- Deviations, deliberate:
+  - **N69**: not implemented; it is SPARE in Luminary099.
+  - **Verbs and nouns outside the subset**: OPR ERR, where the flight software did more.
+  - **V37**: accepts only the programs the simplified computer has, P00 for now.
+  - **V32**: recycles loads only.

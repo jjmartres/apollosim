@@ -1,8 +1,7 @@
 //! A stand-in computer for tests.
 //!
 //! [`MockAgc`] shows the display and returns the commands a test gives it, and records every key
-//! and step it receives. The application also fits one, showing P00, until the simplified computer
-//! exists.
+//! and step it receives.
 
 use std::time::Duration;
 
@@ -48,8 +47,8 @@ impl Default for MockAgc {
 }
 
 impl MockAgc {
-    /// A computer idling in P00, the idle program: PROG 00, the rest blank and dark. It keeps no
-    /// log, so it can run for as long as the application does.
+    /// A computer idling in P00, the idle program: PROG 00, the rest blank and dark, like a
+    /// freshly started simplified computer. It keeps no log, so it can run for as long as needed.
     pub fn p00() -> Self {
         let mut agc = MockAgc {
             log: false,

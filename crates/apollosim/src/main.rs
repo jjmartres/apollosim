@@ -18,7 +18,7 @@ mod settings;
 
 use std::{env, io, process::ExitCode, time::Instant};
 
-use apollosim_agc::mock::MockAgc;
+use apollosim_agc::simplified::Lgc;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture},
     execute,
@@ -60,8 +60,8 @@ fn main() -> ExitCode {
                         &mut terminal,
                         look,
                         save,
-                        // A stand-in idling in P00 until the simplified computer exists.
-                        &mut MockAgc::p00(),
+                        // The simplified Lunar Guidance Computer, idling in P00.
+                        &mut Lgc::new(),
                         || start.elapsed(),
                         // Wait at most `timeout` for an event; `None` if none came.
                         |timeout| {

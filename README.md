@@ -97,6 +97,14 @@ No state is shown by colour alone:
 | Mouse click | Presses the DSKY key under the pointer |
 | `q` or `Esc` | Quit |
 
+The DSKY runs a simplified Lunar Guidance Computer that speaks the flight software's verbs and
+nouns:
+- `VERB 16 NOUN 36 ENTR` (`v16n36⏎`): monitor the computer clock;
+- `VERB 35 ENTR`: test the lights;
+- `VERB 37 ENTR 00 ENTR`: select P00.
+
+An invalid sequence lights OPR ERR; RSET (`r`) clears it.
+
 The screen adapts to the terminal size:
 
 | Size | Layout |
