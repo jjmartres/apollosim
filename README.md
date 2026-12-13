@@ -112,6 +112,16 @@ computer:
 - `space` pauses, and the panel title then says PAUSED;
 - it needs 61×36 for the full DSKY, or 120×26 for the side-by-side one.
 
+To re-live the Apollo 11 program alarms, add `--apollo11-alarms`, for example
+`apollosim dsky --apollo11-alarms`. The computer then carries the descent workload, and the
+rendezvous radar steals 15% of its time, as it did on Apollo 11:
+1. COMP ACTY flickers, and the load fits.
+2. Key a monitor verb, as Buzz Aldrin did: `VERB 16 NOUN 68 ENTR`.
+3. Within seconds, the computer runs out of core sets. It lights PROG and restarts, and the restart
+   stops the monitor.
+4. Key `VERB 05 NOUN 09 ENTR` to read the alarm code: 1202.
+5. RSET clears the code and the lamp.
+
 The screen adapts to the terminal size:
 
 | Size | Layout |

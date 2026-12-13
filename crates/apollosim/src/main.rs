@@ -47,6 +47,12 @@ fn main() -> ExitCode {
         &mut io::stderr(),
         |options| {
             let screen = options.screen;
+            // The simplified Lunar Guidance Computer, idling in P00, or loaded as on Apollo 11.
+            let mut lgc = if options.apollo11_alarms {
+                Lgc::apollo11_alarms()
+            } else {
+                Lgc::new()
+            };
             // Settings warnings are written by `session` once the terminal is restored.
             settings::session(
                 options,
@@ -62,8 +68,7 @@ fn main() -> ExitCode {
                         look,
                         screen,
                         save,
-                        // The simplified Lunar Guidance Computer, idling in P00.
-                        &mut Lgc::new(),
+                        &mut lgc,
                         || start.elapsed(),
                         // Wait at most `timeout` for an event; `None` if none came.
                         |timeout| {

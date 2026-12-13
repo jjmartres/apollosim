@@ -620,8 +620,9 @@ reasons, so that the 1201/1202 alarms of Apollo 11 can be re-lived.
 
 - Jobs are scheduled with priorities and a limited number of core sets (and VAC
   areas); overflow raises 1202 (no core sets) or 1201 (no VAC areas).
-- A software restart preserves the guidance state, lights RESTART, and shows the
-  alarm through V05N09, as in the flight software.
+- A software restart preserves the guidance state, lights PROG (the RESTART lamp
+  is lit only by a hardware restart), and shows the alarm through V05N09, as in
+  the flight software.
 - A scenario option reproduces the rendezvous-radar cycle-stealing load that
   caused the Apollo 11 alarms.
 

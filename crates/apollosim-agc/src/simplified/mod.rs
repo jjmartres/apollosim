@@ -1,11 +1,16 @@
 //! The simplified Lunar Guidance Computer: a Rust re-implementation of the descent-relevant
 //! behaviour of Luminary099 (SRC-01), behind the [`Agc`](crate::Agc) trait.
 //!
-//! Today it runs the verb/noun processor ([`pinball`] subset, APS-33) in P00. The landing programs
-//! come with APS-34 to APS-36, the executive and its alarms with APS-32.
+//! Today it runs the verb/noun processor ([`pinball`] subset, APS-33) in P00, on an executive with
+//! the flight computer's limits and alarms (APS-32, [`Executive`]). The landing programs come with
+//! APS-34 to APS-36; until then, [`Lgc::apollo11_alarms`] carries their workload so that the
+//! Apollo 11 1202 alarm can be re-lived.
 
+mod executive;
 mod nouns;
 mod pinball;
+
+pub use executive::{CORE_SETS, CycleSteal, Executive, VAC_AREAS, WAITLIST, Workload};
 
 use std::time::Duration;
 
@@ -53,6 +58,7 @@ pub struct Lgc {
     pub lr_updates: bool,
     display: Display,
     pinball: pinball::Pinball,
+    executive: Executive,
 }
 
 impl Default for Lgc {
@@ -62,7 +68,8 @@ impl Default for Lgc {
 }
 
 impl Lgc {
-    /// A computer idling in P00: PROG 00, the rest blank and dark, the clock at zero.
+    /// A computer idling in P00: PROG 00, the rest blank and dark, the clock at zero, no recurring
+    /// work and no stolen time.
     pub fn new() -> Self {
         let mut display = Display::default();
         display.prog = Pair::number(0).unwrap_or(Pair::BLANK);
@@ -74,6 +81,7 @@ impl Lgc {
             lr_updates: false,
             display,
             pinball: pinball::Pinball::default(),
+            executive: Executive::default(),
         }
     }
 }
@@ -90,6 +98,7 @@ impl Agc for Lgc {
     fn step(&mut self, dt: Duration, _sensors: &Sensors) -> Commands {
         self.clock += dt;
         self.tick();
+        self.run_executive(dt);
         Commands::default()
     }
 

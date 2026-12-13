@@ -1,6 +1,6 @@
 //! Command-line handling: non-interactive flags (`--version`, `--help`), the display options
-//! (`--theme`, `--no-nerd-font`, `--colors`), the `dsky` command, and dispatch to the interactive
-//! screen.
+//! (`--theme`, `--no-nerd-font`, `--colors`), the `--apollo11-alarms` option, the `dsky` command,
+//! and dispatch to the interactive screen.
 //!
 //! Every decision lives here, with injected output streams and screen launcher, so that it is
 //! fully tested; `main` only wires the real ones.
@@ -105,6 +105,9 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
             "--no-nerd-font" if inline.is_none() && options.nerd_font.is_none() => {
                 options.nerd_font = Some(false);
             }
+            "--apollo11-alarms" if inline.is_none() && !options.apollo11_alarms => {
+                options.apollo11_alarms = true;
+            }
             "dsky" if options.screen == Screen::Cockpit => options.screen = Screen::Dsky,
             _ if is_flag(arg) => {
                 stray_flag.get_or_insert(arg);
@@ -138,6 +141,10 @@ Options:
                         latte, frappe, macchiato or mocha
       --no-nerd-font    Plain glyphs, for fonts without the Nerd Font symbols
       --colors <mode>   auto (detected, the default), truecolor or 256
+      --apollo11-alarms Re-live Apollo 11's 1201/1202 alarms: the guidance
+                        computer carries the descent workload while the
+                        rendezvous radar steals 15% of its time; key a
+                        monitor verb (V16 N68) to overload it
   -h, --help            Print help and exit
   -V, --version         Print version and exit
 
@@ -229,6 +236,7 @@ mod tests {
                 nerd_font: Some(false),
                 colors: Some(ColorMode::Palette256),
                 screen: Screen::Cockpit,
+                apollo11_alarms: false,
             }
         );
     }
@@ -430,6 +438,43 @@ mod tests {
                 "{err}"
             );
         }
+    }
+
+    #[test]
+    fn apollo11_alarms_is_an_option_of_both_screens() {
+        let (_, _, _, options) = run_options(&[], Ok(()));
+        assert!(!options.unwrap().apollo11_alarms);
+        for (args, screen) in [
+            (&["--apollo11-alarms"][..], Screen::Cockpit),
+            (&["dsky", "--apollo11-alarms"], Screen::Dsky),
+            (
+                &["--apollo11-alarms", "dsky", "--theme", "latte"],
+                Screen::Dsky,
+            ),
+        ] {
+            let (status, _, err, options) = run_options(args, Ok(()));
+            assert_eq!((status, err.as_str()), (OK, ""), "{args:?}");
+            let options = options.unwrap();
+            assert!(options.apollo11_alarms, "{args:?}");
+            assert_eq!(options.screen, screen, "{args:?}");
+        }
+        for (args, blamed) in [
+            (
+                &["--apollo11-alarms", "--apollo11-alarms"][..],
+                "--apollo11-alarms",
+            ),
+            (&["--apollo11-alarms=yes"], "--apollo11-alarms=yes"),
+        ] {
+            let (status, _, err, launched) = run(args, Ok(()));
+            assert_eq!(status, USAGE, "{args:?}");
+            assert!(!launched);
+            assert!(
+                err.starts_with(&format!("error: unexpected argument '{blamed}'")),
+                "{err}"
+            );
+        }
+        let (_, out, _, _) = run(&["--help"], Ok(()));
+        assert!(out.contains("      --apollo11-alarms Re-live Apollo 11's 1201/1202 alarms"));
     }
 
     #[test]

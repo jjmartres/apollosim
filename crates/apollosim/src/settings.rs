@@ -53,6 +53,8 @@ pub struct Options {
     pub colors: Option<ColorMode>,
     /// The screen to open: the cockpit, or the DSKY sandbox (`apollosim dsky`).
     pub screen: Screen,
+    /// `--apollo11-alarms`: the computer carries Apollo 11's descent workload and radar load.
+    pub apollo11_alarms: bool,
 }
 
 /// The screen the command line asks for.
@@ -625,6 +627,7 @@ mod tests {
             nerd_font: Some(true),
             colors: Some(ColorMode::Palette256),
             screen: Screen::Cockpit,
+            apollo11_alarms: false,
         };
         let (look, _) = play_with(options, ColorDepth::TrueColor, &file, 0);
         assert_eq!((look.nerd_font, look.depth), (true, ColorDepth::Palette256));

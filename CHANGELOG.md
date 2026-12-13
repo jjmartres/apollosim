@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Executive, waitlist and restarts in the simplified computer (APS-32):
+  - jobs with priorities in 7 core sets and 5 VAC areas, and a waitlist of 9 tasks, as in
+    Luminary099;
+  - overflow raises 1201, 1202 or 1203, records it in the N09 registers, lights PROG and restarts
+    the computer in software, keeping the guidance state;
+  - COMP ACTY shows when the computer is busy;
+  - `--apollo11-alarms` re-lives Apollo 11: the descent workload with the rendezvous radar stealing
+    15% of the computer's time; a monitor verb (V16 N68) overloads it into a 1202, and V05 N09
+    shows the code.
+
 - Verb/noun reference panel, `/` (APS-25):
   - lists the computer's verbs, nouns (with each register's layout and unit) and programs, with
     their Luminary099 names;
@@ -115,6 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- RSET also clears the alarm codes that N09 shows, as the flight software's ERROR routine does
+  (APS-32).
 - No state is shown by colour alone: unlit DSKY lights are dim and not bold, and a focused
   panel's title starts with `◆`. The screenshots are regenerated.
 
