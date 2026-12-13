@@ -10,10 +10,9 @@ use std::{io, time::Duration};
 use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key},
-    io::Sensors,
     reference::Reference,
 };
-use apollosim_sim::time::{STEP, SimClock, TimeControl};
+use apollosim_sim::{simulation::Simulation, time::TimeControl};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
@@ -102,9 +101,9 @@ where
     loop {
         let t = now();
         for _ in 0..app.time.advance(t.saturating_sub(last)) {
-            app.clock.step();
-            // The commands drive nothing until the flight dynamics exist (APS-40).
-            let _commands = agc.step(STEP, &Sensors::default());
+            // The MET, the vehicle and the computer advance together; the commands drive nothing
+            // until the descent engine exists (APS-42).
+            app.sim.step(agc);
         }
         last = t;
         app.elapsed = t;
@@ -126,7 +125,7 @@ where
                 Flow::Quit => {
                     return Ok(Stats {
                         frames,
-                        steps: app.clock.steps(),
+                        steps: app.sim.met().steps(),
                     });
                 }
                 Flow::Themed => save(app.look.flavor),
@@ -153,7 +152,8 @@ enum Flow {
 /// State shown on screen and changed by the keys.
 #[derive(Debug, Default)]
 struct App {
-    clock: SimClock,
+    /// The simulated world; its mission elapsed time is the only clock of the run.
+    sim: Simulation,
     time: TimeControl,
     look: Look,
     /// The cockpit or the DSKY sandbox.
@@ -420,7 +420,7 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     put(buf, area, x, &stage, Style::new().fg(t.subtext1));
 
     // Right side, from right to left.
-    let met = Pill::new(t, format!("MET {}", app.clock))
+    let met = Pill::new(t, format!("MET {}", app.sim.met()))
         .fg(t.crust)
         .bg(t.green)
         .outside(t.crust);
@@ -471,7 +471,7 @@ fn preflight(buf: &mut Buffer, t: &Theme, inner: Rect, app: &App) {
         Line::from(""),
         Line::from(vec![
             Span::from("MISSION CLOCK ").fg(t.subtext0),
-            Span::from(app.clock.to_string()).bold(),
+            Span::from(app.sim.met().to_string()).bold(),
         ]),
         Line::from(""),
         Line::from(vec![
@@ -539,7 +539,7 @@ mod tests {
     use apollosim_agc::io::Sensors;
     use apollosim_agc::mock::{MockAgc, Step};
     use apollosim_agc::simplified::Lgc;
-    use apollosim_sim::time::MAX_CATCH_UP;
+    use apollosim_sim::time::{MAX_CATCH_UP, STEP};
     use apollosim_tui::theme::Flavor;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
