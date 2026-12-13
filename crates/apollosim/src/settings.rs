@@ -51,6 +51,18 @@ pub struct Options {
     pub nerd_font: Option<bool>,
     /// `--colors <mode>`.
     pub colors: Option<ColorMode>,
+    /// The screen to open: the cockpit, or the DSKY sandbox (`apollosim dsky`).
+    pub screen: Screen,
+}
+
+/// The screen the command line asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Screen {
+    /// The cockpit.
+    #[default]
+    Cockpit,
+    /// A full-screen DSKY to practise on (`apollosim dsky`).
+    Dsky,
 }
 
 /// Operating-system families with different configuration folder conventions.
@@ -612,6 +624,7 @@ mod tests {
             theme: None,
             nerd_font: Some(true),
             colors: Some(ColorMode::Palette256),
+            screen: Screen::Cockpit,
         };
         let (look, _) = play_with(options, ColorDepth::TrueColor, &file, 0);
         assert_eq!((look.nerd_font, look.depth), (true, ColorDepth::Palette256));

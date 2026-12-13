@@ -46,6 +46,7 @@ fn main() -> ExitCode {
         &mut io::stdout(),
         &mut io::stderr(),
         |options| {
+            let screen = options.screen;
             // Settings warnings are written by `session` once the terminal is restored.
             settings::session(
                 options,
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
                     let result = app::run(
                         &mut terminal,
                         look,
+                        screen,
                         save,
                         // The simplified Lunar Guidance Computer, idling in P00.
                         &mut Lgc::new(),

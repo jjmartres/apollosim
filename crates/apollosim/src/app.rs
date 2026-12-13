@@ -21,6 +21,7 @@ use apollosim_tui::{
 };
 
 use crate::keys::{self, Action};
+use crate::settings::Screen;
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -59,6 +60,7 @@ pub struct Stats {
 /// Runs the simulator until a quit key (`q` or `Esc`) or an error.
 ///
 /// - `look` is how to draw; `t` switches to the next flavor and hands it to `save`.
+/// - `screen` is the cockpit or the DSKY sandbox, where the DSKY always has the focus.
 /// - `agc` is the computer: DSKY keys go to it, each simulation step steps it (with neutral
 ///   sensor data until the flight dynamics exist, APS-40), and the DSKY panel shows its display.
 /// - `now` gives monotonic real time since an arbitrary origin.
@@ -71,6 +73,7 @@ pub struct Stats {
 pub fn run<B, S, C, E>(
     terminal: &mut Terminal<B>,
     look: Look,
+    screen: Screen,
     mut save: S,
     agc: &mut dyn Agc,
     mut now: C,
@@ -85,6 +88,11 @@ where
 {
     let mut app = App {
         look,
+        screen,
+        view: match screen {
+            Screen::Cockpit => View::default(),
+            Screen::Dsky => View::Dsky,
+        },
         ..App::default()
     };
     let mut frames = 0;
@@ -146,7 +154,9 @@ struct App {
     clock: SimClock,
     time: TimeControl,
     look: Look,
-    /// The main view: shown in compact mode, focused in full mode.
+    /// The cockpit or the DSKY sandbox.
+    screen: Screen,
+    /// The main view: shown in compact mode, focused in full mode; always the DSKY in the sandbox.
     view: View,
     /// Whether the help overlay is open.
     help: bool,
@@ -194,7 +204,8 @@ impl App {
                 self.look.flavor = self.look.flavor.next();
                 return Flow::Themed;
             }
-            Some(Action::View) => self.view = self.view.toggle(),
+            Some(Action::View) if self.screen == Screen::Cockpit => self.view = self.view.toggle(),
+            Some(Action::View) => {}
             Some(Action::Dsky(key)) => return self.press(key),
             Some(Action::DskyDigit) | None => {}
         }
@@ -212,7 +223,10 @@ impl App {
         if self.help {
             return None;
         }
-        let dsky = layout::cockpit(self.area, self.view)?.dsky?;
+        let dsky = match self.screen {
+            Screen::Cockpit => layout::cockpit(self.area, self.view)?.dsky?,
+            Screen::Dsky => layout::sandbox(self.area)?.dsky,
+        };
         let inner = Panel::new(&Theme::default(), "").block().inner(dsky);
         key_at(inner, column, row)
     }
@@ -225,66 +239,91 @@ impl App {
     }
 }
 
-/// Renders the cockpit for the terminal size (or the too-small message), then maps the colours to
-/// the terminal's depth.
+/// Renders the screen (the cockpit or the DSKY sandbox) for the terminal size, then the help if
+/// open, then maps the colours to the terminal's depth.
 fn draw(frame: &mut Frame, app: &App) {
     let look = app.look;
     let t = Theme::new(look.flavor).with_nerd_font(look.nerd_font);
     let area = frame.area();
     let buf = frame.buffer_mut();
     buf.set_style(area, Style::new().bg(t.crust).fg(t.text));
-    match layout::cockpit(area, app.view) {
-        None => TooSmall::new(&t).render(area, buf),
-        Some(c) => {
-            header(buf, &t, &c, app);
-            let hints = keys::footer(app.help, app.view);
-            KeyHints::new(&t, &hints).render(c.footer, buf);
-            if let Some(window) = c.window {
-                let panel = Panel::new(&t, "CDR window · pre-flight")
-                    .accent(t.blue)
-                    .focused(app.view == View::Window);
-                let inner = panel.block().inner(window);
-                panel.render(window, buf);
-                preflight(buf, &t, inner, app);
-            }
-            if let Some(dsky) = c.dsky {
-                let panel = Panel::new(&t, "DSKY · LGC")
-                    .accent(t.green)
-                    .focused(app.view == View::Dsky);
-                let inner = panel.block().inner(dsky);
-                panel.render(dsky, buf);
-                Dsky::new(&t, &app.dsky)
-                    .blink_on(blink_on(app.elapsed))
-                    .pressed(app.pressed_now())
-                    .render(inner, buf);
-            }
-            placeholder(buf, &t, c.fdai, "FDAI", t.lavender, "APS-60", false);
-            placeholder(
-                buf,
-                &t,
-                c.tapes,
-                "ALT · ALT RATE",
-                t.sapphire,
-                "APS-60",
-                false,
-            );
-            placeholder(
-                buf,
-                &t,
-                c.propulsion,
-                "PROPULSION",
-                t.peach,
-                "APS-40",
-                false,
-            );
-            placeholder(buf, &t, c.log, "MISSION LOG", t.mauve, "APS-70", false);
-        }
+    if app.screen == Screen::Dsky {
+        sandbox(buf, &t, area, app);
+    } else {
+        cockpit(buf, &t, area, app);
     }
     if app.help {
         let sections = keys::sections();
         HelpOverlay::new(&t, "Help", &sections).render(area, buf);
     }
     reduce(buf, look.depth);
+}
+
+/// The DSKY sandbox: one DSKY panel, centred, and the key hints (without the view switch, which
+/// does nothing here).
+fn sandbox(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
+    let Some(s) = layout::sandbox(area) else {
+        TooSmall::sandbox(t).render(area, buf);
+        return;
+    };
+    let hints: Vec<_> = keys::footer(app.help, View::Dsky)
+        .into_iter()
+        .filter(|h| h.key != "tab")
+        .collect();
+    KeyHints::new(t, &hints).render(s.footer, buf);
+    // No header here: the pause shows in the title, in words.
+    let title = if app.time.is_paused() {
+        "DSKY SANDBOX · LGC · PAUSED"
+    } else {
+        "DSKY SANDBOX · LGC"
+    };
+    dsky_panel(buf, t, s.dsky, title, true, app);
+}
+
+/// The DSKY in a panel titled `title`.
+fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, title: &str, focused: bool, app: &App) {
+    let panel = Panel::new(t, title).accent(t.green).focused(focused);
+    let inner = panel.block().inner(area);
+    panel.render(area, buf);
+    Dsky::new(t, &app.dsky)
+        .blink_on(blink_on(app.elapsed))
+        .pressed(app.pressed_now())
+        .render(inner, buf);
+}
+
+/// The cockpit for the terminal size, or the too-small message.
+fn cockpit(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
+    match layout::cockpit(area, app.view) {
+        None => TooSmall::new(t).render(area, buf),
+        Some(c) => {
+            header(buf, t, &c, app);
+            let hints = keys::footer(app.help, app.view);
+            KeyHints::new(t, &hints).render(c.footer, buf);
+            if let Some(window) = c.window {
+                let panel = Panel::new(t, "CDR window · pre-flight")
+                    .accent(t.blue)
+                    .focused(app.view == View::Window);
+                let inner = panel.block().inner(window);
+                panel.render(window, buf);
+                preflight(buf, t, inner, app);
+            }
+            if let Some(dsky) = c.dsky {
+                dsky_panel(buf, t, dsky, "DSKY · LGC", app.view == View::Dsky, app);
+            }
+            placeholder(buf, t, c.fdai, "FDAI", t.lavender, "APS-60", false);
+            placeholder(
+                buf,
+                t,
+                c.tapes,
+                "ALT · ALT RATE",
+                t.sapphire,
+                "APS-60",
+                false,
+            );
+            placeholder(buf, t, c.propulsion, "PROPULSION", t.peach, "APS-40", false);
+            placeholder(buf, t, c.log, "MISSION LOG", t.mauve, "APS-70", false);
+        }
+    }
 }
 
 /// The run state as a pill: the word, not only the colour.
@@ -430,9 +469,11 @@ fn placeholder(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apollosim_agc::dsky::Light;
     use apollosim_agc::dsky::Pair;
     use apollosim_agc::io::Sensors;
     use apollosim_agc::mock::{MockAgc, Step};
+    use apollosim_agc::simplified::Lgc;
     use apollosim_sim::time::MAX_CATCH_UP;
     use apollosim_tui::theme::Flavor;
     use crossterm::event::{KeyEvent, KeyModifiers};
@@ -541,6 +582,19 @@ mod tests {
         script: Vec<(Duration, Item)>,
         mut agc: MockAgc,
     ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>, MockAgc) {
+        let (terminal, result, saved) =
+            drive(Screen::Cockpit, look, (width, height), script, &mut agc);
+        (terminal, result, saved, agc)
+    }
+
+    /// Runs `script` on `screen` with `look` on a `size` terminal, with `agc` fitted.
+    fn drive(
+        screen: Screen,
+        look: Look,
+        (width, height): (u16, u16),
+        script: Vec<(Duration, Item)>,
+        agc: &mut dyn Agc,
+    ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let now = Cell::new(Duration::ZERO);
         let mut script: VecDeque<_> = script.into();
@@ -548,8 +602,9 @@ mod tests {
         let result = run(
             &mut terminal,
             look,
+            screen,
             |f| saved.push(f),
-            &mut agc,
+            agc,
             || now.get(),
             |wait| match script.front() {
                 Some((at, _)) if *at <= now.get() + wait => {
@@ -570,7 +625,7 @@ mod tests {
                 None => Err(io::Error::other("script exhausted")),
             },
         );
-        (terminal, result, saved, agc)
+        (terminal, result, saved)
     }
 
     #[test]
@@ -1413,12 +1468,173 @@ mod tests {
         assert_ne!(agc.display, MockAgc::p00().display);
     }
 
+    /// Runs the sandbox with the stand-in.
+    fn sandbox(
+        size: (u16, u16),
+        script: Vec<(Duration, Item)>,
+    ) -> (Terminal<TestBackend>, MockAgc) {
+        let mut agc = fitted();
+        let (terminal, ..) = drive(Screen::Dsky, Look::default(), size, script, &mut agc);
+        (terminal, agc)
+    }
+
+    /// The DSKY's area inside the sandbox panel for a terminal of `size`.
+    fn sandbox_dsky((w, h): (u16, u16)) -> Rect {
+        let panel = layout::sandbox(Rect::new(0, 0, w, h)).unwrap().dsky;
+        Panel::new(&Theme::default(), "").block().inner(panel)
+    }
+
+    /// Keys `text` from 0.1 s, one key every 0.1 s (`⏎` for Enter), then quits at `quit`.
+    fn typed(text: &str, quit: f64) -> Vec<(Duration, Item)> {
+        let codes: Vec<_> = text
+            .chars()
+            .map(|c| {
+                if c == '⏎' {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Char(c)
+                }
+            })
+            .collect();
+        let at: Vec<_> = (1u32..)
+            .zip(codes)
+            .map(|(i, code)| (0.1 * f64::from(i), code))
+            .collect();
+        keys_at(&at, quit)
+    }
+
+    #[test]
+    fn the_sandbox_shows_only_the_dsky() {
+        for size in [(120, 36), (160, 48), (61, 36)] {
+            let (terminal, _) = sandbox(size, quit_at(0.1));
+            let content = screen(&terminal);
+            for part in [
+                "DSKY SANDBOX · LGC",
+                "UPLINK ACTY",
+                "KEY REL",
+                "ENTR",
+                "COMP ACTY",
+            ] {
+                assert!(content.contains(part), "{size:?} {part}");
+            }
+            for part in ["APOLLOSIM", "MISSION LOG", "CDR window", "PROPULSION"] {
+                assert!(!content.contains(part), "{size:?} {part}");
+            }
+        }
+        // Compact: the side-by-side DSKY.
+        let (terminal, _) = sandbox((120, 30), quit_at(0.1));
+        let content = screen(&terminal);
+        assert!(content.contains("DSKY SANDBOX · LGC") && content.contains("KEY REL"));
+        // Too small: both sizes are named.
+        let (terminal, _) = sandbox((100, 30), quit_at(0.1));
+        let content = screen(&terminal);
+        assert!(content.contains("Terminal too small"), "{content}");
+        assert!(content.contains("needs 61×36 or 120×26"), "{content}");
+    }
+
+    /// The simplified computer after keying `text` in the sandbox (see [`typed`]).
+    fn lgc_after(text: &str, quit: f64) -> Lgc {
+        let mut lgc = Lgc::new();
+        let (_, result, _) = drive(
+            Screen::Dsky,
+            Look::default(),
+            (120, 36),
+            typed(text, quit),
+            &mut lgc,
+        );
+        result.unwrap();
+        lgc
+    }
+
+    #[test]
+    fn the_sandbox_runs_the_simplified_computer() {
+        // V16 N36: the clock, refreshed each second.
+        let r = lgc_after("v16n36⏎", 3.8).display().r.map(|r| r.text());
+        assert_eq!([r[0].as_str(), r[1].as_str()], ["+00000", "+00000"]);
+        assert!(r[2].starts_with("+003"), "{r:?}");
+        // V35: the lamp test.
+        let lgc = lgc_after("v35⏎", 1.0);
+        assert!(lgc.display().light(Light::Temp) && lgc.display().light(Light::Restart));
+        // V77: OPR ERR, and RSET clears it.
+        assert!(lgc_after("v77⏎", 1.0).display().light(Light::OprErr));
+        assert!(!lgc_after("v77⏎r", 1.0).display().light(Light::OprErr));
+    }
+
+    #[test]
+    fn space_pauses_the_sandbox_and_says_so() {
+        // Paused at 0.8 s: R3 (centiseconds) stays under one second, 3 s later.
+        let r = lgc_after("v16n36⏎ ", 3.8).display().r.map(|r| r.text());
+        assert!(r[2].starts_with("+000"), "{r:?}");
+        let (terminal, _) = sandbox((120, 36), typed(" ", 0.5));
+        assert!(screen(&terminal).contains("DSKY SANDBOX · LGC · PAUSED"));
+        let (terminal, _) = sandbox((120, 36), typed("  ", 0.5));
+        assert!(!screen(&terminal).contains("PAUSED"));
+    }
+
+    #[test]
+    fn in_the_sandbox_every_key_goes_to_the_dsky() {
+        let (terminal, agc) = sandbox((120, 36), typed("+\t-", 0.5));
+        // `+` and `-` are the sign keys; tab does nothing.
+        assert_eq!(agc.keys, [Input::Keycode(0o32), Input::Keycode(0o33)]);
+        let footer = rows(&terminal).pop().unwrap();
+        assert_eq!(
+            footer.trim_end(),
+            " v verb   n noun   0-9 ± keys   ⏎ entr   p pro   r rset   ? help   q quit"
+        );
+        assert!(screen(&terminal).contains("DSKY SANDBOX · LGC"));
+        // Tab really did nothing: the same screen as without it.
+        let (without, _) = sandbox((120, 36), typed("+-", 0.5));
+        assert_eq!(terminal.backend().buffer(), without.backend().buffer());
+    }
+
+    #[test]
+    fn clicks_press_sandbox_keys_in_both_layouts() {
+        let (x, y) = cell_of(sandbox_dsky((120, 36)), Key::Entr);
+        let (_, agc) = sandbox(
+            (120, 36),
+            vec![
+                (secs(0.1), click(x, y)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert_eq!(agc.keys, [Input::Keycode(0o34)]);
+        let area = sandbox_dsky((120, 30));
+        let mut script = vec![];
+        for (i, key) in (1u32..).zip(Key::ALL) {
+            let (x, y) = cell_of(area, key);
+            script.push((secs(0.1 * f64::from(i)), click(x, y)));
+        }
+        script.push((secs(2.5), press(KeyCode::Char('q'))));
+        let (_, agc) = sandbox((120, 30), script);
+        let expected: Vec<Input> = Key::ALL.iter().map(|k| k.input()).collect();
+        assert_eq!(agc.keys, expected);
+        // Under the help, nothing; too small, nothing.
+        let (_, agc) = sandbox(
+            (120, 36),
+            vec![
+                (secs(0.1), press(KeyCode::Char('?'))),
+                (secs(0.2), click(x, y)),
+                (secs(0.3), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(agc.keys.is_empty());
+        let (_, agc) = sandbox(
+            (100, 30),
+            vec![
+                (secs(0.1), click(50, 15)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(agc.keys.is_empty());
+    }
+
     #[test]
     fn event_source_errors_propagate() {
         let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
         let result = run(
             &mut terminal,
             Look::default(),
+            Screen::Cockpit,
             |_| {},
             &mut MockAgc::p00(),
             || Duration::ZERO,
