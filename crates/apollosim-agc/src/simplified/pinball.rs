@@ -179,11 +179,13 @@ impl Lgc {
                     self.display.r[k] = Register::BLANK;
                 }
             }
-            // ERROR RESET: the caution lamps the operator acknowledges.
+            // ERROR RESET: the caution lamps the operator acknowledges, and the alarm codes
+            // (the ERROR routine zeroes FAILREG).
             Key::Rset => {
                 for light in [Light::OprErr, Light::Prog, Light::Restart] {
                     self.display.set_light(light, false);
                 }
+                self.alarms = [0; 3];
             }
             Key::KeyRel => self.key_release(),
             // PRO during a load proceeds without data (as V33); otherwise nothing here.
@@ -211,7 +213,19 @@ impl Lgc {
                 next: m.next + MONITOR_INTERVAL,
                 ..m
             });
+            // Each refresh is a job; an overflow restarts the computer, which stops the monitor.
+            self.schedule(super::executive::MONITOR);
         }
+    }
+
+    /// Stops the running monitor verb (a software restart does not restore it).
+    pub(crate) fn stop_monitor(&mut self) {
+        self.pinball.monitor = None;
+    }
+
+    /// Whether the light test (V35) is running.
+    pub(crate) fn light_test_running(&self) -> bool {
+        self.pinball.test.is_some()
     }
 
     /// A program asks for a verb/noun display. While the crew holds the DSKY it waits, with KEY
@@ -517,14 +531,17 @@ impl Lgc {
         self.pinball.test = Some(self.clock + LIGHT_TEST);
     }
 
-    /// V36 fresh start (SLAP1): P00, display and alarms cleared, radar updates inhibited. The
-    /// clock (TIME2 is hardware) and the guidance quantities are kept.
+    /// V36 fresh start (SLAP1): P00, display and alarms cleared, radar updates inhibited, the
+    /// executive idle. The clock (TIME2 is hardware), the guidance quantities and the stolen time
+    /// (a property of the hardware around the computer) are kept.
     fn fresh_start(&mut self) {
+        let steal = self.executive().cycle_steal();
         *self = Lgc {
             clock: self.clock,
             guidance: self.guidance,
             ..Lgc::new()
         };
+        self.set_cycle_steal(steal);
     }
 }
 
@@ -836,12 +853,14 @@ mod tests {
     }
 
     #[test]
-    fn rset_also_clears_prog_and_restart() {
+    fn rset_also_clears_prog_restart_and_the_alarm_codes() {
         let mut lgc = Lgc::new();
         lgc.display.set_light(Light::Prog, true);
         lgc.display.set_light(Light::Restart, true);
+        lgc.alarms = [0o1202, 0o1201, 0o41202];
         keys(&mut lgc, "R");
         assert!(lgc.display().lit().next().is_none());
+        assert_eq!(lgc.alarms, [0; 3]);
     }
 
     #[test]

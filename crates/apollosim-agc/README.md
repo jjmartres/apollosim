@@ -64,6 +64,29 @@ Simplified Lunar Guidance Computer (`simplified`):
     program, V57 permit landing radar updates;
   - CLR, RSET and KEY REL as on the real DSKY; program display requests wait behind the crew with
     KEY REL lit.
+- Executive, waitlist and restarts (`Executive`, Luminary099 `EXECUTIVE`, `WAITLIST`,
+  `ALARM_AND_ABORT`):
+  - **Limits**: jobs with priorities in at most 7 core sets, those needing one in 5 VAC areas; at
+    most 9 timed tasks.
+  - **Overflow**: 1201 (no VAC area, checked first), 1202 (no core set) or 1203 (waitlist full).
+  - **BAILOUT**: the code goes in the N09 registers as FAILREG records it. The first alarm lights
+    PROG; a repeat in R3 adds octal 40000. Then a software restart:
+    - jobs and tasks cleared;
+    - guidance, program, clock and display kept;
+    - the descent cycle re-established;
+    - the crew's monitor verb stopped.
+  - RESTART stays dark: only a hardware restart lights it. RSET zeroes the alarm codes.
+  - **Time model**: each step gives the jobs its duration, minus the time counter interrupts steal
+    (`CycleSteal`). COMP ACTY is lit while jobs wait.
+  - **Workloads** (`Workload`):
+    - `Idle`, in P00;
+    - `Descent`, every 2 s: SERVICER at priority 20 with a VAC area, the landing radar read at 32,
+      and a display job.
+    - A running monitor verb adds a display job at each refresh.
+  - `Lgc::apollo11_alarms()` carries the descent workload with the rendezvous radar stealing 15%.
+    A monitor verb overloads it into a 1202 within about 10 s; without the monitor, or without the
+    radar, it fits.
+  - **Simplification**: the job costs and the display priority are tuned, not measured.
 - One set of tables (`VERBS`, `NOUNS`, `PROGRAMS`), named as in Luminary099, both decides what is
   accepted and is what `reference()` returns. Removing an entry removes both the behaviour and its
   line in the cheat sheet.
