@@ -49,10 +49,12 @@ impl<M: Model> Simulation<M> {
         }
     }
 
-    /// Advances everything by one [`STEP`]: the vehicle is integrated from the current MET, the
+    /// Advances everything by one [`STEP`]: the model takes the computer's latest commands
+    /// ([`Model::advance`]), the vehicle is integrated from the current MET, the
     /// MET moves on, then the computer is stepped by the same step with the sensor data of the new
     /// state. Its commands are kept for the models of the next step.
     pub fn step<A: Agc + ?Sized>(&mut self, agc: &mut A) {
+        self.model.advance(STEP, &self.state, &self.commands);
         self.state = rk4(&self.model, self.met.elapsed(), &self.state, STEP);
         self.met.step();
         // Neutral until the IMU, radar and crew models exist (APS-43, APS-44).
@@ -257,5 +259,36 @@ mod tests {
             sim.step(&mut agc);
         }
         assert_eq!(*sim.state(), State::default());
+    }
+
+    /// A model that records what `advance` was given.
+    #[derive(Default)]
+    struct Listener {
+        seen: Vec<(Duration, Engine)>,
+    }
+
+    impl Model for Listener {
+        fn derivative(&self, _met: Duration, _state: &State) -> Derivative {
+            Derivative::default()
+        }
+        fn advance(&mut self, dt: Duration, _state: &State, commands: &Commands) {
+            self.seen.push((dt, commands.engine));
+        }
+    }
+
+    #[test]
+    fn the_model_gets_the_previous_commands_once_per_step() {
+        let mut sim = Simulation::new(State::default(), Listener::default(), 1);
+        let mut agc = Recorder::default();
+        for _ in 0..4 {
+            sim.step(&mut agc);
+        }
+        // The recorder commands OFF for its first two steps, then ON.
+        let engines: Vec<Engine> = sim.model().seen.iter().map(|s| s.1).collect();
+        assert_eq!(
+            engines,
+            [Engine::NoCommand, Engine::Off, Engine::Off, Engine::On]
+        );
+        assert!(sim.model().seen.iter().all(|s| s.0 == STEP));
     }
 }
