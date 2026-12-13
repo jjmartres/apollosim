@@ -11,12 +11,14 @@
 //! - [`dsky`]: the DSKY display and keys.
 //! - [`io`]: sensor data in, commands out, one step at a time.
 //! - [`mock`]: a stand-in computer for tests.
+//! - [`simplified`]: the simplified Lunar Guidance Computer.
 //!
 //! The design is recorded in `docs/adr/0001-agc-trait.md`.
 
 pub mod dsky;
 pub mod io;
 pub mod mock;
+pub mod simplified;
 
 use std::time::Duration;
 

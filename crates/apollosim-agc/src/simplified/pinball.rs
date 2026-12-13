@@ -1,0 +1,919 @@
+//! The verb/noun processor: a subset of PINBALL (Luminary099
+//! `PINBALL_GAME_BUTTONS_AND_LIGHTS.agc`).
+//!
+//! Verbs: display V01–V06, monitor V11–V16, load V21–V25, and V32 to V37 and V57. Nouns: see
+//! [`super::nouns`]. Any other verb or noun lights OPR ERR: a deliberate subset of the flight
+//! software, which had many more.
+
+use std::time::Duration;
+
+use super::Lgc;
+use super::nouns::{self, Base};
+use crate::dsky::{Digit, Input, Key, Light, Pair, Register, Sign};
+
+/// Monitor verbs refresh once a second (MONDEL, "1 SEC MONITOR INTERVALS").
+const MONITOR_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The light test lasts 5 seconds (SHOLTS, "5 SEC").
+const LIGHT_TEST: Duration = Duration::from_secs(5);
+
+/// The programs the simplified computer has; V37 refuses any other.
+const PROGRAMS: [u8; 1] = [0];
+
+/// What the keys are filling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Entry {
+    #[default]
+    None,
+    Verb,
+    Noun,
+    /// A data register, by component (0 to 2).
+    Data(usize),
+    /// The program number of V37, in the noun display (MMCHANG).
+    Program,
+}
+
+/// A pending load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Load {
+    verb: u8,
+    noun: u8,
+    /// Index into the verb's components of the one being loaded.
+    at: usize,
+    values: [Option<i64>; 3],
+}
+
+/// A running monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Monitor {
+    /// The display verb it repeats (V11 repeats V01).
+    verb: u8,
+    noun: u8,
+    next: Duration,
+}
+
+/// The PINBALL state.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Pinball {
+    /// VERBREG and NOUNREG: the pair ENTR executes, `None` while incomplete.
+    verb: Option<u8>,
+    noun: Option<u8>,
+    entry: Entry,
+    /// The characters typed into the current field.
+    typed: Vec<char>,
+    load: Option<Load>,
+    monitor: Option<Monitor>,
+    /// When the running light test ends.
+    test: Option<Duration>,
+    /// Whether the crew holds the DSKY (DSPLOCK).
+    crew: bool,
+    /// A program display request held behind the crew.
+    waiting: Option<(u8, u8)>,
+}
+
+/// The components a load verb loads, which are also the registers it uses.
+fn load_components(verb: u8) -> &'static [usize] {
+    match verb {
+        21 => &[0],
+        22 => &[1],
+        23 => &[2],
+        24 => &[0, 1],
+        _ => &[0, 1, 2],
+    }
+}
+
+/// The two typed digits as a pair, blank where not typed.
+fn pair_of(typed: &[char]) -> Pair {
+    let d = |i: usize| {
+        typed
+            .get(i)
+            .and_then(|c| c.to_digit(10))
+            .and_then(|n| Digit::new(u8::try_from(n).ok()?))
+            .unwrap_or(Digit::BLANK)
+    };
+    Pair([d(0), d(1)])
+}
+
+/// The two typed digits as a number, if both are there.
+fn number_of(typed: &[char]) -> Option<u8> {
+    match typed {
+        [a, b] => u8::try_from(a.to_digit(10)? * 10 + b.to_digit(10)?).ok(),
+        _ => None,
+    }
+}
+
+impl Lgc {
+    /// Handles a key press (KEYRUPT1, or PRO on channel 32).
+    pub(crate) fn press(&mut self, input: Input) {
+        let key = match input {
+            Input::Pro => Key::Pro,
+            Input::Keycode(_) => match Key::ALL.into_iter().find(|k| k.input() == input) {
+                Some(key) => key,
+                None => return,
+            },
+        };
+        if matches!(
+            key,
+            Key::Verb | Key::Noun | Key::Digit(_) | Key::Plus | Key::Minus | Key::Entr | Key::Clr
+        ) {
+            self.pinball.crew = true;
+        }
+        match key {
+            Key::Verb => {
+                self.pinball.monitor = None;
+                self.pinball.verb = None;
+                self.pinball.entry = Entry::Verb;
+                self.pinball.typed.clear();
+                self.display.verb = Pair::BLANK;
+            }
+            Key::Noun => {
+                self.pinball.monitor = None;
+                self.pinball.noun = None;
+                self.pinball.entry = Entry::Noun;
+                self.pinball.typed.clear();
+                self.display.noun = Pair::BLANK;
+            }
+            Key::Digit(n) => self.digit(n),
+            Key::Plus | Key::Minus => self.sign(key == Key::Plus),
+            Key::Entr => self.enter(),
+            Key::Clr => {
+                if let Entry::Data(k) = self.pinball.entry {
+                    self.pinball.typed.clear();
+                    self.display.r[k] = Register::BLANK;
+                }
+            }
+            // ERROR RESET: the caution lamps the operator acknowledges.
+            Key::Rset => {
+                for light in [Light::OprErr, Light::Prog, Light::Restart] {
+                    self.display.set_light(light, false);
+                }
+            }
+            Key::KeyRel => self.key_release(),
+            // PRO during a load proceeds without data (as V33); otherwise nothing here.
+            Key::Pro => self.end_load(),
+        }
+    }
+
+    /// Advances the timed parts of PINBALL to the current clock.
+    pub(crate) fn tick(&mut self) {
+        if self.pinball.test.is_some_and(|end| self.clock >= end) {
+            self.pinball.test = None;
+            // TSTLTS3: everything off but KEY REL; the 8s and the flashing stay.
+            for light in Light::ALL {
+                if light != Light::KeyRel {
+                    self.display.set_light(light, false);
+                }
+            }
+        }
+        while let Some(m) = self.pinball.monitor {
+            if self.clock < m.next {
+                break;
+            }
+            self.show(m.verb, m.noun);
+            self.pinball.monitor = Some(Monitor {
+                next: m.next + MONITOR_INTERVAL,
+                ..m
+            });
+        }
+    }
+
+    /// A program asks for a verb/noun display. While the crew holds the DSKY it waits, with KEY
+    /// REL lit, until the crew presses KEY REL.
+    pub fn request_display(&mut self, verb: u8, noun: u8) {
+        if self.pinball.crew {
+            self.pinball.waiting = Some((verb, noun));
+            self.display.set_light(Light::KeyRel, true);
+        } else {
+            self.pinball.verb = Some(verb);
+            self.pinball.noun = Some(noun);
+            self.display.verb = Pair::number(verb).unwrap_or(Pair::BLANK);
+            self.display.noun = Pair::number(noun).unwrap_or(Pair::BLANK);
+            self.execute(verb);
+        }
+    }
+
+    fn operator_error(&mut self) {
+        self.display.set_light(Light::OprErr, true);
+    }
+
+    fn digit(&mut self, n: u8) {
+        let typed = &mut self.pinball.typed;
+        match self.pinball.entry {
+            Entry::None => self.operator_error(),
+            Entry::Verb | Entry::Noun | Entry::Program => {
+                // Characters past the last position are ignored.
+                if typed.len() < 2 {
+                    typed.push(char::from(b'0' + n));
+                }
+                let pair = pair_of(typed);
+                let number = number_of(typed);
+                match self.pinball.entry {
+                    Entry::Verb => {
+                        self.display.verb = pair;
+                        self.pinball.verb = number;
+                    }
+                    Entry::Noun => {
+                        self.display.noun = pair;
+                        self.pinball.noun = number;
+                    }
+                    _ => self.display.noun = pair,
+                }
+            }
+            Entry::Data(k) => {
+                let decimal = matches!(typed.first(), Some('+' | '-'));
+                let digits = typed.len() - usize::from(decimal);
+                if digits >= 5 {
+                    return;
+                }
+                if !decimal && n > 7 {
+                    self.operator_error();
+                    return;
+                }
+                typed.push(char::from(b'0' + n));
+                self.show_typed(k);
+            }
+        }
+    }
+
+    fn sign(&mut self, plus: bool) {
+        match self.pinball.entry {
+            Entry::Data(k) if self.pinball.typed.is_empty() => {
+                self.pinball.typed.push(if plus { '+' } else { '-' });
+                self.show_typed(k);
+            }
+            _ => self.operator_error(),
+        }
+    }
+
+    /// Shows the value being typed into register `k`.
+    fn show_typed(&mut self, k: usize) {
+        let typed = &self.pinball.typed;
+        let (sign, digits) = match typed.first() {
+            Some('+') => (Sign::Plus, &typed[1..]),
+            Some('-') => (Sign::Minus, &typed[1..]),
+            _ => (Sign::Blank, &typed[..]),
+        };
+        let mut register = Register {
+            sign,
+            ..Register::BLANK
+        };
+        for (slot, c) in register.digits.iter_mut().zip(digits) {
+            *slot = c
+                .to_digit(10)
+                .and_then(|n| Digit::new(u8::try_from(n).ok()?))
+                .unwrap_or(Digit::BLANK);
+        }
+        self.display.r[k] = register;
+    }
+
+    fn enter(&mut self) {
+        match self.pinball.entry {
+            Entry::Data(k) => self.enter_data(k),
+            Entry::Program => self.enter_program(),
+            Entry::None | Entry::Verb | Entry::Noun => {
+                self.pinball.entry = Entry::None;
+                self.pinball.typed.clear();
+                match self.pinball.verb {
+                    Some(verb) => self.execute(verb),
+                    None => self.operator_error(),
+                }
+            }
+        }
+    }
+
+    /// Executes `verb` on the current noun.
+    fn execute(&mut self, verb: u8) {
+        match verb {
+            1..=6 | 11..=16 | 21..=25 => {
+                let Some(noun_number) = self.pinball.noun else {
+                    return self.operator_error();
+                };
+                let Some(noun) = nouns::noun(noun_number) else {
+                    return self.operator_error();
+                };
+                let octal = !matches!(verb, 6 | 16 | 21..=25);
+                if (21..=25).contains(&verb) {
+                    // "ALL 3 WORDS MUST BE LOADED" for an hours, minutes, seconds noun.
+                    if !noun.loadable || (noun_number == 36 && verb != 25) {
+                        return self.operator_error();
+                    }
+                    self.start_load(verb, noun_number);
+                } else {
+                    // An octal verb on a decimal-only noun, or a decimal verb on an octal-only one.
+                    if octal != (noun.base == Base::Octal) {
+                        return self.operator_error();
+                    }
+                    self.pinball.load = None;
+                    self.pinball.test = None;
+                    self.display.flashing = false;
+                    let display_verb = if verb > 10 { verb - 10 } else { verb };
+                    self.show(display_verb, noun_number);
+                    self.pinball.monitor = (verb > 10).then_some(Monitor {
+                        verb: display_verb,
+                        noun: noun_number,
+                        next: self.clock + MONITOR_INTERVAL,
+                    });
+                }
+            }
+            // VBRESEQ: recycle the pending load.
+            32 => match self.pinball.load {
+                Some(load) => {
+                    self.display.verb = Pair::number(load.verb).unwrap_or(Pair::BLANK);
+                    self.pinball.verb = Some(load.verb);
+                    self.start_load(load.verb, load.noun);
+                }
+                None => self.operator_error(),
+            },
+            // VBPROC and VBTERM: proceed without data, or terminate the load or monitor.
+            33 | 34 => {
+                self.end_load();
+                self.pinball.monitor = None;
+            }
+            35 => self.light_test(),
+            36 => self.fresh_start(),
+            37 => {
+                self.pinball.monitor = None;
+                self.pinball.entry = Entry::Program;
+                self.pinball.typed.clear();
+                self.display.noun = Pair::BLANK;
+                self.display.flashing = true;
+            }
+            // LRON: PERMIT LANDING RADAR UPDATES (extended verb).
+            57 => self.lr_updates = true,
+            _ => self.operator_error(),
+        }
+    }
+
+    /// Shows noun `noun` as display verb `verb` (V01–V06) does; unused registers are blanked.
+    fn show(&mut self, verb: u8, noun: u8) {
+        let Some(n) = nouns::noun(noun) else { return };
+        let values = nouns::read(noun, self);
+        let shown: &[usize] = match verb {
+            1 => &[0],
+            2 => &[1],
+            3 => &[2],
+            4 => &[0, 1],
+            _ => &[0, 1, 2],
+        };
+        self.display.r = [Register::BLANK; 3];
+        for (register, &k) in shown.iter().enumerate() {
+            // V02 and V03 show components 2 and 3 in R1; V04–V06 show each in its register.
+            let at = if verb <= 3 { 0 } else { register };
+            self.display.r[at] = nouns::render(n.formats[k], values[k]);
+        }
+    }
+
+    fn start_load(&mut self, verb: u8, noun: u8) {
+        let components = load_components(verb);
+        self.pinball.monitor = None;
+        self.pinball.load = Some(Load {
+            verb,
+            noun,
+            at: 0,
+            values: [None; 3],
+        });
+        for &k in components {
+            self.display.r[k] = Register::BLANK;
+        }
+        self.pinball.entry = Entry::Data(components[0]);
+        self.pinball.typed.clear();
+        self.display.flashing = true;
+    }
+
+    fn end_load(&mut self) {
+        if self.pinball.load.take().is_some() {
+            self.display.flashing = false;
+            if matches!(self.pinball.entry, Entry::Data(_)) {
+                self.pinball.entry = Entry::None;
+            }
+        }
+    }
+
+    fn enter_data(&mut self, k: usize) {
+        let Some(mut load) = self.pinball.load else {
+            return;
+        };
+        let Some(noun) = nouns::noun(load.noun) else {
+            return;
+        };
+        let typed = &self.pinball.typed;
+        let decimal = matches!(typed.first(), Some('+' | '-'));
+        let digits: String = typed.iter().filter(|c| c.is_ascii_digit()).collect();
+        // A decimal value needs a sign and five digits; the load stays, flashing
+        // ("ALARM IF L/ 5 CHAR IN FOR DATA, BUT LEAVE REQRET - AND FLASH ON").
+        let wrong_base = decimal != (noun.base == Base::Decimal);
+        if digits.is_empty() || (decimal && digits.len() < 5) || wrong_base {
+            return self.operator_error();
+        }
+        let magnitude = i64::from_str_radix(&digits, if decimal { 10 } else { 8 }).unwrap_or(0);
+        load.values[k] = Some(if typed.first() == Some(&'-') {
+            -magnitude
+        } else {
+            magnitude
+        });
+        load.at += 1;
+        self.pinball.typed.clear();
+        let components = load_components(load.verb);
+        if let Some(&next) = components.get(load.at) {
+            self.pinball.load = Some(load);
+            self.pinball.entry = Entry::Data(next);
+        } else if nouns::store(load.noun, load.values, self).is_ok() {
+            self.pinball.load = None;
+            self.pinball.entry = Entry::None;
+            self.display.flashing = false;
+        } else {
+            // Bad data: ALMCYCLE recycles the load.
+            self.operator_error();
+            self.start_load(load.verb, load.noun);
+        }
+    }
+
+    fn enter_program(&mut self) {
+        match number_of(&self.pinball.typed) {
+            Some(program) if PROGRAMS.contains(&program) => {
+                self.program = program;
+                self.display.prog = Pair::number(program).unwrap_or(Pair::BLANK);
+                self.display.noun = self
+                    .pinball
+                    .noun
+                    .and_then(Pair::number)
+                    .unwrap_or(Pair::BLANK);
+                self.display.flashing = false;
+                self.pinball.entry = Entry::None;
+            }
+            // Fewer than two digits, or no such program: alarm, and wait for another number.
+            _ => {
+                self.operator_error();
+                self.display.noun = Pair::BLANK;
+            }
+        }
+        self.pinball.typed.clear();
+    }
+
+    fn key_release(&mut self) {
+        self.pinball.crew = false;
+        self.pinball.monitor = None;
+        self.display.set_light(Light::KeyRel, false);
+        if let Some((verb, noun)) = self.pinball.waiting.take() {
+            self.request_display(verb, noun);
+        }
+    }
+
+    /// VBTSTLTS: every lamp, all 8s with + signs, and flashing, for 5 seconds.
+    fn light_test(&mut self) {
+        self.pinball.monitor = None;
+        for light in Light::ALL {
+            if !light.label().is_empty() {
+                self.display.set_light(light, true);
+            }
+        }
+        let eights = Pair::number(88).unwrap_or(Pair::BLANK);
+        self.display.prog = eights;
+        self.display.verb = eights;
+        self.display.noun = eights;
+        self.display.r = [Register::from_value(88_888).unwrap_or(Register::BLANK); 3];
+        self.display.flashing = true;
+        self.pinball.test = Some(self.clock + LIGHT_TEST);
+    }
+
+    /// V36 fresh start (SLAP1): P00, display and alarms cleared, radar updates inhibited. The
+    /// clock (TIME2 is hardware) and the guidance quantities are kept.
+    fn fresh_start(&mut self) {
+        *self = Lgc {
+            clock: self.clock,
+            guidance: self.guidance,
+            ..Lgc::new()
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Agc;
+    use crate::dsky::{Display, Key, Light, Pair};
+    use crate::io::Sensors;
+    use std::time::Duration;
+
+    /// Keys a sequence: `V` VERB, `N` NOUN, `E` ENTR, `C` CLR, `R` RSET, `K` KEY REL, `P` PRO,
+    /// `+`, `-` and digits; spaces are ignored.
+    fn keys(lgc: &mut Lgc, sequence: &str) {
+        for c in sequence.chars() {
+            let key = match c {
+                'V' => Key::Verb,
+                'N' => Key::Noun,
+                'E' => Key::Entr,
+                'C' => Key::Clr,
+                'R' => Key::Rset,
+                'K' => Key::KeyRel,
+                'P' => Key::Pro,
+                '+' => Key::Plus,
+                '-' => Key::Minus,
+                ' ' => continue,
+                d => Key::Digit(d.to_digit(10).unwrap() as u8),
+            };
+            lgc.key(key.input());
+        }
+    }
+
+    /// Runs the computer for `seconds` of mission time, in 20 ms steps.
+    fn run(lgc: &mut Lgc, seconds: f64) {
+        for _ in 0..(seconds * 50.0).round() as u32 {
+            lgc.step(Duration::from_millis(20), &Sensors::default());
+        }
+    }
+
+    fn regs(d: &Display) -> [String; 3] {
+        d.r.map(|r| r.text())
+    }
+
+    fn opr_err(lgc: &Lgc) -> bool {
+        lgc.display().light(Light::OprErr)
+    }
+
+    fn at(h: u64, m: u64, cs: u64) -> Lgc {
+        let mut lgc = Lgc::new();
+        lgc.clock = Duration::from_millis(((h * 60 + m) * 6000 + cs) * 10);
+        lgc
+    }
+
+    // User story 1: display and monitor.
+
+    #[test]
+    fn v06_n36_shows_the_clock() {
+        let mut lgc = at(1, 2, 345);
+        keys(&mut lgc, "V06N36E");
+        let d = lgc.display();
+        assert_eq!(regs(d), ["+00001", "+00002", "+00345"]);
+        assert_eq!(d.verb, Pair::number(6).unwrap());
+        assert_eq!(d.noun, Pair::number(36).unwrap());
+        assert!(!d.flashing && !opr_err(&lgc));
+    }
+
+    #[test]
+    fn noun_then_verb_works_too() {
+        let mut lgc = at(1, 2, 345);
+        keys(&mut lgc, "N36V06E");
+        assert_eq!(regs(lgc.display())[0], "+00001");
+    }
+
+    #[test]
+    fn octal_display_verbs_place_components() {
+        let mut lgc = Lgc::new();
+        lgc.alarms = [0o1202, 0o0, 0o1201];
+        keys(&mut lgc, "V05N09E");
+        assert_eq!(regs(lgc.display()), [" 01202", " 00000", " 01201"]);
+        keys(&mut lgc, "V01N09E");
+        assert_eq!(regs(lgc.display()), [" 01202", "      ", "      "]);
+        keys(&mut lgc, "V02E");
+        assert_eq!(regs(lgc.display()), [" 00000", "      ", "      "]);
+        keys(&mut lgc, "V03E");
+        assert_eq!(regs(lgc.display()), [" 01201", "      ", "      "]);
+        keys(&mut lgc, "V04E");
+        assert_eq!(regs(lgc.display()), [" 01202", " 00000", "      "]);
+        assert!(!opr_err(&lgc));
+    }
+
+    #[test]
+    fn v06_n63_shows_the_descent_quantities() {
+        let mut lgc = Lgc::new();
+        lgc.guidance.speed = 200.0;
+        lgc.guidance.altitude_rate = -10.0;
+        lgc.guidance.altitude = 1000.0;
+        keys(&mut lgc, "V06N63E");
+        assert_eq!(regs(lgc.display()), ["+06562", "-00328", "+03281"]);
+    }
+
+    #[test]
+    fn v16_n36_refreshes_on_whole_seconds() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V16N36E");
+        assert_eq!(regs(lgc.display())[2], "+00000");
+        run(&mut lgc, 0.98);
+        assert_eq!(regs(lgc.display())[2], "+00000");
+        run(&mut lgc, 0.02);
+        assert_eq!(regs(lgc.display())[2], "+00100");
+        run(&mut lgc, 0.5);
+        assert_eq!(regs(lgc.display())[2], "+00100");
+        run(&mut lgc, 2.5);
+        assert_eq!(regs(lgc.display())[2], "+00400");
+        // Monitor verbs V11 to V15 are V01 to V05, refreshed.
+        lgc.alarms[0] = 0o7;
+        keys(&mut lgc, "V11N09E");
+        assert_eq!(regs(lgc.display())[0], " 00007");
+        lgc.alarms[0] = 0o10;
+        run(&mut lgc, 1.0);
+        assert_eq!(regs(lgc.display())[0], " 00010");
+    }
+
+    #[test]
+    fn a_new_verb_ends_the_monitor() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V16N36E");
+        run(&mut lgc, 1.0);
+        keys(&mut lgc, "V");
+        run(&mut lgc, 2.0);
+        assert_eq!(regs(lgc.display())[2], "+00100");
+        assert_eq!(lgc.display().verb, Pair::BLANK);
+    }
+
+    #[test]
+    fn enter_alone_repeats_the_pair_and_extra_digits_are_ignored() {
+        let mut lgc = at(0, 0, 0);
+        keys(&mut lgc, "V066N363E");
+        assert!(!opr_err(&lgc));
+        assert_eq!(lgc.display().noun, Pair::number(36).unwrap());
+        lgc.clock = Duration::from_secs(5);
+        keys(&mut lgc, "E");
+        assert_eq!(regs(lgc.display())[2], "+00500");
+    }
+
+    #[test]
+    fn verb_and_noun_show_as_typed() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V1");
+        assert_eq!(lgc.display().verb.text(), "1 ");
+        keys(&mut lgc, "6N");
+        assert_eq!(lgc.display().verb.text(), "16");
+        assert_eq!(lgc.display().noun, Pair::BLANK);
+    }
+
+    // User story 2: loads.
+
+    #[test]
+    fn v21_n09_loads_an_octal_code() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V21N09E");
+        assert!(lgc.display().flashing);
+        assert_eq!(regs(lgc.display())[0], "      ");
+        keys(&mut lgc, "1202");
+        assert_eq!(regs(lgc.display())[0], " 1202 ");
+        keys(&mut lgc, "E");
+        assert_eq!(lgc.alarms[0], 0o1202);
+        assert!(!lgc.display().flashing && !opr_err(&lgc));
+        // V22 and V23 load components 2 and 3 into R2 and R3.
+        keys(&mut lgc, "V22E 5E V23E 6E");
+        assert_eq!(lgc.alarms, [0o1202, 0o5, 0o6]);
+    }
+
+    #[test]
+    fn v25_n36_loads_the_clock() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V25N36E +00001E");
+        assert!(lgc.display().flashing);
+        assert_eq!(regs(lgc.display())[0], "+00001");
+        assert_eq!(regs(lgc.display())[1], "      ");
+        keys(&mut lgc, "+00002E +00300E");
+        assert!(!lgc.display().flashing && !opr_err(&lgc));
+        assert_eq!(lgc.clock, Duration::from_secs(3723));
+        keys(&mut lgc, "V16N36E");
+        run(&mut lgc, 1.0);
+        assert_eq!(regs(lgc.display()), ["+00001", "+00002", "+00400"]);
+    }
+
+    #[test]
+    fn v24_loads_two_components() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V24N09E 7E 10E");
+        assert_eq!(lgc.alarms, [0o7, 0o10, 0]);
+    }
+
+    #[test]
+    fn a_short_decimal_value_is_refused_and_the_load_waits() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V25N36E +0001E");
+        assert!(opr_err(&lgc) && lgc.display().flashing);
+        keys(&mut lgc, "R C +00001E +00002E +00300E");
+        assert!(!opr_err(&lgc) && !lgc.display().flashing);
+        assert_eq!(lgc.clock, Duration::from_secs(3723));
+    }
+
+    #[test]
+    fn wrong_bases_and_digits_are_refused() {
+        // Octal into a decimal-only noun.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V25N36E 1E");
+        assert!(opr_err(&lgc) && lgc.display().flashing);
+        // Decimal into an octal-only noun.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V21N09E +00001E");
+        assert!(opr_err(&lgc));
+        assert_eq!(lgc.alarms[0], 0);
+        // 8 and 9 are not octal digits: refused, and not typed.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V21N09E 18");
+        assert!(opr_err(&lgc));
+        assert_eq!(regs(lgc.display())[0], " 1    ");
+        // A sign after digits.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V21N09E 1+");
+        assert!(opr_err(&lgc));
+        // A sixth digit is ignored.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V25N36E +000012");
+        assert!(!opr_err(&lgc));
+        assert_eq!(regs(lgc.display())[0], "+00001");
+        // ENTR with nothing typed.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V21N09E E");
+        assert!(opr_err(&lgc));
+    }
+
+    #[test]
+    fn out_of_range_values_recycle_the_load() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V25N36E +00001E +00060E +00000E");
+        assert!(opr_err(&lgc) && lgc.display().flashing);
+        assert_eq!(lgc.clock, Duration::ZERO);
+        assert_eq!(regs(lgc.display()), ["      ", "      ", "      "]);
+        keys(&mut lgc, "R +00001E +00002E +00300E");
+        assert_eq!(lgc.clock, Duration::from_secs(3723));
+    }
+
+    #[test]
+    fn loads_end_on_v34_verb_pro_and_v33() {
+        // A new verb abandons the load once executed; keying VERB alone does not.
+        for end in ["V34E", "V06N36E", "P", "V33E"] {
+            let mut lgc = Lgc::new();
+            keys(&mut lgc, "V21N09E 12");
+            keys(&mut lgc, end);
+            assert!(!lgc.display().flashing, "{end}");
+            keys(&mut lgc, "E");
+            assert_eq!(lgc.alarms[0], 0, "{end}");
+        }
+    }
+
+    #[test]
+    fn v32_recycles_the_load() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V25N36E +00001E +00002");
+        keys(&mut lgc, "V32E");
+        assert!(lgc.display().flashing);
+        assert_eq!(regs(lgc.display()), ["      ", "      ", "      "]);
+        assert_eq!(lgc.display().verb, Pair::number(25).unwrap());
+        keys(&mut lgc, "+00001E +00002E +00300E");
+        assert_eq!(lgc.clock, Duration::from_secs(3723));
+        // Nothing to recycle.
+        keys(&mut lgc, "V32E");
+        assert!(opr_err(&lgc));
+    }
+
+    #[test]
+    fn display_only_and_partial_hms_loads_are_refused() {
+        for seq in ["V21N36E", "V24N36E", "V21N60E", "V25N68E"] {
+            let mut lgc = Lgc::new();
+            keys(&mut lgc, seq);
+            assert!(opr_err(&lgc), "{seq}");
+            assert!(!lgc.display().flashing, "{seq}");
+        }
+    }
+
+    // User story 3: errors, RSET, KEY REL.
+
+    #[test]
+    fn invalid_sequences_light_opr_err_and_rset_clears_it() {
+        for seq in [
+            "V77E",
+            "V06N69E",
+            "V06N99E",
+            "V1E",
+            "V06N3E",
+            "V01N36E",
+            "V16N63 V11E",
+            "V06N09E",
+            "5",
+            "+",
+            "V06E",
+            "VE",
+        ] {
+            let mut lgc = Lgc::new();
+            keys(&mut lgc, seq);
+            assert!(opr_err(&lgc), "{seq}");
+            keys(&mut lgc, "R");
+            assert!(!opr_err(&lgc), "{seq}");
+        }
+    }
+
+    #[test]
+    fn rset_also_clears_prog_and_restart() {
+        let mut lgc = Lgc::new();
+        lgc.display.set_light(Light::Prog, true);
+        lgc.display.set_light(Light::Restart, true);
+        keys(&mut lgc, "R");
+        assert!(lgc.display().lit().next().is_none());
+    }
+
+    #[test]
+    fn program_displays_wait_behind_the_crew() {
+        // Nobody keying: shown at once.
+        let mut lgc = Lgc::new();
+        lgc.guidance.altitude = 1000.0;
+        lgc.request_display(6, 63);
+        assert_eq!(lgc.display().verb, Pair::number(6).unwrap());
+        assert_eq!(regs(lgc.display())[2], "+03281");
+        assert!(!lgc.display().light(Light::KeyRel));
+        // The crew holds the DSKY: the request waits, KEY REL lights.
+        keys(&mut lgc, "V16N36E");
+        lgc.request_display(6, 60);
+        assert_eq!(lgc.display().verb, Pair::number(16).unwrap());
+        assert!(lgc.display().light(Light::KeyRel));
+        keys(&mut lgc, "K");
+        assert_eq!(lgc.display().verb, Pair::number(6).unwrap());
+        assert_eq!(lgc.display().noun, Pair::number(60).unwrap());
+        assert!(!lgc.display().light(Light::KeyRel));
+        // Released: the next request shows at once.
+        lgc.request_display(16, 36);
+        assert_eq!(lgc.display().verb, Pair::number(16).unwrap());
+    }
+
+    #[test]
+    fn key_rel_ends_a_crew_monitor() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V16N36E K");
+        run(&mut lgc, 2.0);
+        assert_eq!(regs(lgc.display())[2], "+00000");
+    }
+
+    // User story 4: special verbs.
+
+    #[test]
+    fn v35_tests_the_lights() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V35E");
+        run(&mut lgc, 1.0);
+        let d = *lgc.display();
+        let labelled: Vec<_> = Light::ALL
+            .iter()
+            .filter(|l| !l.label().is_empty())
+            .collect();
+        assert_eq!(labelled.len(), 12);
+        assert!(labelled.iter().all(|&&l| d.light(l)));
+        assert!(!d.light(Light::Spare1) && !d.light(Light::Spare2) && !d.comp_acty);
+        assert_eq!(regs(&d), ["+88888", "+88888", "+88888"]);
+        assert_eq!(
+            [d.prog.text(), d.verb.text(), d.noun.text()],
+            ["88", "88", "88"]
+        );
+        assert!(d.flashing);
+        run(&mut lgc, 3.98);
+        assert!(lgc.display().light(Light::Temp));
+        run(&mut lgc, 0.02);
+        let d = *lgc.display();
+        assert_eq!(d.lit().collect::<Vec<_>>(), [Light::KeyRel]);
+        assert_eq!(regs(&d)[0], "+88888");
+        assert!(d.flashing);
+        // The next display replaces it.
+        keys(&mut lgc, "V06N36E");
+        assert!(!lgc.display().flashing);
+    }
+
+    #[test]
+    fn v36_fresh_start_keeps_the_clock() {
+        let mut lgc = at(0, 1, 0);
+        lgc.alarms = [1, 2, 3];
+        lgc.lr_updates = true;
+        keys(&mut lgc, "V06N36E 5 V36E");
+        assert_eq!(*lgc.display(), *Lgc::new().display());
+        assert_eq!(lgc.alarms, [0; 3]);
+        assert!(!lgc.lr_updates);
+        assert_eq!(lgc.clock, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn v37_changes_program() {
+        let mut lgc = Lgc::new();
+        lgc.program = 7;
+        keys(&mut lgc, "V37E");
+        assert!(lgc.display().flashing);
+        assert_eq!(lgc.display().noun, Pair::BLANK);
+        keys(&mut lgc, "00");
+        assert_eq!(lgc.display().noun.text(), "00");
+        keys(&mut lgc, "E");
+        assert_eq!(lgc.program, 0);
+        assert_eq!(lgc.display().prog, Pair::number(0).unwrap());
+        assert!(!lgc.display().flashing && !opr_err(&lgc));
+        // One digit: refused, still waiting for the program.
+        keys(&mut lgc, "V37E 6E");
+        assert!(opr_err(&lgc) && lgc.display().flashing);
+        // No such program.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V37E 99E");
+        assert!(opr_err(&lgc));
+        assert_eq!(lgc.program, 0);
+    }
+
+    #[test]
+    fn v57_permits_landing_radar_updates() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V57E");
+        assert!(lgc.lr_updates && !opr_err(&lgc));
+    }
+
+    #[test]
+    fn clr_outside_a_load_and_pro_alone_do_nothing() {
+        let mut lgc = Lgc::new();
+        let before = *lgc.display();
+        keys(&mut lgc, "C P K");
+        assert_eq!(*lgc.display(), before);
+    }
+}
