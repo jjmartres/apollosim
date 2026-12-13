@@ -149,6 +149,21 @@ pub fn cockpit(area: Rect, view: View) -> Option<Cockpit> {
     })
 }
 
+/// The widest a side panel gets (see [`side`]).
+pub const SIDE_WIDTH: u16 = 50;
+
+/// A side panel docked on the right of `area`: [`SIDE_WIDTH`] columns (fewer if narrower),
+/// between the top row (the header) and the bottom row (the footer).
+pub fn side(area: Rect) -> Rect {
+    let width = area.width.min(SIDE_WIDTH);
+    Rect {
+        x: area.right() - width,
+        y: area.y.saturating_add(1).min(area.bottom()),
+        width,
+        height: area.height.saturating_sub(2),
+    }
+}
+
 /// The smallest terminal the sandbox shows the full DSKY in: a 61×35 panel and the footer.
 pub const SANDBOX_FULL: Size = Size::new(61, 36);
 /// The smallest terminal the sandbox shows the side-by-side compact DSKY in: a 120×25 panel and
@@ -481,5 +496,14 @@ mod tests {
         assert!(text.contains("needs 61×36 or 120×26"), "{text}");
         assert!(text.contains("for the DSKY sandbox"), "{text}");
         assert!(!text.contains("cockpit"), "{text}");
+    }
+
+    #[test]
+    fn side_panels_dock_right_between_header_and_footer() {
+        assert_eq!(side(Rect::new(0, 0, 160, 48)), Rect::new(110, 1, 50, 46));
+        assert_eq!(side(Rect::new(0, 0, 40, 20)), Rect::new(0, 1, 40, 18));
+        assert_eq!(side(Rect::new(5, 3, 120, 36)), Rect::new(75, 4, 50, 34));
+        assert_eq!(side(Rect::new(0, 0, 0, 0)), Rect::new(0, 0, 0, 0));
+        assert_eq!(side(Rect::new(0, 0, 10, 1)), Rect::new(0, 1, 10, 0));
     }
 }

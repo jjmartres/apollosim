@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Verb/noun reference panel, `/` (APS-25):
+  - lists the computer's verbs, nouns (with each register's layout and unit) and programs, with
+    their Luminary099 names;
+  - type to filter, arrows and page keys to scroll, `Esc` to close; in the cockpit and the
+    sandbox;
+  - drawn from the tables the simplified computer itself uses to accept or refuse an entry, which
+    the `Agc` trait now publishes (`reference()`).
+
 - DSKY sandbox, `apollosim dsky` (APS-24):
   - a full-screen DSKY on the simplified computer, to practise verbs and nouns;
   - keyboard and mouse as in the cockpit, with the DSKY always focused;

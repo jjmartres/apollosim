@@ -8,8 +8,9 @@
 use std::time::Duration;
 
 use super::Lgc;
-use super::nouns::{self, Base};
+use super::nouns;
 use crate::dsky::{Digit, Input, Key, Light, Pair, Register, Sign};
+use crate::reference::{Base, Program, Verb};
 
 /// Monitor verbs refresh once a second (MONDEL, "1 SEC MONITOR INTERVALS").
 const MONITOR_INTERVAL: Duration = Duration::from_secs(1);
@@ -17,8 +18,44 @@ const MONITOR_INTERVAL: Duration = Duration::from_secs(1);
 /// The light test lasts 5 seconds (SHOLTS, "5 SEC").
 const LIGHT_TEST: Duration = Duration::from_secs(5);
 
+/// The verbs of the subset, named as in VERBTAB (and LRON for V57); any other lights OPR ERR.
+pub(crate) const VERBS: &[Verb] = &[
+    v(1, "DISPLAY OCT COMP 1 (R1)"),
+    v(2, "DISPLAY OCT COMP 2 (R1)"),
+    v(3, "DISPLAY OCT COMP 3 (R1)"),
+    v(4, "DISPLAY OCT COMP 1,2 (R1,R2)"),
+    v(5, "DISPLAY OCT COMP 1,2,3 (R1,R2,R3)"),
+    v(6, "DECIMAL DISPLAY"),
+    v(11, "MONITOR OCT COMP 1 (R1)"),
+    v(12, "MONITOR OCT COMP 2 (R1)"),
+    v(13, "MONITOR OCT COMP 3 (R1)"),
+    v(14, "MONITOR OCT COMP 1,2 (R1,R2)"),
+    v(15, "MONITOR OCT COMP 1,2,3 (R1,R2,R3)"),
+    v(16, "MONITOR DECIMAL"),
+    v(21, "LOAD COMP 1 (R1)"),
+    v(22, "LOAD COMP 2 (R2)"),
+    v(23, "LOAD COMP 3 (R3)"),
+    v(24, "LOAD COMP 1,2 (R1,R2)"),
+    v(25, "LOAD COMP 1,2,3 (R1,R2,R3)"),
+    v(32, "RESEQUENCE"),
+    v(33, "PROCEED WITHOUT DATA"),
+    v(34, "TERMINATE CURRENT TEST OR LOAD REQ"),
+    v(35, "TEST LIGHTS"),
+    v(36, "FRESH START"),
+    v(37, "CHANGE MAJOR MODE"),
+    v(57, "PERMIT LANDING RADAR UPDATES"),
+];
+
 /// The programs the simplified computer has; V37 refuses any other.
-const PROGRAMS: [u8; 1] = [0];
+pub(crate) const PROGRAMS: &[Program] = &[Program {
+    number: 0,
+    name: "LGC IDLING",
+}];
+
+/// A verb numbered `number`, named `name`.
+const fn v(number: u8, name: &'static str) -> Verb {
+    Verb { number, name }
+}
 
 /// What the keys are filling.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -283,6 +320,10 @@ impl Lgc {
 
     /// Executes `verb` on the current noun.
     fn execute(&mut self, verb: u8) {
+        // The table decides what is a verb; the match below only says what each one does.
+        if !VERBS.iter().any(|v| v.number == verb) {
+            return self.operator_error();
+        }
         match verb {
             1..=6 | 11..=16 | 21..=25 => {
                 let Some(noun_number) = self.pinball.noun else {
@@ -359,7 +400,7 @@ impl Lgc {
         for (register, &k) in shown.iter().enumerate() {
             // V02 and V03 show components 2 and 3 in R1; V04–V06 show each in its register.
             let at = if verb <= 3 { 0 } else { register };
-            self.display.r[at] = nouns::render(n.formats[k], values[k]);
+            self.display.r[at] = nouns::render(n.components[k].format, values[k]);
         }
     }
 
@@ -430,7 +471,7 @@ impl Lgc {
 
     fn enter_program(&mut self) {
         match number_of(&self.pinball.typed) {
-            Some(program) if PROGRAMS.contains(&program) => {
+            Some(program) if PROGRAMS.iter().any(|p| p.number == program) => {
                 self.program = program;
                 self.display.prog = Pair::number(program).unwrap_or(Pair::BLANK);
                 self.display.noun = self
@@ -915,5 +956,54 @@ mod tests {
         let before = *lgc.display();
         keys(&mut lgc, "C P K");
         assert_eq!(*lgc.display(), before);
+    }
+
+    /// Whether keying `sequence` on a new computer leaves OPR ERR off once any light test is over.
+    fn accepted(sequence: &str) -> bool {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, sequence);
+        run(&mut lgc, 6.0);
+        !opr_err(&lgc)
+    }
+
+    #[test]
+    fn a_verb_works_exactly_when_the_reference_lists_it() {
+        let reference = Lgc::new().reference();
+        let nouns: Vec<u8> = reference.nouns.iter().map(|n| n.number).collect();
+        for verb in 0..100u8 {
+            let listed = reference.verbs.iter().any(|v| v.number == verb);
+            // Some verbs need a noun of the right base, or a pending load (V32).
+            let works = ["", "V21N09E"].iter().any(|before| {
+                nouns
+                    .iter()
+                    .any(|noun| accepted(&format!("{before}V{verb:02}N{noun:02}E")))
+            });
+            assert_eq!(works, listed, "V{verb:02}");
+        }
+    }
+
+    #[test]
+    fn a_noun_works_exactly_when_the_reference_lists_it() {
+        let reference = Lgc::new().reference();
+        for noun in 0..100u8 {
+            let listed = reference.nouns.iter().any(|n| n.number == noun);
+            let works = ["05", "06"]
+                .iter()
+                .any(|verb| accepted(&format!("V{verb}N{noun:02}E")));
+            assert_eq!(works, listed, "N{noun:02}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_selected_exactly_when_the_reference_lists_it() {
+        let reference = Lgc::new().reference();
+        for program in 0..100u8 {
+            let listed = reference.programs.iter().any(|p| p.number == program);
+            assert_eq!(
+                accepted(&format!("V37E{program:02}E")),
+                listed,
+                "P{program:02}"
+            );
+        }
     }
 }
