@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Agc` trait, the single interface to the guidance computer (APS-31):
+  - DSKY keys and display;
+  - one fixed step at a time: sensor data in (IMU, landing radar, crew switches), commands out
+    (descent engine, thrust, gimbal trim, RCS jets);
+  - a `MockAgc` stand-in for tests;
+  - the application now holds its computer through the trait, a stand-in idling in P00 for now;
+  - the design is recorded in the first architecture decision record (`docs/adr/0001-agc-trait.md`).
+
 - DSKY keypad input:
   - from the keyboard: `v` VERB, `n` NOUN, `0-9`, `Enter` ENTR, `c` CLR, `p` PRO, `k` KEY REL,
     `r` RSET;
