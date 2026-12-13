@@ -7,8 +7,12 @@
 
 use std::{io, time::Duration};
 
-use apollosim_agc::dsky::{Display, Input, Key, Pair};
-use apollosim_sim::time::{SimClock, TimeControl};
+use apollosim_agc::{
+    Agc,
+    dsky::{Display, Input, Key},
+    io::Sensors,
+};
+use apollosim_sim::time::{STEP, SimClock, TimeControl};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
@@ -55,6 +59,8 @@ pub struct Stats {
 /// Runs the simulator until a quit key (`q` or `Esc`) or an error.
 ///
 /// - `look` is how to draw; `t` switches to the next flavor and hands it to `save`.
+/// - `agc` is the computer: DSKY keys go to it, each simulation step steps it (with neutral
+///   sensor data until the flight dynamics exist, APS-40), and the DSKY panel shows its display.
 /// - `now` gives monotonic real time since an arbitrary origin.
 /// - `next_event` waits at most the given time for an input event and returns `None` if none came.
 ///
@@ -62,11 +68,11 @@ pub struct Stats {
 /// [`TimeControl::advance`]), draws, then waits for input until the next frame is due. Pending
 /// events are handled together and the screen is redrawn at once, so a key shows on the next
 /// frame.
-pub fn run<B, S, K, C, E>(
+pub fn run<B, S, C, E>(
     terminal: &mut Terminal<B>,
     look: Look,
     mut save: S,
-    mut keypad: K,
+    agc: &mut dyn Agc,
     mut now: C,
     mut next_event: E,
 ) -> Result<Stats>
@@ -74,13 +80,11 @@ where
     B: Backend,
     B::Error: Send + Sync + 'static,
     S: FnMut(Flavor),
-    K: FnMut(Input),
     C: FnMut() -> Duration,
     E: FnMut(Duration) -> io::Result<Option<Event>>,
 {
     let mut app = App {
         look,
-        dsky: idle(),
         ..App::default()
     };
     let mut frames = 0;
@@ -90,9 +94,12 @@ where
         let t = now();
         for _ in 0..app.time.advance(t.saturating_sub(last)) {
             app.clock.step();
+            // The commands drive nothing until the flight dynamics exist (APS-40).
+            let _commands = agc.step(STEP, &Sensors::default());
         }
         last = t;
         app.elapsed = t;
+        app.dsky = *agc.display();
         let completed = terminal.draw(|frame| draw(frame, &app))?;
         app.area = completed.area;
         frames += 1;
@@ -113,7 +120,7 @@ where
                     });
                 }
                 Flow::Themed => save(app.look.flavor),
-                Flow::Keypad(input) => keypad(input),
+                Flow::Keypad(input) => agc.key(input),
                 Flow::Continue => {}
             }
             // Take whatever else is pending, then redraw.
@@ -143,7 +150,7 @@ struct App {
     view: View,
     /// Whether the help overlay is open.
     help: bool,
-    /// What the DSKY shows.
+    /// What the DSKY shows: the computer's display, copied each frame.
     dsky: Display,
     /// Real time since an arbitrary origin, for the DSKY's flashing and pressed keys.
     elapsed: Duration,
@@ -155,13 +162,6 @@ struct App {
 
 /// How long a DSKY key shows pressed.
 const PRESSED: Duration = Duration::from_millis(150);
-
-/// The DSKY of a computer idling in P00: PROG 00, the rest blank and dark.
-fn idle() -> Display {
-    let mut display = Display::default();
-    display.prog = Pair::number(0).unwrap_or(Pair::BLANK);
-    display
-}
 
 impl App {
     /// Applies a key press (or repeat) or a left click; releases and other events are ignored.
@@ -430,7 +430,10 @@ fn placeholder(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apollosim_sim::time::{MAX_CATCH_UP, STEP};
+    use apollosim_agc::dsky::Pair;
+    use apollosim_agc::io::Sensors;
+    use apollosim_agc::mock::{MockAgc, Step};
+    use apollosim_sim::time::MAX_CATCH_UP;
     use apollosim_tui::theme::Flavor;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
@@ -504,7 +507,7 @@ mod tests {
         size: (u16, u16),
         script: Vec<(Duration, Item)>,
     ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
-        let (terminal, result, saved, _) = run_full(look, size, script);
+        let (terminal, result, saved, _) = run_full(look, size, script, fitted());
         (terminal, result, saved)
     }
 
@@ -518,31 +521,35 @@ mod tests {
         Vec<Flavor>,
         Vec<Input>,
     ) {
-        run_full(Look::default(), size, script)
+        let (terminal, result, saved, agc) = run_full(Look::default(), size, script, fitted());
+        (terminal, result, saved, agc.keys)
     }
 
-    /// Runs `script` with `look` on a `size` terminal: screen, result, saved flavors and what
-    /// the keypad sent.
+    /// The computer the application fits (P00), recording.
+    fn fitted() -> MockAgc {
+        MockAgc {
+            log: true,
+            ..MockAgc::p00()
+        }
+    }
+
+    /// Runs `script` with `look` on a `size` terminal with `agc` fitted: screen, result, saved
+    /// flavors and the computer afterwards.
     fn run_full(
         look: Look,
         (width, height): (u16, u16),
         script: Vec<(Duration, Item)>,
-    ) -> (
-        Terminal<TestBackend>,
-        Result<Stats>,
-        Vec<Flavor>,
-        Vec<Input>,
-    ) {
+        mut agc: MockAgc,
+    ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>, MockAgc) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let now = Cell::new(Duration::ZERO);
         let mut script: VecDeque<_> = script.into();
         let mut saved = Vec::new();
-        let mut sent = Vec::new();
         let result = run(
             &mut terminal,
             look,
             |f| saved.push(f),
-            |input| sent.push(input),
+            &mut agc,
             || now.get(),
             |wait| match script.front() {
                 Some((at, _)) if *at <= now.get() + wait => {
@@ -563,7 +570,7 @@ mod tests {
                 None => Err(io::Error::other("script exhausted")),
             },
         );
-        (terminal, result, saved, sent)
+        (terminal, result, saved, agc)
     }
 
     #[test]
@@ -1134,7 +1141,7 @@ mod tests {
             "PROG 00 is lit"
         );
         let idle = App {
-            dsky: idle(),
+            dsky: MockAgc::p00().display,
             ..App::default()
         };
         let idle = drawn(&idle, (160, 48));
@@ -1154,7 +1161,7 @@ mod tests {
     #[test]
     fn flashing_verb_and_noun_blink_with_real_time() {
         let mut app = App {
-            dsky: idle(),
+            dsky: MockAgc::p00().display,
             ..App::default()
         };
         app.dsky.verb = Pair::number(37).unwrap();
@@ -1353,13 +1360,67 @@ mod tests {
     }
 
     #[test]
+    fn every_simulation_step_steps_the_computer() {
+        let (_, stats, _, agc) = run_full(
+            Look::default(),
+            (160, 48),
+            quit_at(1.01),
+            MockAgc::default(),
+        );
+        let stats = stats.unwrap();
+        assert_eq!(agc.steps.len() as u64, stats.steps);
+        assert!((49..=51).contains(&agc.steps.len()), "{}", agc.steps.len());
+        let neutral = Step {
+            dt: STEP,
+            sensors: Sensors::default(),
+        };
+        assert!(agc.steps.iter().all(|s| *s == neutral));
+    }
+
+    #[test]
+    fn a_paused_clock_does_not_step_the_computer() {
+        let script = vec![
+            (secs(0.0), press(KeyCode::Char(' '))),
+            (secs(2.0), press(KeyCode::Char('q'))),
+        ];
+        let (_, _, _, agc) = run_full(Look::default(), (160, 48), script, MockAgc::default());
+        assert!(agc.steps.is_empty(), "{}", agc.steps.len());
+    }
+
+    #[test]
+    fn the_dsky_panel_shows_the_computer_display() {
+        let mut agc = MockAgc::default();
+        agc.display.verb = Pair::number(16).unwrap();
+        agc.display.noun = Pair::number(36).unwrap();
+        let (terminal, ..) = run_full(Look::default(), (160, 48), quit_at(0.1), agc.clone());
+        let expected = drawn(
+            &App {
+                dsky: agc.display,
+                ..App::default()
+            },
+            (160, 48),
+        );
+        let dsky = Rect::new(99, 1, 61, 35);
+        for y in dsky.top()..dsky.bottom() {
+            for x in dsky.left()..dsky.right() {
+                assert_eq!(
+                    terminal.backend().buffer()[(x, y)].symbol(),
+                    expected.backend().buffer()[(x, y)].symbol(),
+                    "({x}, {y})"
+                );
+            }
+        }
+        assert_ne!(agc.display, MockAgc::p00().display);
+    }
+
+    #[test]
     fn event_source_errors_propagate() {
         let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
         let result = run(
             &mut terminal,
             Look::default(),
             |_| {},
-            |_| {},
+            &mut MockAgc::p00(),
             || Duration::ZERO,
             |_| Err(io::Error::other("terminal gone")),
         );

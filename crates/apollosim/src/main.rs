@@ -18,6 +18,7 @@ mod settings;
 
 use std::{env, io, process::ExitCode, time::Instant};
 
+use apollosim_agc::mock::MockAgc;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture},
     execute,
@@ -59,8 +60,8 @@ fn main() -> ExitCode {
                         &mut terminal,
                         look,
                         save,
-                        // Keypad inputs go to the computer, which comes with APS-31.
-                        |_input| {},
+                        // A stand-in idling in P00 until the simplified computer exists.
+                        &mut MockAgc::p00(),
                         || start.elapsed(),
                         // Wait at most `timeout` for an event; `None` if none came.
                         |timeout| {

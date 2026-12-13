@@ -1,0 +1,234 @@
+//! What the computer exchanges with the LM in one step: sensor data in, commands out.
+//!
+//! Each field names the LGC input or output channel bits it stands for, from Luminary099
+//! `INPUT_OUTPUT_CHANNEL_BIT_DESCRIPTIONS.agc` (pages 54–60, SRC-01). Signals use positive logic
+//! (`true` means the signal is present), although the program sensed channels 30–33 inverted.
+//!
+//! The interface speaks physical units where the LGC read scaled counters (gimbal angles, radar
+//! data), and hardware counts where the hardware delivered pulses (accelerometers, switch clicks):
+//! see `docs/adr/0001-agc-trait.md`.
+
+/// One step's sensor data. The default is neutral: everything zero, off or absent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sensors {
+    /// The inertial measurement unit.
+    pub imu: Imu,
+    /// The landing radar.
+    pub radar: LandingRadar,
+    /// The crew's switches and controllers.
+    pub crew: Crew,
+}
+
+/// The inertial measurement unit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Imu {
+    /// The gimbal angles, as read by the IMU CDUs.
+    pub cdu: Cdu,
+    /// Accelerometer (PIPA) pulses on the X, Y and Z axes of the stable member, accumulated over
+    /// the step. One LM pulse is 1 cm/s (Luminary099 `SERVICER.agc`: "ABDELV = CM/SEC*2(-14)").
+    pub pipa: [i32; 3],
+}
+
+/// The three IMU gimbal angles, in radians.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cdu {
+    /// Outer gimbal angle.
+    pub outer: f64,
+    /// Inner gimbal angle.
+    pub inner: f64,
+    /// Middle gimbal angle.
+    pub middle: f64,
+}
+
+/// The landing radar, as read through the radar matrix (channel 13 bits 1–4).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LandingRadar {
+    /// Slant altitude, in metres. Meaningful only when `range_good`.
+    pub altitude: f64,
+    /// Velocity on the three antenna axes, in m/s. Meaningful only when `velocity_good`.
+    pub velocity: [f64; 3],
+    /// LR RANGE DATA GOOD (channel 33 bit 5).
+    pub range_good: bool,
+    /// LR VEL DATA GOOD (channel 33 bit 8).
+    pub velocity_good: bool,
+}
+
+/// The crew's switches and controllers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Crew {
+    /// ABORT WITH DESCENT STAGE (channel 30 bit 1).
+    pub abort: bool,
+    /// ABORT WITH ASCENT ENGINE STAGE (channel 30 bit 4).
+    pub abort_stage: bool,
+    /// ENGINE ARMED SIGNAL (channel 30 bit 3).
+    pub engine_armed: bool,
+    /// AUTO THROTTLE: computer control of the descent engine (channel 30 bit 5).
+    pub auto_throttle: bool,
+    /// LM COMPUTER (NOT AGS) HAS CONTROL OF LM (channel 30 bit 10).
+    pub lgc_in_control: bool,
+    /// The mode control switch (channel 31 bits 13 and 14).
+    pub mode_control: ModeControl,
+    /// Rate-of-descent switch clicks over the step: positive for DESCENT+ (slow the descent,
+    /// channel 16 bit 6), negative for DESCENT− (channel 16 bit 7).
+    pub rod_clicks: i32,
+    /// Hand-controller minimum-impulse clicks over the step (channel 31 bits 1–6).
+    pub rhc_clicks: Clicks,
+}
+
+/// The mode control switch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModeControl {
+    /// Neither bit: the computer does not control attitude.
+    #[default]
+    Off,
+    /// ATTITUDE HOLD (channel 31 bit 13).
+    AttitudeHold,
+    /// AUTO (channel 31 bit 14).
+    Auto,
+}
+
+/// Signed click counts per hand-controller axis: positive in the positive direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clicks {
+    /// Bits 1 (+) and 2 (−); also the landing point designator elevation.
+    pub pitch: i32,
+    /// Bits 3 (+) and 4 (−).
+    pub yaw: i32,
+    /// Bits 5 (+) and 6 (−); also the landing point designator azimuth.
+    pub roll: i32,
+}
+
+/// One step's commands. The default commands nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Commands {
+    /// Descent engine on or off (channel 11 bits 13 and 14).
+    pub engine: Engine,
+    /// Commanded descent engine thrust, as a fraction of rated thrust (0 to 1).
+    ///
+    /// Simplification: the LGC drove the throttle with thrust increments (channel 14 bit 4,
+    /// THRUST DRIVE ACTIVITY); this is their integral. The emulator integrates them.
+    pub thrust: f64,
+    /// Descent engine gimbal trim drive.
+    pub trim: TrimDrive,
+    /// RCS jets firing.
+    pub jets: Jets,
+}
+
+/// The engine on/off command. On the hardware, ENGINE ON and ENGINE OFF are two bits; setting both
+/// is meaningless and cannot be expressed here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Engine {
+    /// Neither bit set.
+    #[default]
+    NoCommand,
+    /// ENGINE ON (channel 11 bit 13).
+    On,
+    /// ENGINE OFF (channel 11 bit 14).
+    Off,
+}
+
+/// The trim drive on one gimbal axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Trim {
+    /// Drive in the negative direction.
+    Minus,
+    /// No drive.
+    #[default]
+    Hold,
+    /// Drive in the positive direction.
+    Plus,
+}
+
+/// The descent engine gimbal trim drive (channel 12 bits 9–12: −pitch, +pitch, −roll, +roll).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrimDrive {
+    /// Pitch trim (bits 9 and 10).
+    pub pitch: Trim,
+    /// Roll trim (bits 11 and 12).
+    pub roll: Trim,
+}
+
+/// The 16 RCS jets, numbered 1 to 16.
+///
+/// Simplification: the LGC drove them through channel 5 (PYJETS) and channel 6 (ROLLJETS), eight
+/// bits each, in a quad-specific order. Here bit n−1 is jet n; the emulator maps the channel bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Jets(
+    /// Bit n−1 set: jet n fires.
+    pub u16,
+);
+
+impl Jets {
+    /// No jet firing.
+    pub const NONE: Jets = Jets(0);
+
+    /// These jets and jet `n` too; a number outside 1..=16 is ignored.
+    #[must_use]
+    pub fn with(self, n: u8) -> Jets {
+        match n {
+            1..=16 => Jets(self.0 | 1 << (n - 1)),
+            _ => self,
+        }
+    }
+
+    /// Whether jet `n` fires; never for a number outside 1..=16.
+    pub fn fires(self, n: u8) -> bool {
+        matches!(n, 1..=16) && self.0 & 1 << (n - 1) != 0
+    }
+
+    /// How many jets fire.
+    pub fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_neutral() {
+        let s = Sensors::default();
+        assert_eq!(s.imu.pipa, [0; 3]);
+        assert_eq!(
+            s.imu.cdu,
+            Cdu {
+                outer: 0.0,
+                inner: 0.0,
+                middle: 0.0
+            }
+        );
+        assert!(!s.radar.range_good && !s.radar.velocity_good);
+        assert!(!s.crew.abort && !s.crew.abort_stage && !s.crew.engine_armed);
+        assert!(!s.crew.auto_throttle && !s.crew.lgc_in_control);
+        assert_eq!(s.crew.mode_control, ModeControl::Off);
+        assert_eq!(s.crew.rod_clicks, 0);
+        assert_eq!(s.crew.rhc_clicks, Clicks::default());
+        let c = Commands::default();
+        assert_eq!(c.engine, Engine::NoCommand);
+        assert_eq!(c.thrust, 0.0);
+        assert_eq!(
+            c.trim,
+            TrimDrive {
+                pitch: Trim::Hold,
+                roll: Trim::Hold
+            }
+        );
+        assert_eq!(c.jets, Jets::NONE);
+    }
+
+    #[test]
+    fn jets_are_numbered_1_to_16() {
+        let jets = Jets::NONE.with(1).with(16).with(7);
+        assert!(jets.fires(1) && jets.fires(7) && jets.fires(16));
+        assert!(!jets.fires(2) && !jets.fires(15));
+        assert_eq!(jets.count(), 3);
+        assert_eq!(jets.with(7), jets);
+        // Outside 1..=16: ignored, and never firing.
+        assert_eq!(jets.with(0).with(17).with(255), jets);
+        assert!(!jets.fires(0) && !jets.fires(17));
+        assert_eq!(Jets::NONE.count(), 0);
+        let all = (1..=16).fold(Jets::NONE, Jets::with);
+        assert_eq!(all.count(), 16);
+    }
+}

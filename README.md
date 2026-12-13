@@ -176,7 +176,8 @@ to the GitHub release.
 Contributions are welcome. Read the [contribution guide](CONTRIBUTING.md) — one roadmap story per
 branch and worktree, spec-driven with [spec-kit](https://github.com/github/spec-kit) — and pick a
 story from the [roadmap](docs/roadmap.md). Every change follows the project
-[constitution](.specify/memory/constitution.md).
+[constitution](.specify/memory/constitution.md). Design decisions are recorded in
+[`docs/adr/`](docs/adr/README.md).
 
 ## Credits
 

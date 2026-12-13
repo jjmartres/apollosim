@@ -21,4 +21,24 @@ DSKY display model (`dsky`):
 - `Key` lists the 19 keypad keys. `Key::input()` gives what a press sends: the 5-bit channel-15
   keycode, or `Input::Pro` for PRO, which is a discrete on channel 32.
 
-The `Agc` trait comes with APS-31.
+The `Agc` trait (`lib.rs`):
+- The interface every computer implements:
+  - `key(Input)`: DSKY keys;
+  - `display()`;
+  - `step(dt, &Sensors) -> Commands`: one fixed simulation step.
+- It is object-safe, so the application holds `&mut dyn Agc`.
+- The design and the channel-by-channel signal map are in
+  [`docs/adr/0001-agc-trait.md`](../../docs/adr/0001-agc-trait.md).
+
+I/O types (`io`):
+- `Sensors`:
+  - IMU gimbal angles and accelerometer (PIPA) pulses;
+  - the landing radar with its data-good flags;
+  - the crew's switches and click counters.
+- `Commands`: descent engine on/off, thrust, gimbal trim, RCS jets.
+- Each field cites its Luminary099 channel and bit.
+
+Stand-in computer (`mock`):
+- `MockAgc` shows the display and returns the commands a test sets, and records every key and
+  step.
+- `MockAgc::p00()` idles in P00. The application fits it until the simplified computer exists.
