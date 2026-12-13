@@ -20,6 +20,8 @@ pub enum Action {
     View,
     Theme,
     Help,
+    /// Opens the verb/noun reference.
+    Reference,
     Quit,
     /// Presses a DSKY key.
     Dsky(Key),
@@ -244,6 +246,15 @@ pub const BINDINGS: &[Binding] = &[
     ),
     bind(
         "General",
+        "/",
+        "Verb, noun and program reference: type to filter, arrows scroll, Esc closes",
+        Some(("/", "ref", 3, Any)),
+        Any,
+        &[Char('/')],
+        Action::Reference,
+    ),
+    bind(
+        "General",
         "?",
         "Show or hide this help",
         Some(("?", "help", 9, Any)),
@@ -268,6 +279,25 @@ pub const CLOSE: Hint<'static> = Hint {
     label: "close",
     priority: 9,
 };
+
+/// The footer while the reference is open: its own keys.
+pub const REFERENCE_FOOTER: [Hint<'static>; 3] = [
+    Hint {
+        key: "type",
+        label: "filter",
+        priority: 9,
+    },
+    Hint {
+        key: "↑↓",
+        label: "scroll",
+        priority: 8,
+    },
+    Hint {
+        key: "esc",
+        label: "close",
+        priority: 9,
+    },
+];
 
 /// The action bound to `code` when `focus` has the focus, if any. A digit resolves to its DSKY
 /// key.
@@ -476,6 +506,7 @@ mod tests {
                 "+/- warp",
                 "tab view",
                 "t theme",
+                "/ ref",
                 "? help",
                 "q quit"
             ]
@@ -490,6 +521,7 @@ mod tests {
                 "p pro",
                 "r rset",
                 "tab view",
+                "/ ref",
                 "? help",
                 "q quit"
             ]

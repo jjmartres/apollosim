@@ -25,10 +25,17 @@ The `Agc` trait (`lib.rs`):
 - The interface every computer implements:
   - `key(Input)`: DSKY keys;
   - `display()`;
-  - `step(dt, &Sensors) -> Commands`: one fixed simulation step.
+  - `step(dt, &Sensors) -> Commands`: one fixed simulation step;
+  - `reference()`: the verbs, nouns and programs it understands (none by default).
 - It is object-safe, so the application holds `&mut dyn Agc`.
 - The design and the channel-by-channel signal map are in
   [`docs/adr/0001-agc-trait.md`](../../docs/adr/0001-agc-trait.md).
+
+Reference (`reference`):
+- `Reference` lists a computer's `Verb`s, `Noun`s and `Program`s.
+- Each noun has three `Component`s, each with a name and a `Format` that gives its digit layout
+  and unit.
+- The application's cheat sheet is drawn from it.
 
 I/O types (`io`):
 - `Sensors`:
@@ -57,6 +64,9 @@ Simplified Lunar Guidance Computer (`simplified`):
     program, V57 permit landing radar updates;
   - CLR, RSET and KEY REL as on the real DSKY; program display requests wait behind the crew with
     KEY REL lit.
+- One set of tables (`VERBS`, `NOUNS`, `PROGRAMS`), named as in Luminary099, both decides what is
+  accepted and is what `reference()` returns. Removing an entry removes both the behaviour and its
+  line in the cheat sheet.
 - Nouns, in the flight software's units and digit layout:
 
   | Noun | R1 | R2 | R3 |

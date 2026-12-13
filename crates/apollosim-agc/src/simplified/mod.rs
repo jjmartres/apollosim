@@ -12,6 +12,7 @@ use std::time::Duration;
 use crate::Agc;
 use crate::dsky::{Display, Input, Pair};
 use crate::io::{Commands, Sensors};
+use crate::reference::Reference;
 
 /// The guidance quantities the descent nouns show, in SI units. They stay at zero until the
 /// landing programs compute them (APS-34 to APS-36).
@@ -91,12 +92,21 @@ impl Agc for Lgc {
         self.tick();
         Commands::default()
     }
+
+    fn reference(&self) -> Reference {
+        Reference {
+            verbs: pinball::VERBS,
+            nouns: nouns::NOUNS,
+            programs: pinball::PROGRAMS,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mock::MockAgc;
+    use crate::reference::Base;
 
     #[test]
     fn a_new_computer_idles_in_p00_like_the_stand_in() {
@@ -112,5 +122,43 @@ mod tests {
         let c = lgc.step(Duration::from_millis(20), &Sensors::default());
         assert_eq!(c, Commands::default());
         assert_eq!(lgc.clock, Duration::from_millis(20));
+    }
+
+    #[test]
+    fn the_reference_names_every_verb_noun_and_program() {
+        let r = Lgc::new().reference();
+        let verbs: Vec<u8> = r.verbs.iter().map(|v| v.number).collect();
+        assert_eq!(
+            verbs,
+            [
+                1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36,
+                37, 57
+            ]
+        );
+        let nouns: Vec<u8> = r.nouns.iter().map(|n| n.number).collect();
+        assert_eq!(nouns, [9, 36, 60, 63, 64, 68]);
+        let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
+        assert_eq!(programs, [0]);
+        assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
+        assert!(r.programs.iter().all(|p| !p.name.is_empty()));
+        for n in r.nouns {
+            assert!(!n.name.is_empty());
+            assert!(
+                n.components.iter().all(|c| !c.name.is_empty()),
+                "N{}",
+                n.number
+            );
+        }
+        let v16 = r.verbs.iter().find(|v| v.number == 16).unwrap();
+        assert_eq!(v16.name, "MONITOR DECIMAL");
+        let n36 = r.nouns.iter().find(|n| n.number == 36).unwrap();
+        assert_eq!(n36.name, "TIME OF AGC CLOCK");
+        let formats = n36.components.map(|c| (c.format.layout(), c.format.unit()));
+        assert_eq!(formats, [("00XXX", "h"), ("000XX", "min"), ("0XX.XX", "s")]);
+        assert_eq!((n36.base, n36.loadable), (Base::Decimal, true));
+        assert_eq!(r.programs[0].name, "LGC IDLING");
+        assert!(!r.is_empty());
+        assert!(MockAgc::p00().reference().is_empty());
+        assert_eq!(MockAgc::default().reference(), Reference::EMPTY);
     }
 }

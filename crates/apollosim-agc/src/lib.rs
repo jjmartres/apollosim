@@ -11,6 +11,7 @@
 //! - [`dsky`]: the DSKY display and keys.
 //! - [`io`]: sensor data in, commands out, one step at a time.
 //! - [`mock`]: a stand-in computer for tests.
+//! - [`reference`]: the verbs, nouns and programs a computer understands, for the cheat sheet.
 //! - [`simplified`]: the simplified Lunar Guidance Computer.
 //!
 //! The design is recorded in `docs/adr/0001-agc-trait.md`.
@@ -18,6 +19,7 @@
 pub mod dsky;
 pub mod io;
 pub mod mock;
+pub mod reference;
 pub mod simplified;
 
 use std::time::Duration;
@@ -40,6 +42,12 @@ pub trait Agc {
     /// stall is caught up with several calls. Accelerometer pulses and switch clicks in `sensors`
     /// are those of this step only.
     fn step(&mut self, dt: Duration, sensors: &io::Sensors) -> io::Commands;
+
+    /// The verbs, nouns and programs this computer understands: the tables it works from, so a
+    /// cheat sheet drawn from them cannot drift. None by default.
+    fn reference(&self) -> reference::Reference {
+        reference::Reference::EMPTY
+    }
 }
 
 /// Name of this crate, as published in the workspace.

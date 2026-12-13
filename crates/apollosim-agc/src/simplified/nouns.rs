@@ -9,69 +9,94 @@ use std::time::Duration;
 
 use super::Lgc;
 use crate::dsky::{Digit, Register, Sign};
+use crate::reference::{Base, Component, Format, Format::*, Noun};
 
-/// How one noun component is shown (the SF routine and constant codes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Format {
-    /// Five octal digits, no sign (OCTAL ONLY).
-    Octal,
-    /// Whole hours (HMS, R1).
-    Hours,
-    /// Whole minutes, modulo 60 (HMS, R2).
-    Minutes,
-    /// Seconds modulo 60, to the hundredth: 0XX.XX (HMS, R3).
-    Centiseconds,
-    /// VELOCITY3: XXXX.X ft/s.
-    Vel3,
-    /// COMPUTED ALTITUDE: XXXXX. ft.
-    CompAlt,
-    /// POSITION7: XXXX.X nautical miles.
-    Pos7,
-    /// Minutes in D1D2, D3 blank, seconds in D4D5; limited to 59 59.
-    MinSec,
-    /// Two integers in D1D2 and D4D5, D3 blank.
-    TwoInt,
+/// The nouns of the subset, from NNADTAB and NNTYPTAB. N69 is SPARE in Luminary099, so it is not
+/// here.
+pub(crate) const NOUNS: &[Noun] = &[
+    // 09 ALARM CODES (FAILREG): 3COMP OCTAL ONLY.
+    Noun {
+        number: 9,
+        name: "ALARM CODES",
+        components: [
+            c("FIRST ALARM", Octal),
+            c("SECOND ALARM", Octal),
+            c("LAST ALARM", Octal),
+        ],
+        base: Base::Octal,
+        loadable: true,
+    },
+    // 36 TIME OF AGC CLOCK (TIME2): 3COMP HMS (DEC ONLY).
+    Noun {
+        number: 36,
+        name: "TIME OF AGC CLOCK",
+        components: [
+            c("HOURS", Hours),
+            c("MINUTES", Minutes),
+            c("SECONDS", Centiseconds),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
+    // 60: VEL3, VEL3, COMP ALT.
+    Noun {
+        number: 60,
+        name: "VELOCITY, ALTITUDE RATE, ALTITUDE",
+        components: [
+            c("HORIZONTAL VELOCITY", Vel3),
+            c("ALTITUDE RATE", Vel3),
+            c("COMPUTED ALTITUDE", CompAlt),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 63: VEL3, VEL3, COMP ALT.
+    Noun {
+        number: 63,
+        name: "SPEED, ALTITUDE RATE, ALTITUDE",
+        components: [
+            c("ABSOLUTE VALUE OF VELOCITY", Vel3),
+            c("ALTITUDE RATE", Vel3),
+            c("COMPUTED ALTITUDE", CompAlt),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 64: 2INT, VEL3, COMP ALT.
+    Noun {
+        number: 64,
+        name: "LPD, ALTITUDE RATE, ALTITUDE",
+        components: [
+            c("TIME LEFT FOR REDESIGNATION -- LPD ANGLE", TwoInt),
+            c("ALTITUDE RATE", Vel3),
+            c("COMPUTED ALTITUDE", CompAlt),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 68: POS7, MIN/SEC, COMP ALT.
+    Noun {
+        number: 68,
+        name: "RANGE, TIME TO GO, DELTA H",
+        components: [
+            // "SLANT RANGE TO LANDING SIGHT" in the source.
+            c("SLANT RANGE TO LANDING SITE", Pos7),
+            c("TIME TO GO IN BRAKING PHASE", MinSec),
+            c("LR ALTITUDE -- COMPUTED ALTITUDE", CompAlt),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+];
+
+/// A component named `name`, shown as `format`.
+const fn c(name: &'static str, format: Format) -> Component {
+    Component { name, format }
 }
 
-/// Whether a noun is octal only or decimal only (bit 4 of the component code).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Base {
-    Octal,
-    Decimal,
-}
-
-/// A noun of the subset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Noun {
-    /// The format of each of its three components.
-    pub formats: [Format; 3],
-    pub base: Base,
-    /// Whether it can be loaded (bit 5 of the component code clear).
-    pub loadable: bool,
-}
-
-/// The noun `n`, if it is in the subset. N69 is SPARE in Luminary099 (NNADTAB), so it is not here.
-pub(crate) fn noun(n: u8) -> Option<Noun> {
-    use Format::*;
-    let (formats, base, loadable) = match n {
-        // 09 ALARM CODES (FAILREG): 3COMP OCTAL ONLY.
-        9 => ([Octal; 3], Base::Octal, true),
-        // 36 TIME OF AGC CLOCK (TIME2): 3COMP HMS (DEC ONLY).
-        36 => ([Hours, Minutes, Centiseconds], Base::Decimal, true),
-        // 60 HORIZONTAL VELOCITY, ALTITUDE RATE, COMPUTED ALTITUDE: VEL3, VEL3, COMP ALT.
-        // 63 ABSOLUTE VALUE OF VELOCITY, ALTITUDE RATE, COMPUTED ALTITUDE: the same.
-        60 | 63 => ([Vel3, Vel3, CompAlt], Base::Decimal, false),
-        // 64 TIME LEFT FOR REDESIGNATION -- LPD ANGLE, ALTITUDE RATE, COMPUTED ALTITUDE.
-        64 => ([TwoInt, Vel3, CompAlt], Base::Decimal, false),
-        // 68 SLANT RANGE, TIME TO GO IN BRAKING PHASE, LR ALTITUDE -- COMPUTED ALTITUDE.
-        68 => ([Pos7, MinSec, CompAlt], Base::Decimal, false),
-        _ => return None,
-    };
-    Some(Noun {
-        formats,
-        base,
-        loadable,
-    })
+/// The noun `n`, if it is in the subset.
+pub(crate) fn noun(n: u8) -> Option<&'static Noun> {
+    NOUNS.iter().find(|noun| noun.number == n)
 }
 
 /// Metres to feet (1 ft = 0.3048 m exactly), rounded.
@@ -249,12 +274,12 @@ mod tests {
         let n09 = noun(9).unwrap();
         assert_eq!(n09.base, Base::Octal);
         assert!(n09.loadable);
-        assert_eq!(n09.formats, [Format::Octal; 3]);
+        assert_eq!(n09.components.map(|c| c.format), [Format::Octal; 3]);
         let n36 = noun(36).unwrap();
         assert_eq!(n36.base, Base::Decimal);
         assert!(n36.loadable);
         assert_eq!(
-            n36.formats,
+            n36.components.map(|c| c.format),
             [Format::Hours, Format::Minutes, Format::Centiseconds]
         );
         for n in [60, 63, 64, 68] {
@@ -263,15 +288,15 @@ mod tests {
             assert!(!d.loadable, "N{n}");
         }
         assert_eq!(
-            noun(60).unwrap().formats,
+            noun(60).unwrap().components.map(|c| c.format),
             [Format::Vel3, Format::Vel3, Format::CompAlt]
         );
         assert_eq!(
-            noun(64).unwrap().formats,
+            noun(64).unwrap().components.map(|c| c.format),
             [Format::TwoInt, Format::Vel3, Format::CompAlt]
         );
         assert_eq!(
-            noun(68).unwrap().formats,
+            noun(68).unwrap().components.map(|c| c.format),
             [Format::Pos7, Format::MinSec, Format::CompAlt]
         );
         // N69 is SPARE in Luminary099; anything else is outside the subset.

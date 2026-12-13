@@ -95,6 +95,7 @@ No state is shown by colour alone:
 | `v` `n` `0`–`9` `Enter` `c` `p` `k` `r` | DSKY keys: VERB, NOUN, digits, ENTR, CLR, PRO, KEY REL, RSET |
 | `+` / `-` (DSKY focused) | DSKY sign keys |
 | Mouse click | Presses the DSKY key under the pointer |
+| `/` | Verb, noun and program reference, drawn from the computer's own tables: type to filter, arrows and page keys to scroll, `Esc` to close |
 | `q` or `Esc` | Quit |
 
 The DSKY runs a simplified Lunar Guidance Computer that speaks the flight software's verbs and

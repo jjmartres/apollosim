@@ -39,6 +39,8 @@ DSKY (`widgets`):
   drawing.
 
 Help and footer (`widgets`):
+- `ReferencePanel` is the verb/noun cheat sheet of a computer's `Reference`: a filter line, then
+  the matching verbs, nouns (one line per register: layout, unit, name) and programs, scrolled.
 - `HelpOverlay` is a centred panel listing key bindings by `Section`, cleared beneath and clipped to its area.
 - `KeyHints` is a one-row footer of `Hint`s. It drops whole entries, lowest priority first, when the row is too narrow.
 
@@ -47,6 +49,8 @@ Layout (`layout`):
   - full at 160×48 or more, as in the mock-ups;
   - compact at 120×36 or more, with one main view;
   - `None` below that.
+- `side(area)` gives a side panel docked on the right: 50 columns, between the header and the
+  footer.
 - `sandbox(area)` gives the DSKY sandbox regions:
   - a centred DSKY panel, full (61×35) from 61×36, else side by side (120×25) from 120×26;
   - the footer;

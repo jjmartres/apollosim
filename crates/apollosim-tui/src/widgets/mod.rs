@@ -13,6 +13,7 @@
 //! | [`Gauge`] | Labelled bar with a percentage |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
+//! | [`ReferencePanel`] | The verb/noun cheat sheet of a computer, filtered |
 //!
 //! [`canvas`] holds the pixel helpers the widgets share.
 //!
@@ -53,6 +54,7 @@ mod hints;
 mod light;
 mod panel;
 mod pill;
+mod reference;
 mod register;
 mod tape;
 mod timeline;
@@ -65,6 +67,7 @@ pub use hints::{Hint, KeyHints};
 pub use light::StatusLight;
 pub use panel::Panel;
 pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
+pub use reference::ReferencePanel;
 pub use register::Register;
 pub use tape::Tape;
 pub use timeline::{Entry, Timeline};

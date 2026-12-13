@@ -11,13 +11,14 @@ use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key},
     io::Sensors,
+    reference::Reference,
 };
 use apollosim_sim::time::{STEP, SimClock, TimeControl};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
-    widgets::{Dsky, HelpOverlay, KeyHints, Panel, Pill, blink_on, key_at},
+    widgets::{Dsky, HelpOverlay, Hint, KeyHints, Panel, Pill, ReferencePanel, blink_on, key_at},
 };
 
 use crate::keys::{self, Action};
@@ -108,6 +109,7 @@ where
         last = t;
         app.elapsed = t;
         app.dsky = *agc.display();
+        app.tables = agc.reference();
         let completed = terminal.draw(|frame| draw(frame, &app))?;
         app.area = completed.area;
         frames += 1;
@@ -160,6 +162,10 @@ struct App {
     view: View,
     /// Whether the help overlay is open.
     help: bool,
+    /// The verb/noun reference, while open.
+    search: Option<Search>,
+    /// The computer's tables, copied each frame, for the reference.
+    tables: Reference,
     /// What the DSKY shows: the computer's display, copied each frame.
     dsky: Display,
     /// Real time since an arbitrary origin, for the DSKY's flashing and pressed keys.
@@ -168,6 +174,13 @@ struct App {
     pressed: Option<(Key, Duration)>,
     /// The area of the last frame, to find what a click hits.
     area: Rect,
+}
+
+/// The open reference panel: what is typed, and how far it is scrolled.
+#[derive(Debug, Default)]
+struct Search {
+    query: String,
+    offset: usize,
 }
 
 /// How long a DSKY key shows pressed.
@@ -192,11 +205,17 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode) -> Flow {
+        if !self.help && self.search.is_some() {
+            self.search_key(code);
+            return Flow::Continue;
+        }
         match keys::action(code, self.view) {
             // Esc closes the help first; q always quits.
             Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
             Some(Action::Quit) => return Flow::Quit,
             Some(Action::Help) => self.help = !self.help,
+            Some(Action::Reference) if !self.help => self.search = Some(Search::default()),
+            Some(Action::Reference) => {}
             Some(Action::Pause) => self.time.toggle_pause(),
             Some(Action::Faster) => self.time.faster(),
             Some(Action::Slower) => self.time.slower(),
@@ -212,6 +231,37 @@ impl App {
         Flow::Continue
     }
 
+    /// A key while the reference is open: it edits the filter, scrolls, or closes.
+    fn search_key(&mut self, code: KeyCode) {
+        let side = layout::side(self.area);
+        let page = usize::from(side.height.saturating_sub(4)).max(1);
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        match code {
+            KeyCode::Esc => self.search = None,
+            KeyCode::Char(c) => {
+                search.query.push(c);
+                search.offset = 0;
+            }
+            KeyCode::Backspace => {
+                search.query.pop();
+                search.offset = 0;
+            }
+            KeyCode::Up => search.offset = search.offset.saturating_sub(1),
+            KeyCode::PageUp => search.offset = search.offset.saturating_sub(page),
+            KeyCode::Down | KeyCode::PageDown => {
+                let step = if code == KeyCode::Down { 1 } else { page };
+                let theme = Theme::default();
+                let max = ReferencePanel::new(&theme, &self.tables)
+                    .query(&search.query)
+                    .max_offset(side);
+                search.offset = (search.offset + step).min(max);
+            }
+            _ => {}
+        }
+    }
+
     /// Presses a DSKY key: shown pressed, and sent to the computer.
     fn press(&mut self, key: Key) -> Flow {
         self.pressed = Some((key, self.elapsed));
@@ -221,6 +271,9 @@ impl App {
     /// The DSKY key drawn under a click, if the keypad is on screen and not under the help.
     fn key_under(&self, column: u16, row: u16) -> Option<Key> {
         if self.help {
+            return None;
+        }
+        if self.search.is_some() && layout::side(self.area).contains((column, row).into()) {
             return None;
         }
         let dsky = match self.screen {
@@ -252,11 +305,26 @@ fn draw(frame: &mut Frame, app: &App) {
     } else {
         cockpit(buf, &t, area, app);
     }
+    if let Some(search) = &app.search {
+        ReferencePanel::new(&t, &app.tables)
+            .query(&search.query)
+            .offset(search.offset)
+            .render(layout::side(area), buf);
+    }
     if app.help {
         let sections = keys::sections();
         HelpOverlay::new(&t, "Help", &sections).render(area, buf);
     }
     reduce(buf, look.depth);
+}
+
+/// The footer entries: the reference's keys while it is open, else those of the focus.
+fn footer(app: &App) -> Vec<Hint<'static>> {
+    if app.search.is_some() && !app.help {
+        keys::REFERENCE_FOOTER.to_vec()
+    } else {
+        keys::footer(app.help, app.view)
+    }
 }
 
 /// The DSKY sandbox: one DSKY panel, centred, and the key hints (without the view switch, which
@@ -266,10 +334,7 @@ fn sandbox(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
         TooSmall::sandbox(t).render(area, buf);
         return;
     };
-    let hints: Vec<_> = keys::footer(app.help, View::Dsky)
-        .into_iter()
-        .filter(|h| h.key != "tab")
-        .collect();
+    let hints: Vec<_> = footer(app).into_iter().filter(|h| h.key != "tab").collect();
     KeyHints::new(t, &hints).render(s.footer, buf);
     // No header here: the pause shows in the title, in words.
     let title = if app.time.is_paused() {
@@ -297,7 +362,7 @@ fn cockpit(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
         None => TooSmall::new(t).render(area, buf),
         Some(c) => {
             header(buf, t, &c, app);
-            let hints = keys::footer(app.help, app.view);
+            let hints = footer(app);
             KeyHints::new(t, &hints).render(c.footer, buf);
             if let Some(window) = c.window {
                 let panel = Panel::new(t, "CDR window · pre-flight")
@@ -1142,7 +1207,7 @@ mod tests {
         let footer = rows(&terminal).pop().unwrap();
         assert_eq!(
             footer.trim_end(),
-            " space pause   +/- warp   tab view   t theme   ? help   q quit"
+            " space pause   +/- warp   tab view   t theme   / ref   ? help   q quit"
         );
     }
 
@@ -1406,7 +1471,7 @@ mod tests {
         let footer = rows(&terminal).pop().unwrap();
         assert_eq!(
             footer.trim_end(),
-            " v verb   n noun   0-9 ± keys   ⏎ entr   p pro   r rset   tab view   ? help   q quit"
+            " v verb   n noun   0-9 ± keys   ⏎ entr   p pro   r rset   tab view   / ref   ? help   q quit"
         );
         let (terminal, _, _, _) = run_keyed((160, 48), keys_at(&[(0.1, KeyCode::Char('?'))], 0.2));
         let content = screen(&terminal);
@@ -1484,16 +1549,20 @@ mod tests {
         Panel::new(&Theme::default(), "").block().inner(panel)
     }
 
-    /// Keys `text` from 0.1 s, one key every 0.1 s (`⏎` for Enter), then quits at `quit`.
+    /// Keys `text` from 0.1 s, one key every 0.1 s, then quits at `quit`: `⏎` Enter, `⎋` Esc,
+    /// `⌫` Backspace, `↑` `↓` arrows, `⇞` `⇟` page keys.
     fn typed(text: &str, quit: f64) -> Vec<(Duration, Item)> {
         let codes: Vec<_> = text
             .chars()
-            .map(|c| {
-                if c == '⏎' {
-                    KeyCode::Enter
-                } else {
-                    KeyCode::Char(c)
-                }
+            .map(|c| match c {
+                '⏎' => KeyCode::Enter,
+                '⎋' => KeyCode::Esc,
+                '⌫' => KeyCode::Backspace,
+                '↑' => KeyCode::Up,
+                '↓' => KeyCode::Down,
+                '⇞' => KeyCode::PageUp,
+                '⇟' => KeyCode::PageDown,
+                c => KeyCode::Char(c),
             })
             .collect();
         let at: Vec<_> = (1u32..)
@@ -1579,7 +1648,7 @@ mod tests {
         let footer = rows(&terminal).pop().unwrap();
         assert_eq!(
             footer.trim_end(),
-            " v verb   n noun   0-9 ± keys   ⏎ entr   p pro   r rset   ? help   q quit"
+            " v verb   n noun   0-9 ± keys   ⏎ entr   p pro   r rset   / ref   ? help   q quit"
         );
         assert!(screen(&terminal).contains("DSKY SANDBOX · LGC"));
         // Tab really did nothing: the same screen as without it.
@@ -1641,5 +1710,114 @@ mod tests {
             |_| Err(io::Error::other("terminal gone")),
         );
         assert!(result.is_err());
+    }
+
+    /// The screen after keying `text` (see [`typed`]) at `size`, on `screen`, with the simplified
+    /// computer; the script ends without quitting, so the panel can still be open.
+    fn with_lgc(screen: Screen, size: (u16, u16), text: &str) -> Terminal<TestBackend> {
+        let mut script = typed(text, 0.0);
+        // Instead of quitting, let one more frame be drawn: the script then runs out.
+        let (end, _) = script.pop().unwrap();
+        let last = script.last().map_or(end, |(at, _)| *at);
+        script.push((last + secs(0.1), Item::Stall(Duration::ZERO)));
+        let (terminal, ..) = drive(screen, Look::default(), size, script, &mut Lgc::new());
+        terminal
+    }
+
+    #[test]
+    fn slash_opens_the_reference_in_both_screens() {
+        for (screen, size) in [
+            (Screen::Cockpit, (160, 48)),
+            (Screen::Cockpit, (120, 36)),
+            (Screen::Dsky, (120, 36)),
+        ] {
+            let content = rows(&with_lgc(screen, size, "/")).join("\n");
+            for part in ["Verbs · nouns · programs", "V16  MONITOR DECIMAL", "/ ▏"] {
+                assert!(
+                    content.contains(part),
+                    "{screen:?} {size:?} {part}\n{content}"
+                );
+            }
+            // Docked right, between the header row and the footer row.
+            let (x, y) = find(&with_lgc(screen, size, "/"), "╭ ◆ Verbs").unwrap();
+            assert_eq!((x, y), (usize::from(size.0 - 50), 1), "{screen:?}");
+        }
+        // A computer without tables.
+        let (terminal, _) = sandbox((120, 36), typed("/", 0.5));
+        assert!(screen(&terminal).contains("No reference for this computer"));
+    }
+
+    #[test]
+    fn typing_filters_and_reaches_neither_the_dsky_nor_the_mission_keys() {
+        let content = screen(&with_lgc(Screen::Cockpit, (160, 48), "/clockx⌫"));
+        assert!(content.contains("/ clock▏") && content.contains("N36  TIME OF AGC CLOCK"));
+        assert!(!content.contains("V16  MONITOR"));
+        // Keys typed into the filter, Esc to close, then q quits.
+        let (terminal, agc) = sandbox((120, 36), typed("/v16 tq+?⎋", 1.5));
+        assert!(agc.keys.is_empty(), "{:?}", agc.keys);
+        let content = screen(&terminal);
+        assert!(!content.contains("Verbs · nouns") && !content.contains("PAUSED"));
+        // After closing, the DSKY gets the keys again.
+        let (_, agc) = sandbox((120, 36), typed("/⎋v", 0.5));
+        assert_eq!(agc.keys, [Key::Verb.input()]);
+    }
+
+    #[test]
+    fn the_reference_scrolls_and_stops_at_the_end() {
+        let top = rows(&with_lgc(Screen::Dsky, (120, 36), "/"));
+        let down = rows(&with_lgc(Screen::Dsky, (120, 36), "/↓"));
+        assert_ne!(top, down);
+        assert_eq!(rows(&with_lgc(Screen::Dsky, (120, 36), "/↓↑")), top);
+        let end = rows(&with_lgc(Screen::Dsky, (120, 36), "/⇟⇟⇟⇟"));
+        assert_eq!(rows(&with_lgc(Screen::Dsky, (120, 36), "/⇟⇟⇟⇟⇟⇟↓")), end);
+        assert!(end.join("\n").contains("P00  LGC IDLING"));
+        assert_eq!(rows(&with_lgc(Screen::Dsky, (120, 36), "/⇟⇟⇟⇟⇞⇞⇞⇞")), top);
+        // A new filter starts at the top.
+        let filtered = rows(&with_lgc(Screen::Dsky, (120, 36), "/⇟⇟n3"));
+        assert!(filtered.join("\n").contains("NOUNS"));
+    }
+
+    #[test]
+    fn clicks_under_the_reference_press_nothing() {
+        let side = layout::side(Rect::new(0, 0, 160, 48));
+        let key = Key::ALL
+            .into_iter()
+            .find(|&k| side.contains(cell_of(FULL_DSKY, k).into()))
+            .unwrap();
+        let (x, y) = cell_of(FULL_DSKY, key);
+        let script = |open: bool| {
+            let mut s = vec![];
+            if open {
+                s.push((secs(0.1), press(KeyCode::Char('/'))));
+            }
+            s.push((secs(0.2), click(x, y)));
+            s.push((secs(0.3), press(KeyCode::Esc)));
+            s.push((secs(0.4), press(KeyCode::Esc)));
+            s
+        };
+        let (.., agc) = run_full(Look::default(), (160, 48), script(true), fitted());
+        assert!(agc.keys.is_empty());
+        let (.., agc) = run_full(Look::default(), (160, 48), script(false), fitted());
+        assert_eq!(agc.keys, [key.input()]);
+    }
+
+    #[test]
+    fn the_footer_and_help_tell_the_reference_keys() {
+        let footer = rows(&with_lgc(Screen::Dsky, (120, 36), "/")).pop().unwrap();
+        assert_eq!(footer.trim_end(), " type filter   ↑↓ scroll   esc close");
+        let footer = rows(&with_lgc(Screen::Dsky, (120, 36), "")).pop().unwrap();
+        assert!(footer.contains("/ ref"), "{footer}");
+        let footer = rows(&with_lgc(Screen::Cockpit, (160, 48), ""))
+            .pop()
+            .unwrap();
+        assert!(footer.contains("/ ref"), "{footer}");
+        // The help lists `/`; with the help open, `/` does not open the panel.
+        let content = screen(&with_lgc(Screen::Dsky, (120, 36), "?"));
+        assert!(
+            content.contains("Verb, noun and program reference"),
+            "{content}"
+        );
+        let content = screen(&with_lgc(Screen::Dsky, (120, 36), "?/"));
+        assert!(!content.contains("Verbs · nouns"));
     }
 }
