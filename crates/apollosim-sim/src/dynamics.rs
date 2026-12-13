@@ -9,6 +9,8 @@
 
 use std::time::Duration;
 
+use apollosim_agc::io::Commands;
+
 use crate::{
     math::{Quat, Vec3},
     state::{Masses, State},
@@ -29,6 +31,14 @@ pub struct Derivative {
 pub trait Model {
     /// The rates of change at mission elapsed time `met` for `state`.
     fn derivative(&self, met: Duration, state: &State) -> Derivative;
+
+    /// Called once per step, before the integration, with the step length, the state at its
+    /// start and the computer's latest commands: the place for discrete changes (valves, throttle
+    /// travel, gimbal drive) that must stay constant over the four integrator stages. Does
+    /// nothing by default.
+    fn advance(&mut self, dt: Duration, state: &State, commands: &Commands) {
+        let _ = (dt, state, commands);
+    }
 }
 
 /// No force, no torque, no flow: the vehicle drifts.

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Descent propulsion system model in `apollosim-sim` (APS-42):
+  - the descent engine throttles from 10% to 65% of its rated 10,500 lbf or sits at the fixed
+    throttle point (92.5%), after a 0.2 s lag and at the throttle rate of the flight software;
+  - propellant flows at the flight software's exhaust velocity, split at the Apollo 11 mixture
+    ratio, from the LM-5 load; fuel and oxidizer quantities, the four tank gauges (0–95%) and the
+    low-level light latched at 5.6% are exposed; the engine starves when fuel runs out;
+  - the bell gimbals ±6° at 0.2°/s, and a stand-in trim loop keeps the thrust through the centre
+    of gravity until the computer's autopilot exists;
+  - force models can now take the computer's commands once per step.
+
 - Deterministic flight-dynamics core in `apollosim-sim` (APS-41):
   - vehicle state: position, velocity, quaternion attitude, body rates and masses (dry, descent,
     ascent, RCS propellant);

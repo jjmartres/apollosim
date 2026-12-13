@@ -9,12 +9,14 @@
 //!   application loop feeds with real elapsed time;
 //! - [`state`]: the vehicle state, in SI units;
 //! - [`dynamics`]: force models and the fixed-step fourth-order Runge–Kutta integrator;
+//! - [`dps`]: the descent engine, its propellant and its gimbal, as a force model;
 //! - [`rng`]: the seedable random generator;
 //! - [`simulation`]: the mission elapsed time, the state, the generator and the model, advanced
 //!   together, and the guidance computer stepped by the same clock;
 //! - [`math`]: vectors and quaternions built from exactly rounded operations only, so a run is
 //!   bit-identical on every platform.
 
+pub mod dps;
 pub mod dynamics;
 pub mod math;
 pub mod rng;

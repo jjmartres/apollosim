@@ -227,6 +227,18 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: LM mass and inertia at powered descent initiation and along the descent.
 - **Epics**: APS-40.
 
+#### SRC-25 · Lunar Module News Reference — Guidance, Navigation and Control quick reference data
+
+- **What**: Grumman press reference for the LM, section "GN&C Quick Reference Data" (equipment
+  data of the primary and secondary guidance sections, including the descent engine gimbal drive
+  actuators).
+- **Version**: Apollo-era (1969 press kit); not tied to one LM; use where SRC-10 to SRC-13 are
+  silent, and say so.
+- **Link**: MIT Digital Apollo copy <https://web.mit.edu/digitalapollo/Documents/Chapter5/gncquickref.pdf>
+- **Rights**: unknown (Grumman document; hosted for teaching by MIT, no statement).
+- **Usage**: gimbal drive actuator rate (0.2°/s ±10%) and range (±6° ±5%), p. GN-3.
+- **Epics**: APS-40.
+
 ### Guidance, trajectory and landing point designator
 
 #### SRC-18 · Apollo Lunar-Descent Guidance (R-695)
@@ -310,7 +322,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-10 TUI shell & design system | SRC-10, SRC-16 | Visual references only (panel layout, instrument styling); the shell itself is not historical. |
 | APS-20 DSKY | SRC-05, SRC-01, SRC-04, SRC-10, SRC-11, SRC-23 | Verbs/nouns/programs from SRC-05 first. |
 | APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
-| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
+| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
 | APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-06, SRC-10, SRC-01 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |
