@@ -47,7 +47,12 @@ Layout (`layout`):
   - full at 160×48 or more, as in the mock-ups;
   - compact at 120×36 or more, with one main view;
   - `None` below that.
-- `TooSmall` is the message screen for small terminals.
+- `sandbox(area)` gives the DSKY sandbox regions:
+  - a centred DSKY panel, full (61×35) from 61×36, else side by side (120×25) from 120×26;
+  - the footer;
+  - `None` when neither fits.
+- `TooSmall` is the message screen for small terminals: `new` for the cockpit, `sandbox` for the
+  sandbox.
 
 Display fallbacks:
 

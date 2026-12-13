@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- DSKY sandbox, `apollosim dsky` (APS-24):
+  - a full-screen DSKY on the simplified computer, to practise verbs and nouns;
+  - keyboard and mouse as in the cockpit, with the DSKY always focused;
+  - full DSKY from 61×36, side-by-side DSKY from 120×26;
+  - `--help` documents the command.
+
 - Simplified Lunar Guidance Computer with a verb/noun processor, a subset of PINBALL (APS-33):
   - display, monitor and load verbs (V01–V06, V11–V16, V21–V25), V32–V37 and V57;
   - nouns N09, N36, N60, N63, N64 and N68, in the flight software's units and digit layout;

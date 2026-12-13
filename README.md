@@ -54,8 +54,8 @@ The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — pres
 
 Pre-built binaries for Linux (x86_64, ARM64), macOS (Intel, Apple Silicon) and Windows (x86_64)
 are attached to each [GitHub release](https://github.com/jjmartres/apollosim/releases), with
-SHA-256 checksums. Extract the archive and run `apollosim` in a terminal (`apollosim --help` for
-options, `apollosim --version` for the version).
+SHA-256 checksums. Extract the archive and run `apollosim` in a terminal (`apollosim dsky` for the
+DSKY sandbox, `apollosim --help` for options, `apollosim --version` for the version).
 
 From source:
 
@@ -104,6 +104,12 @@ nouns:
 - `VERB 37 ENTR 00 ENTR`: select P00.
 
 An invalid sequence lights OPR ERR; RSET (`r`) clears it.
+
+To practise without the cockpit, run `apollosim dsky`. This opens a full-screen DSKY on the same
+computer:
+- the DSKY always has the focus, so `+` and `-` are its sign keys;
+- `space` pauses, and the panel title then says PAUSED;
+- it needs 61×36 for the full DSKY, or 120×26 for the side-by-side one.
 
 The screen adapts to the terminal size:
 

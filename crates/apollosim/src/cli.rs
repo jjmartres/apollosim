@@ -1,5 +1,6 @@
 //! Command-line handling: non-interactive flags (`--version`, `--help`), the display options
-//! (`--theme`, `--no-nerd-font`, `--colors`), and dispatch to the interactive screen.
+//! (`--theme`, `--no-nerd-font`, `--colors`), the `dsky` command, and dispatch to the interactive
+//! screen.
 //!
 //! Every decision lives here, with injected output streams and screen launcher, so that it is
 //! fully tested; `main` only wires the real ones.
@@ -10,7 +11,7 @@ use apollosim_tui::theme::Flavor;
 
 use crate::{
     caps::{ColorMode, MODES},
-    settings::Options,
+    settings::{Options, Screen},
 };
 
 /// Exit status for a successful run.
@@ -104,6 +105,7 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
             "--no-nerd-font" if inline.is_none() && options.nerd_font.is_none() => {
                 options.nerd_font = Some(false);
             }
+            "dsky" if options.screen == Screen::Cockpit => options.screen = Screen::Dsky,
             _ if is_flag(arg) => {
                 stray_flag.get_or_insert(arg);
             }
@@ -121,10 +123,15 @@ const ABOUT: &str = "A graphical terminal simulator of the Apollo missions.";
 const FLAVORS: &str = "latte, frappe, macchiato or mocha";
 /// The text before the Keys section.
 const USAGE_TEXT: &str = "\
-Usage: apollosim [OPTIONS]
+Usage: apollosim [dsky] [OPTIONS]
 
-Without options, opens the simulator in the terminal (at least 120x36;
+Without a command, opens the simulator in the terminal (at least 120x36;
 160x48 for the full cockpit).
+
+Commands:
+  dsky                  Open a full-screen DSKY to practise verbs and nouns
+                        on the simplified guidance computer (at least 61x36,
+                        or 120x26 for the side-by-side DSKY)
 
 Options:
       --theme <flavor>  Colour theme for this session, not saved:
@@ -162,6 +169,7 @@ fn is_flag(arg: &OsString) -> bool {
 mod tests {
     use super::*;
     use crate::caps::ColorMode;
+    use crate::settings::Screen;
     use apollosim_tui::theme::Flavor;
     use std::io;
 
@@ -220,6 +228,7 @@ mod tests {
                 theme: Some(Flavor::Latte),
                 nerd_font: Some(false),
                 colors: Some(ColorMode::Palette256),
+                screen: Screen::Cockpit,
             }
         );
     }
@@ -246,7 +255,7 @@ mod tests {
             let (status, _, err, launched) = run_options(args, Ok(()));
             assert_eq!((status, launched), (USAGE, None), "{args:?}");
             assert!(err.starts_with(first_line), "{args:?}: {err}");
-            assert!(err.contains("Usage: apollosim [OPTIONS]"));
+            assert!(err.contains("Usage: apollosim [dsky] [OPTIONS]"));
         }
         let (_, _, err, _) = run_options(&["--colors", "16"], Ok(()));
         assert!(err.contains("auto, truecolor or 256"), "{err}");
@@ -288,7 +297,7 @@ mod tests {
             );
             assert!(err.starts_with(first_line), "{err}");
             assert!(err.contains("latte, frappe, macchiato or mocha"), "{err}");
-            assert!(err.contains("Usage: apollosim [OPTIONS]"));
+            assert!(err.contains("Usage: apollosim [dsky] [OPTIONS]"));
         }
     }
 
@@ -339,7 +348,7 @@ mod tests {
             let (status, out, err, launched) = run(&[flag], Ok(()));
             assert_eq!((status, err.as_str(), launched), (OK, "", false));
             assert!(out.starts_with("apollosim "));
-            assert!(out.contains("Usage: apollosim [OPTIONS]"));
+            assert!(out.contains("Usage: apollosim [dsky] [OPTIONS]"));
             assert!(out.contains("--version"));
             assert!(out.contains("Keys:"));
             assert!(out.contains("--theme <flavor>"));
@@ -365,7 +374,7 @@ mod tests {
                 "error: unexpected argument '{}'",
                 args[args.len() - 1]
             )));
-            assert!(err.contains("Usage: apollosim [OPTIONS]"));
+            assert!(err.contains("Usage: apollosim [dsky] [OPTIONS]"));
         }
     }
 
@@ -384,5 +393,50 @@ mod tests {
             Ok::<(), ()>(())
         });
         assert_eq!(status, FAILURE);
+    }
+
+    #[test]
+    fn dsky_opens_the_sandbox_with_the_usual_options() {
+        for args in [
+            &["dsky"][..],
+            &["dsky", "--theme", "latte"],
+            &["--theme=latte", "dsky", "--no-nerd-font"],
+        ] {
+            let (status, _, err, options) = run_options(args, Ok(()));
+            assert_eq!((status, err.as_str()), (OK, ""), "{args:?}");
+            assert_eq!(options.unwrap().screen, Screen::Dsky, "{args:?}");
+        }
+        let (_, _, _, options) = run_options(&["--theme", "latte"], Ok(()));
+        let options = options.unwrap();
+        assert_eq!(options.screen, Screen::Cockpit);
+        assert_eq!(options.theme, Some(Flavor::Latte));
+        let (_, _, _, options) = run_options(&["dsky", "--theme", "latte"], Ok(()));
+        assert_eq!(options.unwrap().theme, Some(Flavor::Latte));
+    }
+
+    #[test]
+    fn dsky_twice_or_another_word_is_a_usage_error() {
+        for (args, word) in [
+            (&["dsky", "dsky"][..], "dsky"),
+            (&["cockpit"], "cockpit"),
+            (&["dsky", "foo"], "foo"),
+            (&["DSKY"], "DSKY"),
+        ] {
+            let (status, _, err, launched) = run(args, Ok(()));
+            assert_eq!(status, USAGE, "{args:?}");
+            assert!(!launched);
+            assert!(
+                err.starts_with(&format!("error: unexpected argument '{word}'")),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_documents_the_dsky_command() {
+        let (_, out, _, _) = run(&["--help"], Ok(()));
+        assert!(out.contains("Usage: apollosim [dsky] [OPTIONS]"), "{out}");
+        assert!(out.contains("Commands:\n  dsky "), "{out}");
+        assert!(out.contains("practise verbs and nouns"), "{out}");
     }
 }

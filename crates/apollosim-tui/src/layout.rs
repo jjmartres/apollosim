@@ -6,7 +6,8 @@
 //!   width.
 //! - [`Mode::TooSmall`]: no cockpit; draw [`TooSmall`] instead.
 //!
-//! [`cockpit`] gives the regions; screens draw into them.
+//! [`cockpit`] gives the regions; screens draw into them. The DSKY sandbox has its own,
+//! [`sandbox`].
 
 use ratatui::{
     buffer::Buffer,
@@ -148,16 +149,71 @@ pub fn cockpit(area: Rect, view: View) -> Option<Cockpit> {
     })
 }
 
-/// The screen shown below [`MIN`]: the current size, the minimum and the full size, centred.
+/// The smallest terminal the sandbox shows the full DSKY in: a 61×35 panel and the footer.
+pub const SANDBOX_FULL: Size = Size::new(61, 36);
+/// The smallest terminal the sandbox shows the side-by-side compact DSKY in: a 120×25 panel and
+/// the footer.
+pub const SANDBOX_COMPACT: Size = Size::new(120, 26);
+
+/// The regions of the DSKY sandbox screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sandbox {
+    /// The DSKY panel (borders included), centred above the footer.
+    pub dsky: Rect,
+    /// One-row bar at the bottom.
+    pub footer: Rect,
+}
+
+/// The sandbox regions for `area`: the full DSKY from [`SANDBOX_FULL`], else the compact one from
+/// [`SANDBOX_COMPACT`]; `None` when neither fits.
+pub fn sandbox(area: Rect) -> Option<Sandbox> {
+    let fits = |s: Size| area.width >= s.width && area.height >= s.height;
+    let (width, height) = if fits(SANDBOX_FULL) {
+        (61, 35)
+    } else if fits(SANDBOX_COMPACT) {
+        (120, 25)
+    } else {
+        return None;
+    };
+    let [main, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let [_, column, _] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(width),
+        Constraint::Fill(1),
+    ])
+    .areas(main);
+    let [_, dsky, _] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(height),
+        Constraint::Fill(1),
+    ])
+    .areas(column);
+    Some(Sandbox { dsky, footer })
+}
+
+/// The screen shown when the terminal is too small: the current size, the minimum and the full
+/// size, centred.
 #[derive(Clone, Copy, Debug)]
 pub struct TooSmall<'a> {
     theme: &'a Theme,
+    sandbox: bool,
 }
 
 impl<'a> TooSmall<'a> {
-    /// The message, drawn with `theme`.
+    /// The cockpit's message (below [`MIN`]), drawn with `theme`.
     pub fn new(theme: &'a Theme) -> Self {
-        Self { theme }
+        Self {
+            theme,
+            sandbox: false,
+        }
+    }
+
+    /// The DSKY sandbox's message: it needs [`SANDBOX_FULL`] or [`SANDBOX_COMPACT`].
+    pub fn sandbox(theme: &'a Theme) -> Self {
+        Self {
+            theme,
+            sandbox: true,
+        }
     }
 }
 
@@ -169,11 +225,26 @@ impl Widget for TooSmall<'_> {
         let lines = [
             Line::from("Terminal too small").bold().fg(t.peach),
             Line::from(format!("{}×{}", area.width, area.height)).bold(),
-            Line::from(format!("needs at least {}×{}", MIN.width, MIN.height)).fg(t.subtext1),
-            Line::from(format!(
-                "{}×{} for the full cockpit",
-                FULL.width, FULL.height
-            ))
+            if self.sandbox {
+                Line::from(format!(
+                    "needs {}×{} or {}×{}",
+                    SANDBOX_FULL.width,
+                    SANDBOX_FULL.height,
+                    SANDBOX_COMPACT.width,
+                    SANDBOX_COMPACT.height
+                ))
+            } else {
+                Line::from(format!("needs at least {}×{}", MIN.width, MIN.height))
+            }
+            .fg(t.subtext1),
+            if self.sandbox {
+                Line::from("for the DSKY sandbox")
+            } else {
+                Line::from(format!(
+                    "{}×{} for the full cockpit",
+                    FULL.width, FULL.height
+                ))
+            }
             .fg(t.subtext0),
             Line::from("q to quit").fg(t.overlay1),
         ];
@@ -360,5 +431,55 @@ mod tests {
         }
         // The size line is kept when only one row is available.
         assert!(text(&too_small(40, 1)).contains("40×1"));
+    }
+
+    #[test]
+    fn the_sandbox_fits_the_full_or_the_compact_dsky() {
+        for (w, h, panel) in [
+            (160, 48, (61, 35)),
+            (120, 36, (61, 35)),
+            (61, 36, (61, 35)),
+            (120, 30, (120, 25)),
+            (200, 26, (120, 25)),
+        ] {
+            let area = Rect::new(0, 0, w, h);
+            let s = sandbox(area).unwrap_or_else(|| panic!("{w}×{h}"));
+            assert_eq!((s.dsky.width, s.dsky.height), panel, "{w}×{h}");
+            assert_eq!(s.footer, Rect::new(0, h - 1, w, 1), "{w}×{h}");
+            assert!(area.contains(s.dsky.as_position()) && s.dsky.bottom() <= s.footer.top());
+            assert!(s.dsky.right() <= area.right());
+            // Centred above the footer.
+            let left = s.dsky.x - area.x;
+            let right = area.right() - s.dsky.right();
+            assert!(left.abs_diff(right) <= 1, "{w}×{h}");
+            let top = s.dsky.y - area.y;
+            let below = s.footer.top() - s.dsky.bottom();
+            assert!(top.abs_diff(below) <= 1, "{w}×{h}");
+        }
+        for (w, h) in [(60, 36), (61, 35), (119, 35), (120, 25), (100, 30), (0, 0)] {
+            assert!(sandbox(Rect::new(0, 0, w, h)).is_none(), "{w}×{h}");
+        }
+        // An offset area.
+        let s = sandbox(Rect::new(10, 5, 61, 36)).unwrap();
+        assert_eq!(s.dsky, Rect::new(10, 5, 61, 35));
+        assert_eq!(
+            (SANDBOX_FULL, SANDBOX_COMPACT),
+            (Size::new(61, 36), Size::new(120, 26))
+        );
+    }
+
+    #[test]
+    fn the_sandbox_too_small_message_names_its_sizes() {
+        let theme = Theme::default();
+        let area = Rect::new(0, 0, 50, 10);
+        let mut buf = Buffer::empty(area);
+        TooSmall::sandbox(&theme).render(area, &mut buf);
+        let text: String = (0..10)
+            .map(|y| (0..50).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+            .collect();
+        assert!(text.contains("Terminal too small"), "{text}");
+        assert!(text.contains("needs 61×36 or 120×26"), "{text}");
+        assert!(text.contains("for the DSKY sandbox"), "{text}");
+        assert!(!text.contains("cockpit"), "{text}");
     }
 }
