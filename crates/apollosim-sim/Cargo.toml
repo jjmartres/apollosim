@@ -12,6 +12,7 @@ keywords = ["apollo", "agc", "simulator"]
 categories = ["simulation"]
 
 [dependencies]
+apollosim-agc.workspace = true
 
 [lints]
 workspace = true

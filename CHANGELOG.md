@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Deterministic flight-dynamics core in `apollosim-sim` (APS-41):
+  - vehicle state: position, velocity, quaternion attitude, body rates and masses (dry, descent,
+    ascent, RCS propellant);
+  - pluggable force models integrated by a fixed-step fourth-order Runge–Kutta step, with only
+    exactly rounded floating-point operations, so a run is bit-identical on every platform (a
+    golden test pins a reference run in the three-OS CI);
+  - a seedable xoshiro256** random generator;
+  - the mission elapsed time is the single clock: one simulation step advances it, the vehicle and
+    the guidance computer together.
+
 - Executive, waitlist and restarts in the simplified computer (APS-32):
   - jobs with priorities in 7 core sets and 5 VAC areas, and a waitlist of 9 tasks, as in
     Luminary099;
