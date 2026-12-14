@@ -6,7 +6,9 @@
 //! the same bits everywhere.
 //!
 //! The arctangent is the Cephes library's: two range reductions, then a rational approximation
-//! of degree 4/5, accurate to about one unit in the last place.
+//! of degree 4/5, accurate to about one unit in the last place. Sine and cosine are Cephes's too:
+//! reduction to an eighth of a turn by π/4 split in three parts, then a polynomial of degree 6 in
+//! x². The reduction loses accuracy for angles of thousands of turns, which nothing here needs.
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -81,6 +83,86 @@ pub fn asin(x: f64) -> f64 {
     atan2(x, ((1.0 - x) * (1.0 + x)).sqrt())
 }
 
+/// π/4 in three parts, exact in their products by small integers (Cephes DP1, DP2, DP3).
+const DP1: f64 = 7.853_981_256_484_985e-1;
+const DP2: f64 = 3.774_894_707_930_798e-8;
+const DP3: f64 = 2.695_151_429_079_06e-15;
+/// 4/π.
+const FOUR_OVER_PI: f64 = 1.273_239_544_735_162_8;
+
+const SIN: [f64; 6] = [
+    1.589_623_015_765_465_7e-10,
+    -2.505_074_776_285_780_7e-8,
+    2.755_731_362_138_572_4e-6,
+    -1.984_126_982_958_954e-4,
+    8.333_333_333_322_119e-3,
+    -1.666_666_666_666_663e-1,
+];
+
+const COS: [f64; 6] = [
+    -1.135_853_652_138_768_2e-11,
+    2.087_570_084_197_473e-9,
+    -2.755_731_417_929_674e-7,
+    2.480_158_728_885_170_5e-5,
+    -1.388_888_888_887_305_6e-3,
+    4.166_666_666_666_659_3e-2,
+];
+
+fn polynomial(c: &[f64; 6], z: f64) -> f64 {
+    ((((c[0] * z + c[1]) * z + c[2]) * z + c[3]) * z + c[4]) * z + c[5]
+}
+
+/// `x` reduced to [−π/4, π/4] and its octant (0 to 7, even).
+fn reduce(x: f64) -> (f64, u64) {
+    let mut y = (x * FOUR_OVER_PI).floor();
+    let mut j = (y as u64) & 7;
+    if j & 1 == 1 {
+        j += 1;
+        y += 1.0;
+    }
+    (((x - y * DP1) - y * DP2) - y * DP3, j & 7)
+}
+
+/// sin z and cos z for |z| ≤ π/4.
+fn kernels(z: f64) -> (f64, f64) {
+    let zz = z * z;
+    let sin = z + z * zz * polynomial(&SIN, zz);
+    let cos = 1.0 - 0.5 * zz + zz * zz * polynomial(&COS, zz);
+    (sin, cos)
+}
+
+/// The sine of `x`, in radians.
+pub fn sin(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    let negative = x < 0.0;
+    let (z, j) = reduce(x.abs());
+    let (s, c) = kernels(z);
+    let y = match j {
+        0 => s,
+        2 => c,
+        4 => -s,
+        _ => -c,
+    };
+    if negative { -y } else { y }
+}
+
+/// The cosine of `x`, in radians.
+pub fn cos(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    let (z, j) = reduce(x.abs());
+    let (s, c) = kernels(z);
+    match j {
+        0 => c,
+        2 => -s,
+        4 => -c,
+        _ => s,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +220,39 @@ mod tests {
         assert!(worst < 2e-15, "{worst}");
         assert_eq!(asin(2.0), FRAC_PI_2);
         assert_eq!(asin(-2.0), -FRAC_PI_2);
+    }
+
+    #[test]
+    fn sin_and_cos_match_the_platform() {
+        // SC-004 (APS-109): over ±8 turns.
+        let mut worst: f64 = 0.0;
+        for i in -100_000..=100_000 {
+            let x = f64::from(i) * 0.000_502_7;
+            worst = worst.max((sin(x) - x.sin()).abs());
+            worst = worst.max((cos(x) - x.cos()).abs());
+        }
+        for x in [0.0, 1e-300, FRAC_PI_4, FRAC_PI_2, PI, -PI, 2.0 * PI] {
+            worst = worst.max((sin(x) - x.sin()).abs());
+            worst = worst.max((cos(x) - x.cos()).abs());
+        }
+        assert!(worst < 1e-15, "{worst}");
+        assert!(sin(f64::INFINITY).is_nan() && cos(f64::NAN).is_nan());
+        assert_eq!((sin(0.0), cos(0.0)), (0.0, 1.0));
+    }
+
+    #[test]
+    fn sin_and_cos_are_pinned() {
+        let bits = [sin(0.5), cos(0.5), sin(-2.5), cos(3.0)].map(f64::to_bits);
+        assert_eq!(
+            bits,
+            [
+                0x3fde_aee8_744b_05f0,
+                0x3fec_1528_065b_7d50,
+                0xbfe3_26af_0dcf_cab0,
+                0xbfef_ae04_be85_e5d2,
+            ],
+            "{bits:x?}"
+        );
     }
 
     #[test]

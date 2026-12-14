@@ -2,15 +2,20 @@
 //! behaviour of Luminary099 (SRC-01), behind the [`Agc`](crate::Agc) trait.
 //!
 //! Today it runs the verb/noun processor ([`pinball`] subset, APS-33) in P00, on an executive with
-//! the flight computer's limits and alarms (APS-32, [`Executive`]). The landing programs come with
+//! the flight computer's limits and alarms (APS-32, [`Executive`]), and navigates from the IMU
+//! once a state vector is loaded (APS-109, [`Navigation`]). The landing programs come with
 //! APS-34 to APS-36; until then, [`Lgc::apollo11_alarms`] carries their workload so that the
 //! Apollo 11 1202 alarm can be re-lived.
 
 mod executive;
+mod navigation;
 mod nouns;
 mod pinball;
 
 pub use executive::{CORE_SETS, CycleSteal, Executive, VAC_AREAS, WAITLIST, Workload};
+pub use navigation::{
+    CYCLE, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable, lunar_gravity,
+};
 
 use std::time::Duration;
 
@@ -56,6 +61,8 @@ pub struct Lgc {
     pub program: u8,
     /// Whether landing radar updates are permitted (V57 sets it, V36 clears it).
     pub lr_updates: bool,
+    /// Attitude and state vector from the IMU (SERVICER); load a state vector to start it.
+    pub navigation: Navigation,
     display: Display,
     pinball: pinball::Pinball,
     executive: Executive,
@@ -79,6 +86,7 @@ impl Lgc {
             guidance: Guidance::default(),
             program: 0,
             lr_updates: false,
+            navigation: Navigation::default(),
             display,
             pinball: pinball::Pinball::default(),
             executive: Executive::default(),
@@ -95,8 +103,9 @@ impl Agc for Lgc {
         &self.display
     }
 
-    fn step(&mut self, dt: Duration, _sensors: &Sensors) -> Commands {
+    fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
         self.clock += dt;
+        self.navigation.step(self.clock, &sensors.imu);
         self.tick();
         self.run_executive(dt);
         Commands::default()

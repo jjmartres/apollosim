@@ -38,10 +38,9 @@ Reference (`reference`):
 - The application's cheat sheet is drawn from it.
 
 Deterministic trigonometry (`trig`):
-- `atan`, `atan2` and `asin` built only from exactly rounded operations (the Cephes rational
-  approximation), so they give the same bits on every platform, unlike the platform's libm.
-- The simulation uses them for the IMU gimbal angles; the computer will use them for its own
-  navigation (APS-109).
+- `atan`, `atan2`, `asin`, `sin` and `cos` built only from exactly rounded operations (the Cephes
+  approximations), so they give the same bits on every platform, unlike the platform's libm.
+- The simulation uses them for the IMU gimbal angles, the computer for its attitude matrix.
 
 I/O types (`io`):
 - `Sensors`:
@@ -62,7 +61,15 @@ Simplified Lunar Guidance Computer (`simplified`):
   - the alarm codes (FAILREG);
   - the guidance quantities, in SI units, at zero until the landing programs (APS-34 to APS-36);
   - the current program;
-  - the radar-update flag.
+  - the radar-update flag;
+  - its navigation.
+- Navigation (`Navigation`, Luminary099 `SERVICER`, CDUTRIG):
+  - every step, the body-to-stable-member matrix from the CDU angles (inverse of the Y-Z-X order);
+  - once a state vector (position, velocity, epoch) is loaded, as by an uplink, the accelerometer
+    pulses are summed and every 2 s the average-G step of CALCRVG brings it forward with the
+    Moon's central gravity (μ = 4.902778 × 10¹² m³/s²); earlier epochs catch up, later ones wait;
+  - simplifications: REFSMMAT is the identity; coasting also uses average-G (no conic
+    integration).
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);
