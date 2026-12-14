@@ -188,6 +188,17 @@ impl Navigation {
         }
     }
 
+    /// The velocity at `clock`, stable-member axes, m/s: the last cycle's velocity, the
+    /// accelerometer pulses summed since, and gravity over the time since its epoch (RODCOMP's
+    /// extrapolation); `None` without a state vector.
+    pub fn velocity_now(&self, clock: Duration) -> Option<[f64; 3]> {
+        let state = self.state?;
+        let dt = clock.saturating_sub(state.epoch).as_secs_f64();
+        Some(std::array::from_fn(|i| {
+            state.velocity[i] + self.pulses[i] as f64 * PULSE + self.gravity[i] * dt
+        }))
+    }
+
     /// The body-to-stable-member matrix of the latest gimbal angles.
     pub fn body_to_stable(&self) -> Matrix {
         self.attitude
@@ -411,6 +422,21 @@ mod tests {
         assert_eq!(nav.state_vector(), Some(orbit()));
         fly(&mut nav, 99, 100, [0; 3]);
         close(nav.state_vector().unwrap(), calcrvg(orbit(), [0.0; 3]));
+    }
+
+    #[test]
+    fn the_velocity_now_adds_the_pulses_and_gravity_since_the_cycle() {
+        let mut nav = Navigation::default();
+        assert_eq!(nav.velocity_now(Duration::ZERO), None);
+        nav.load(orbit());
+        // 50 steps (1 s) of 2 pulses on X: +1 m/s, and 1 s of gravity.
+        fly(&mut nav, 0, 50, [2, 0, 0]);
+        let v = nav.velocity_now(STEP * 50).unwrap();
+        let g = lunar_gravity(orbit().position);
+        let want = [g[0] + 1.0, 0.0, orbit().velocity[2]];
+        for i in 0..3 {
+            assert!((v[i] - want[i]).abs() < 1e-12, "{v:?} {want:?}");
+        }
     }
 
     #[test]

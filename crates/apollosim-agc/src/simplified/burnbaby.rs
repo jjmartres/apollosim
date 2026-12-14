@@ -23,21 +23,30 @@
 //! REDESMON), which move the site at the next pass (REDESIG). At the end of the approach phase,
 //! P65 and V06N60 (P65START, VERTDISP).
 //!
+//! At each guidance pass of P63, P64 or P65, R13 (GUILDENSTERN) starts P66 when the mode control
+//! is at ATT HOLD and the rate-of-descent switch was clicked since the last pass; otherwise the
+//! clicks are dropped. P66 (STARTP66) takes the current altitude rate as the commanded one and
+//! stops steering and redesignation; every second (P66VERTA, RODCOMP) the clicks move the command
+//! by 1 ft/s each and the throttle follows [`rod_acceleration`]; V06N60 is refreshed.
+//!
 //! Simplifications: the burn attitude maneuver needs no crew V50N18 (the autopilot does it in
 //! AUTO); the landing radar antenna position-1 check (alarm 500) is left out; the ENTER recycle
-//! and V34 at V06N64 are not modelled; the clicks are counted per step, not by RUPT10; the crew's
-//! P66 selection (attitude hold, rate-of-descent switch) is APS-36.
+//! and V34 at V06N64 are not modelled; the clicks are counted per step, not by RUPT10; P67 (auto
+//! throttle off) is not modelled; P66's position is the last navigation cycle's moved by the
+//! cycle's velocity (RODCOMP extrapolates from the accelerometers).
 
 use std::time::Duration;
 
 use super::Lgc;
-use super::dap::POWERED_DEADBAND;
+use super::dap::{POWERED_DEADBAND, WIDE_DEADBAND};
 use super::landing::{
-    AZEACH, BRAKING, ELEACH, FTP_COMMAND, HIGATE_LEAD, Ignition, Landing, MIN_THROTTLE, Phase,
-    ZOOMTIME, ignition, lpd_angle, tredes,
+    AZEACH, BRAKING, ELEACH, FTP_COMMAND, HIGATE_LEAD, Ignition, LANDING_SITE, Landing,
+    MIN_THROTTLE, Phase, RODSCALE, ZOOMTIME, coordinates, ignition, lpd_angle, rod_acceleration,
+    tredes,
 };
+use super::navigation::{PULSE, lunar_gravity};
 use crate::dsky::{Pair, Register};
-use crate::io::{Clicks, Engine, Jets};
+use crate::io::{Clicks, Engine, Jets, ModeControl, Sensors};
 
 /// The four +X jets the ullage fires [SRC-01 TYPEPOLY].
 pub const ULLAGE_JETS: Jets = Jets(1 << 1 | 1 << 5 | 1 << 9 | 1 << 13);
@@ -89,6 +98,15 @@ pub struct Burn {
     pub increments: (f64, f64),
     /// Whether the landing radar antenna was commanded to position 2.
     pub position2: bool,
+    /// RODCOUNT: rate-of-descent clicks not yet used.
+    pub rod_clicks: i32,
+    /// VDGVERT: the P66 commanded altitude rate, m/s.
+    pub vdgvert: f64,
+    /// The next P66 pass.
+    pub rod_next: Duration,
+    /// Accelerometer pulses since the last P66 pass, and when it was.
+    pub rod_pulses: [i64; 3],
+    rod_last: Option<Duration>,
     blanked: bool,
     next_display: Duration,
 }
@@ -109,6 +127,11 @@ impl Burn {
             redesignation: false,
             increments: (0.0, 0.0),
             position2: false,
+            rod_clicks: 0,
+            vdgvert: 0.0,
+            rod_next: Duration::ZERO,
+            rod_pulses: [0; 3],
+            rod_last: None,
             blanked: false,
             next_display: Duration::ZERO,
         }
@@ -216,6 +239,44 @@ impl Lgc {
         true
     }
 
+    /// P68 (LANDJUNK) asked for by V37: the landing guidance ends and the engine is shut, the
+    /// attitude held with the 5° deadband, the landing point in N43; `false` (refused) without a
+    /// state vector.
+    pub(crate) fn start_p68(&mut self) -> bool {
+        let Some(state) = self.navigation.state_vector() else {
+            return false;
+        };
+        if self.burn.is_some() {
+            self.end_burn();
+        }
+        self.dap.set_deadband(WIDE_DEADBAND);
+        let (latitude, longitude) = coordinates(state.position);
+        self.guidance.latitude = latitude;
+        self.guidance.longitude = longitude;
+        self.guidance.altitude = norm(state.position) - norm(LANDING_SITE);
+        true
+    }
+
+    /// PRO at the flashing V06N43 of P68: the display is steady; `false` otherwise.
+    pub(crate) fn p68_proceed(&mut self) -> bool {
+        if self.program == 68 && self.display.flashing && self.display.noun.text() == "43" {
+            self.display.flashing = false;
+            return true;
+        }
+        false
+    }
+
+    /// V34 at the flashing V06N43 of P68: P00 (GOTOPOOH); `false` otherwise.
+    pub(crate) fn p68_terminate(&mut self) -> bool {
+        if self.program == 68 && self.display.flashing {
+            self.program = 0;
+            self.display.prog = Pair::number(0).unwrap_or(Pair::BLANK);
+            self.display.flashing = false;
+            return true;
+        }
+        false
+    }
+
     fn end_burn(&mut self) {
         self.burn = None;
         self.engine_off = true;
@@ -224,14 +285,14 @@ impl Lgc {
 
     /// One step of the burn: the countdown, the ignition and, on each navigation cycle
     /// (`cycled`), a guidance pass.
-    pub(crate) fn burn_step(&mut self, cycled: bool) -> BurnCommands {
+    pub(crate) fn burn_step(&mut self, cycled: bool, sensors: &Sensors) -> BurnCommands {
         let idle = BurnCommands {
             engine: Engine::NoCommand,
             thrust: 0.0,
             ullage: false,
             position2: false,
         };
-        if self.burn.is_some() && !matches!(self.program, 63..=65) {
+        if self.burn.is_some() && !matches!(self.program, 63..=66) {
             self.end_burn();
         }
         let Some(mut burn) = self.burn else {
@@ -256,8 +317,17 @@ impl Lgc {
                 burn.zoomed = true;
                 burn.thrust = FTP_COMMAND;
             }
-            if cycled {
-                self.guide(&mut burn);
+            burn.rod_clicks += sensors.crew.rod_clicks;
+            for (sum, p) in burn.rod_pulses.iter_mut().zip(sensors.imu.pipa) {
+                *sum += i64::from(p);
+            }
+            if cycled && burn.landing.phase != Phase::Rod {
+                let hold = sensors.crew.mode_control == ModeControl::AttitudeHold;
+                self.guide(&mut burn, hold);
+            }
+            if burn.landing.phase == Phase::Rod && now >= burn.rod_next {
+                self.rod_pass(&mut burn, now);
+                burn.rod_next = now + SECOND;
             }
             self.burn = Some(burn);
             return BurnCommands {
@@ -306,11 +376,19 @@ impl Lgc {
         }
     }
 
-    /// A guidance pass (from ZOOM) and the burn displays.
-    fn guide(&mut self, burn: &mut Burn) {
+    /// A guidance pass (from ZOOM) and the burn displays; R13 first, with the mode control at
+    /// ATT HOLD when `hold`.
+    fn guide(&mut self, burn: &mut Burn, hold: bool) {
         let Some(state) = self.navigation.state_vector() else {
             return;
         };
+        if burn.zoomed {
+            if hold && burn.rod_clicks != 0 {
+                self.start_p66(burn);
+                return;
+            }
+            burn.rod_clicks = 0;
+        }
         let attitude = self.navigation.body_to_stable();
         let xnb = [attitude[0][0], attitude[1][0], attitude[2][0]];
         let ynb = [attitude[0][1], attitude[1][1], attitude[2][1]];
@@ -368,6 +446,61 @@ impl Lgc {
             65 => self.request_display(6, 60),
             _ => self.request_display(6, 63),
         }
+    }
+
+    /// STARTP66: the commanded altitude rate is the current one; no steering, no redesignation.
+    fn start_p66(&mut self, burn: &mut Burn) {
+        burn.landing.phase = Phase::Rod;
+        burn.vdgvert = self.guidance.altitude_rate;
+        burn.redesignation = false;
+        burn.rod_next = self.clock;
+        burn.rod_pulses = [0; 3];
+        burn.rod_last = None;
+        self.dap.hold();
+        self.program = 66;
+        self.display.prog = Pair::number(66).unwrap_or(Pair::BLANK);
+        self.display.flashing = false;
+    }
+
+    /// A P66 pass (RODCOMP): the clicks move the command, the throttle follows the ROD law, V06N60.
+    fn rod_pass(&mut self, burn: &mut Burn, now: Duration) {
+        burn.vdgvert += f64::from(std::mem::take(&mut burn.rod_clicks)) * RODSCALE;
+        let (Some(state), Some(v)) = (
+            self.navigation.state_vector(),
+            self.navigation.velocity_now(now),
+        ) else {
+            return;
+        };
+        let dt = now.saturating_sub(state.epoch).as_secs_f64();
+        let r: [f64; 3] = std::array::from_fn(|i| state.position[i] + state.velocity[i] * dt);
+        let rn = norm(r);
+        let up = r.map(|c| c / rn);
+        let hdot = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+        let attitude = self.navigation.body_to_stable();
+        let cos = attitude[0][0] * up[0] + attitude[1][0] * up[1] + attitude[2][0] * up[2];
+        let pulses = std::mem::take(&mut burn.rod_pulses).map(|p| p as f64 * PULSE);
+        let measured = match burn.rod_last {
+            Some(last) if now > last => norm(pulses) / (now - last).as_secs_f64(),
+            _ => self.navigation.delta_v() / 2.0,
+        };
+        burn.rod_last = Some(now);
+        let mass = self.navigation.mass();
+        let afc = rod_acceleration(
+            burn.vdgvert,
+            hdot,
+            norm(lunar_gravity(r)),
+            cos,
+            measured,
+            mass,
+        );
+        burn.thrust = burn.landing.throttle.command(mass * afc);
+        let speed = norm(v);
+        let g = &mut self.guidance;
+        g.altitude = rn - norm(burn.landing.site);
+        g.altitude_rate = hdot;
+        g.speed = speed;
+        g.horizontal_velocity = (speed * speed - hdot * hdot).max(0.0).sqrt();
+        self.request_display(6, 60);
     }
 
     /// P64DISPS: V06N64 flashing until PRO permits redesignation, then steady; when TREDES is
@@ -474,6 +607,67 @@ mod tests {
         lgc.program = 65;
         lgc.step(STEP, &Sensors::default());
         assert!(lgc.burn.is_some());
+    }
+
+    #[test]
+    fn p68_confirms_the_landing() {
+        // Without a state vector: refused.
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V37E68E");
+        assert!(lgc.display().light(Light::OprErr) && lgc.program == 0);
+        // From P63: the burn ends, engine off, 5° deadband, V06N43 flashing.
+        let mut lgc = ready();
+        keys(&mut lgc, "V37E63E V37E68E");
+        assert_eq!(lgc.program, 68);
+        assert!(lgc.burn.is_none() && lgc.display().flashing);
+        assert_eq!(vn(&lgc), ("06".into(), "43".into()));
+        assert_eq!(lgc.dap.deadband(), WIDE_DEADBAND);
+        let c = lgc.step(STEP, &Sensors::default());
+        assert_eq!(c.engine, Engine::Off);
+        assert!(lgc.guidance.altitude > 10_000.0);
+        // PRO steadies it; PRO again is not for P68.
+        assert!(!lgc.burn_proceed() && lgc.p68_proceed());
+        assert!(!lgc.display().flashing && !lgc.p68_proceed() && !lgc.p68_terminate());
+        // V34 at the flashing display: P00.
+        let mut lgc = ready();
+        keys(&mut lgc, "V37E68E V34E");
+        assert_eq!((lgc.program, lgc.display().flashing), (0, false));
+        assert_eq!(lgc.display().prog, Pair::number(0).unwrap());
+    }
+
+    #[test]
+    fn p66_comes_from_att_hold_and_a_rod_click() {
+        use crate::simplified::landing::{Phase, RODSCALE};
+        let mut lgc = ready();
+        keys(&mut lgc, "V37E63E");
+        let mut burn = lgc.burn.unwrap();
+        burn.zoomed = true;
+        // A click in AUTO is dropped.
+        burn.rod_clicks = -1;
+        lgc.guide(&mut burn, false);
+        assert_eq!((burn.rod_clicks, lgc.program), (0, 63));
+        // ATT HOLD without a click: nothing.
+        lgc.guide(&mut burn, true);
+        assert_eq!(lgc.program, 63);
+        // ATT HOLD and a click: P66, the last pass's rate commanded, steering off.
+        lgc.guidance.altitude_rate = -1.0;
+        burn.rod_clicks = -1;
+        lgc.guide(&mut burn, true);
+        assert_eq!((lgc.program, burn.landing.phase), (66, Phase::Rod));
+        assert_eq!(burn.vdgvert, -1.0);
+        assert_eq!(lgc.dap.goal(), None);
+        // The P66 pass adds the click and shows V06N60.
+        lgc.rod_pass(&mut burn, lgc.clock);
+        assert_eq!(burn.vdgvert, -1.0 - RODSCALE);
+        assert_eq!(burn.rod_clicks, 0);
+        assert_eq!(vn(&lgc), ("06".into(), "60".into()));
+        assert!(burn.thrust > 0.0);
+        // A burn in P66 is kept; P66 cannot be selected.
+        lgc.burn = Some(burn);
+        lgc.step(STEP, &Sensors::default());
+        assert!(lgc.burn.is_some());
+        keys(&mut lgc, "V37E66E");
+        assert!(lgc.display().light(Light::OprErr));
     }
 
     #[test]

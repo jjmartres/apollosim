@@ -18,7 +18,9 @@
 //! drive lowers the acceleration on its axis: pitch on Q, roll on R ("POSITIVE ROTATION, NEGATIVE
 //! Q(R)ACCDOT").
 //!
-//! With the mode control switch at ATT HOLD the attitude at engagement is held; at AUTO, a
+//! With the mode control switch at ATT HOLD the attitude at engagement is held, and a hand-controller
+//! deflection turns it at the commanded rate of the flight software's linear/quadratic law, 20°/s
+//! at full deflection (RHCACTIV, STIKLOAD); at AUTO, a
 //! commanded thrust direction is reached by the shortest rotation at the maneuver rate (0.5, 2, 5
 //! or 10°/s [SRC-01 `ATTITUDE_MANEUVER_ROUTINE.agc`]), then turned about the thrust axis at the
 //! same rate to bring the window (+Z) toward a commanded window vector (FINDCDUW), if any; at OFF
@@ -28,15 +30,15 @@
 //! three-state filter on the gimbal-angle attitude that knows the commanded jet effect (the flight
 //! software's estimator is more elaborate); the switching law is a single curve (the flight
 //! software's TJETLAW has more zones); only the trim drive-time law is modelled (the full trim
-//! attitude-control law is not: the jets hold the attitude); no translation jets, hand-controller
-//! rate command (APS-36), jet failures or system selection; the 2°/s default maneuver rate is an
+//! attitude-control law is not: the jets hold the attitude); no translation jets, jet failures or
+//! system selection; the hand-controller rate command works in ATT HOLD only; the 2°/s default maneuver rate is an
 //! assumption. The autopilot steps with the computer's 20 ms step.
 
 use std::f64::consts::{FRAC_PI_4, PI};
 use std::time::Duration;
 
 use super::navigation::Matrix;
-use crate::io::{Jets, ModeControl, Sensors, Trim, TrimDrive};
+use crate::io::{Deflection, Jets, ModeControl, Sensors, Trim, TrimDrive};
 use crate::trig::{atan2, cos, sin};
 
 /// The autopilot cycle [SRC-01 `P-AXIS_RCS_AUTOPILOT.agc`].
@@ -115,6 +117,21 @@ pub fn uv_times(dq: f64, dr: f64, aq: f64, ar: f64) -> (f64, f64) {
     let q = dq / (2.0 * aq);
     let r = dr / (2.0 * ar);
     ((q + r) * 0.5, (r - q) * 0.5)
+}
+
+/// The maximum rate the hand controller commands, 20°/s at full deflection (normal scaling)
+/// [SRC-01 STIKLOAD].
+pub const RHC_MAX_RATE: f64 = 20.0 * DEG;
+/// LINRAT: the linear part of the hand-controller law, counts [SRC-01].
+const LINRAT: f64 = 46.0;
+
+/// The body rate commanded by a hand-controller deflection of `counts`, rad/s: the flight
+/// software's linear/quadratic law WC = A·(B + |D|)·D (RHCACTIV, 4|D| + 46 in its units), 20°/s
+/// at 42 counts.
+pub fn commanded_rate(counts: i32) -> f64 {
+    let d = f64::from(counts.clamp(-Deflection::FULL, Deflection::FULL));
+    let full = f64::from(Deflection::FULL);
+    RHC_MAX_RATE * (LINRAT + 4.0 * d.abs()) * d / ((LINRAT + 4.0 * full) * full)
 }
 
 /// The estimate of one axis.
@@ -355,7 +372,7 @@ impl Dap {
             self.cycle = 0;
         }
         if self.step == 0 {
-            self.run_cycle(mode, attitude, mass, delta_v);
+            self.run_cycle(mode, sensors.crew.rhc, attitude, mass, delta_v);
         }
         self.step = (self.step + 1) % STEPS_PER_CYCLE;
         (self.fire(), self.drive())
@@ -401,9 +418,17 @@ impl Dap {
         }
     }
 
-    fn run_cycle(&mut self, mode: ModeControl, attitude: &Matrix, mass: f64, delta_v: f64) {
+    fn run_cycle(
+        &mut self,
+        mode: ModeControl,
+        rhc: Deflection,
+        attitude: &Matrix,
+        mass: f64,
+        delta_v: f64,
+    ) {
         let t = DAP_CYCLE.as_secs_f64();
         let alpha = one_jet_accelerations(mass);
+
         // The target turns toward the commanded direction (AUTO only).
         let mut target_rate = [0.0; 3];
         if let (ModeControl::Auto, Some(goal)) = (mode, self.goal) {
@@ -445,6 +470,19 @@ impl Dap {
                     };
                     self.target = product(&rotation(x, turn), &self.target);
                     target_rate[0] += turn / t;
+                }
+            }
+        }
+        // ATT HOLD with the hand controller out of detent: the target turns at the commanded
+        // body rates (RHCACTIV), and is held where it is left.
+        if mode == ModeControl::AttitudeHold && rhc.out_of_detent() {
+            let rates = [rhc.roll, rhc.pitch, rhc.yaw].map(commanded_rate);
+            for (k, rate) in rates.into_iter().enumerate() {
+                if rate != 0.0 {
+                    let mut axis = [0.0; 3];
+                    axis[k] = 1.0;
+                    self.target = product(&self.target, &rotation(axis, rate * t));
+                    target_rate[k] += rate;
                 }
             }
         }
@@ -743,6 +781,55 @@ mod tests {
         assert_eq!(dap.target(), before);
         dap.hold();
         assert_eq!(dap.window(), None);
+    }
+
+    #[test]
+    fn the_hand_controller_turns_the_target_in_att_hold() {
+        // RHCACTIV: 20°/s at 42 counts, 0.5°/s per degree near detent (46/214 of linear).
+        assert!((commanded_rate(42) - RHC_MAX_RATE).abs() < 1e-15);
+        assert_eq!(commanded_rate(-42), -commanded_rate(42));
+        assert_eq!(commanded_rate(99), commanded_rate(42));
+        assert_eq!(commanded_rate(0), 0.0);
+        assert!((commanded_rate(1) - RHC_MAX_RATE * 50.0 / (214.0 * 42.0)).abs() < 1e-15);
+        let stick = |pitch: i32, mode: ModeControl| Sensors {
+            crew: Crew {
+                mode_control: mode,
+                rhc: Deflection {
+                    pitch,
+                    ..Deflection::default()
+                },
+                ..Crew::default()
+            },
+            ..Sensors::default()
+        };
+        // One second of full pitch: the target turns 20° about body Y.
+        let mut dap = Dap::default();
+        for _ in 0..50 {
+            dap.step(
+                &stick(42, ModeControl::AttitudeHold),
+                &IDENTITY,
+                15_000.0,
+                0.0,
+            );
+        }
+        let x = column(&dap.target(), 0);
+        let pitched = atan2(-x[2], x[0]);
+        assert!((pitched - 20.0 * DEG).abs() < 1e-9, "{}", pitched / DEG);
+        // Released: held.
+        let held = dap.target();
+        dap.step(
+            &stick(0, ModeControl::AttitudeHold),
+            &IDENTITY,
+            15_000.0,
+            0.0,
+        );
+        assert_eq!(dap.target(), held);
+        // In AUTO the stick is not read.
+        let mut dap = Dap::default();
+        for _ in 0..50 {
+            dap.step(&stick(42, ModeControl::Auto), &IDENTITY, 15_000.0, 0.0);
+        }
+        assert_eq!(dap.target(), IDENTITY);
     }
 
     #[test]

@@ -81,7 +81,7 @@ impl<M: Model> Simulation<M> {
         let before = self.state;
         self.state = rk4(&self.model, self.met.elapsed(), &before, STEP);
         self.met.step();
-        // The crew part stays neutral until the crew's controls are wired (APS-34 to APS-36).
+        // The crew part stays neutral until the crew's controls are bound to keys.
         self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
         let gravity = (self.model.gravity(&before), self.model.gravity(&self.state));
         self.sensors.imu = self.imu.measure(&before, &self.state, gravity, STEP);
@@ -394,6 +394,10 @@ mod tests {
         jets: u32,
         /// Hand-controller clicks for the next step only.
         clicks: apollosim_agc::io::Clicks,
+        /// Rate-of-descent clicks for the next step only.
+        rod: i32,
+        /// The hand-controller deflection, held.
+        rhc: apollosim_agc::io::Deflection,
     }
 
     impl Agc for Pilot {
@@ -407,6 +411,8 @@ mod tests {
             let mut s = *sensors;
             s.crew.mode_control = self.mode;
             s.crew.rhc_clicks = std::mem::take(&mut self.clicks);
+            s.crew.rod_clicks = std::mem::take(&mut self.rod);
+            s.crew.rhc = self.rhc;
             let mut c = self.lgc.step(dt, &s);
             if self.burn {
                 c.engine = Engine::On;
@@ -439,6 +445,8 @@ mod tests {
             burn: false,
             jets: 0,
             clicks: apollosim_agc::io::Clicks::default(),
+            rod: 0,
+            rhc: apollosim_agc::io::Deflection::default(),
         };
         (sim, pilot)
     }
@@ -597,6 +605,8 @@ mod tests {
             burn: false,
             jets: 0,
             clicks: apollosim_agc::io::Clicks::default(),
+            rod: 0,
+            rhc: apollosim_agc::io::Deflection::default(),
         };
         (sim, pilot)
     }
@@ -840,6 +850,149 @@ mod tests {
         assert!(r > c && r - c <= Duration::from_secs(22), "{c:?} {r:?}");
         assert_eq!(lpd_time, 0.0);
     }
+
+    #[test]
+    fn p66_lands_on_the_rod_switch_and_p68_confirms() {
+        // APS-36 SC-001 to SC-005: a ROD click in AUTO is dropped; ATT HOLD alone keeps P65; ATT
+        // HOLD and a DESCENT− click give P66; five DESCENT+ clicks; a pitch pulse there and back;
+        // three DESCENT− clicks down to the surface; V37E68E.
+        use apollosim_agc::io::ModeControl;
+        const FT: f64 = 0.3048;
+        let (mut sim, mut pilot) = pre_pdi();
+        press(&mut pilot.lgc, "V57E V37E63E");
+        let at = |t: Duration, from: Duration, s: f64| t == from + Duration::from_secs_f64(s);
+        let tilt = |sim: &Simulation<Lm>| {
+            let s = sim.state();
+            let up = s.position * (1.0 / s.position.norm());
+            let x = s.attitude.rotate(Vec3::new(1.0, 0.0, 0.0));
+            x.dot(up).clamp(-1.0, 1.0).acos().to_degrees()
+        };
+        let hdot = |sim: &Simulation<Lm>| {
+            let s = sim.state();
+            s.velocity.dot(s.position * (1.0 / s.position.norm()))
+        };
+        let mut p65 = None;
+        let mut p66: Option<Duration> = None;
+        let mut before = 0.0;
+        let mut upright = 0.0;
+        let mut checks = 0;
+        loop {
+            sim.step(&mut pilot);
+            let d = *pilot.lgc.display();
+            if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
+                press(&mut pilot.lgc, "P");
+            }
+            let t = pilot.lgc.clock;
+            let program = pilot.lgc.program;
+            if p65.is_none() && program == 65 {
+                p65 = Some(t);
+                // A click in AUTO: dropped at the next pass.
+                pilot.rod = -1;
+            }
+            let Some(low) = p65 else {
+                assert!(t < Duration::from_secs(1_400), "no P65");
+                continue;
+            };
+            if at(t, low, 3.0) {
+                pilot.mode = ModeControl::AttitudeHold;
+            }
+            if p66.is_none() {
+                // SC-005: neither the click in AUTO nor ATT HOLD alone selects P66.
+                if t < low + Duration::from_secs(7) {
+                    assert_eq!(program, 65, "{t:?}");
+                }
+                if at(t, low, 7.0) {
+                    pilot.rod = -1;
+                    before = hdot(&sim);
+                }
+                if program == 66 {
+                    // SC-001: within one pass, the entry rate minus 1 ft/s.
+                    assert!(t <= low + Duration::from_secs(9), "{t:?}");
+                    let vd = pilot.lgc.burn.unwrap().vdgvert;
+                    assert!((vd - (before - FT)).abs() < 0.1, "{vd} {before}");
+                    p66 = Some(t);
+                }
+                continue;
+            }
+            let entry = p66.unwrap();
+            let burn = pilot.lgc.burn;
+            let vd = burn.map_or(0.0, |b| b.vdgvert);
+            // SC-002: 10 s after each change the altitude rate follows the command.
+            for k in [10.0, 30.0, 70.0] {
+                if at(t, entry, k) {
+                    assert!((hdot(&sim) - vd).abs() < 0.3, "{} {vd} at {k}", hdot(&sim));
+                    checks += 1;
+                }
+            }
+            if at(t, entry, 20.0) {
+                before = vd;
+                pilot.rod = 5;
+            }
+            if at(t, entry, 22.0) {
+                assert_eq!(vd - before, 5.0 * FT);
+            }
+            // SC-003: a full pitch pulse for 1 s turns the LM 20°, held; then back.
+            if at(t, entry, 35.0) {
+                upright = tilt(&sim);
+                pilot.rhc.pitch = 42;
+            }
+            if at(t, entry, 36.0) || at(t, entry, 51.0) {
+                pilot.rhc.pitch = 0;
+            }
+            if at(t, entry, 45.0) {
+                let turned = tilt(&sim) - upright;
+                assert!((turned - 20.0).abs() < 2.0, "{turned}");
+                before = tilt(&sim);
+            }
+            if at(t, entry, 50.0) {
+                assert!((tilt(&sim) - before).abs() < 1.0, "{} {before}", tilt(&sim));
+                pilot.rhc.pitch = -42;
+            }
+            if at(t, entry, 60.0) {
+                pilot.rod = -3;
+            }
+            let s = *sim.state();
+            if s.position.norm() <= LANDING_SITE_RADIUS {
+                // SC-004: down slower than 1 m/s, on the command.
+                let rate = hdot(&sim);
+                assert!(rate < 0.0 && rate > -1.0, "{rate}");
+                assert!((rate - vd).abs() < 0.3, "{rate} {vd}");
+                assert_eq!(checks, 3);
+                break;
+            }
+            assert!(t < entry + Duration::from_secs(200), "no touchdown");
+        }
+        // SC-004: P68 confirms the landing.
+        press(&mut pilot.lgc, "V37E68E");
+        sim.step(&mut pilot);
+        let lgc = &pilot.lgc;
+        let d = *lgc.display();
+        assert_eq!(lgc.program, 68);
+        assert!(lgc.burn.is_none() && d.flashing);
+        assert_eq!(sim.commands().engine, apollosim_agc::io::Engine::Off);
+        assert_eq!((d.verb.text(), d.noun.text()), ("06".into(), "43".into()));
+        let g = lgc.guidance;
+        assert!((g.latitude - 0.71).abs() < 0.05, "{}", g.latitude);
+        assert!((g.longitude - 23.71).abs() < 0.05, "{}", g.longitude);
+        assert!(g.altitude.abs() < 0.1 * 1852.0, "{}", g.altitude);
+        press(&mut pilot.lgc, "P");
+        assert!(!pilot.lgc.display().flashing);
+        let s = *sim.state();
+        assert_eq!(
+            [s.position.x, s.position.y, s.position.z, s.velocity.x].map(f64::to_bits),
+            P68_LANDED,
+            "{:x?}",
+            [s.position.x, s.position.y, s.position.z, s.velocity.x].map(f64::to_bits)
+        );
+    }
+
+    /// The state at P68 of the P66 run.
+    const P68_LANDED: [u64; 4] = [
+        0x413a_7968_74d1_3fc4,
+        0x4038_b943_7079_6c53,
+        0xc08d_e506_6223_0658,
+        0xbfe6_5be9_3a41_a38f,
+    ];
 
     /// The state at the switch to P64 of the braking-phase run.
     const P63_HIGH_GATE: [u64; 4] = [

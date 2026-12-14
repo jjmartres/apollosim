@@ -89,6 +89,31 @@ pub struct Crew {
     pub rod_clicks: i32,
     /// Hand-controller minimum-impulse clicks over the step (channel 31 bits 1–6).
     pub rhc_clicks: Clicks,
+    /// Hand-controller deflection, as read by the RHC counters (P-, Q- and R-RHCCTR).
+    pub rhc: Deflection,
+}
+
+/// Hand-controller deflection counts per axis, ±42 at full deflection, 0 in detent: positive for
+/// a positive rate about the body axis (roll about X, pitch about Y, yaw about Z in the
+/// autopilot's P, Q, R).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Deflection {
+    /// About body X (P).
+    pub roll: i32,
+    /// About body Y (Q).
+    pub pitch: i32,
+    /// About body Z (R).
+    pub yaw: i32,
+}
+
+impl Deflection {
+    /// Full deflection, counts [SRC-01 STIKLOAD: "MAXIMUM COMMANDED RATE (AT 42 COUNTS)"].
+    pub const FULL: i32 = 42;
+
+    /// Whether the controller is out of detent.
+    pub fn out_of_detent(self) -> bool {
+        self != Deflection::default()
+    }
 }
 
 /// The mode control switch.
@@ -226,6 +251,12 @@ mod tests {
         assert_eq!(s.crew.mode_control, ModeControl::Off);
         assert_eq!(s.crew.rod_clicks, 0);
         assert_eq!(s.crew.rhc_clicks, Clicks::default());
+        assert!(!s.crew.rhc.out_of_detent());
+        let pitched = Deflection {
+            pitch: Deflection::FULL,
+            ..Deflection::default()
+        };
+        assert!(pitched.out_of_detent());
         let c = Commands::default();
         assert_eq!(c.engine, Engine::NoCommand);
         assert_eq!(c.thrust, 0.0);

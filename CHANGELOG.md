@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- P66 and P68 in the simplified computer (APS-36): ATT HOLD and a rate-of-descent click take
+  over from the automatic landing (R13); each click moves the commanded altitude rate by 1 ft/s
+  and the throttle follows it every second (RODCOMP); the hand controller commands attitude
+  rates in ATT HOLD (20°/s at full deflection); V37E68E confirms the landing with V06N43
+  (latitude, longitude, altitude). From the pre-PDI orbit, a P66 landing reaches the surface at
+  0.7 m/s.
+
 - P64 and P65 in the simplified computer (APS-35): the approach phase with the landing point
   designator (V06N64 with the redesignation time and LPD angle), landing site redesignation by
   hand-controller clicks after PRO, the window turned toward the site, the landing radar antenna
