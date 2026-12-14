@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Low-altitude effects (APS-55): the views cast the LM's shadow (`TerrainView::shadow`), from its
+  outer shape (`apollosim_sim::shape`: two stages, four legs, four footpads, dimensions from the
+  Grumman structures study guide), where the Sun puts it: downrange, 10.9° below the horizontal,
+  in the commander's window in the final descent. Below 100 ft, `TerrainView::dust` veils the
+  ground with a sheet of dust moving radially outward, denser lower down and with more thrust, the
+  ground still visible through it (mission report). 1.5 ms for the 100×36 window.
+
 - Sky, Earth and lighting (APS-54): `apollosim_sim::sky` ports the flown computer's ephemeris
   (LSPOS), lunar orientation (MOONMX) and 37-star catalogue to give the Sun, the Earth and the stars
   at the landing site for any mission time: at touchdown the Sun stands 10.9° high in the east and

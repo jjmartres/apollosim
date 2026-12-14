@@ -92,6 +92,8 @@ pub struct CommanderWindow<'a> {
     site: Option<Vec3>,
     sky: Option<Sky>,
     stars: &'a [Vec3],
+    shadow: bool,
+    dust: Option<(f64, f64)>,
 }
 
 impl<'a> CommanderWindow<'a> {
@@ -113,7 +115,21 @@ impl<'a> CommanderWindow<'a> {
             site: None,
             sky: None,
             stars: &[],
+            shadow: false,
+            dust: None,
         }
+    }
+
+    /// Casts the LM's shadow (see [`TerrainView::shadow`]).
+    pub fn shadow(mut self) -> Self {
+        self.shadow = true;
+        self
+    }
+
+    /// Raises the descent engine's dust (see [`TerrainView::dust`]).
+    pub fn dust(mut self, thrust: f64, time: f64) -> Self {
+        self.dust = Some((thrust, time));
+        self
     }
 
     /// Adds the sky: the Earth of `sky` and the `stars` (unit vectors, simulation frame), seen
@@ -202,6 +218,12 @@ impl<'a> CommanderWindow<'a> {
         .fov(fov);
         if let Some(sky) = self.sky {
             view = view.sky(sky, self.stars);
+        }
+        if self.shadow {
+            view = view.shadow();
+        }
+        if let Some((thrust, time)) = self.dust {
+            view = view.dust(thrust, time);
         }
         view.paint_through(pixels, Some(&inside));
         // The cabin around the window.
@@ -495,5 +517,37 @@ mod tests {
             .sky(sky(TOUCHDOWN), &catalogue);
         let (_, pixels) = render(&view);
         assert!(count(&pixels) > 0);
+    }
+
+    #[test]
+    fn the_shadow_lies_downrange_in_the_window() {
+        // P66: upright 20 m over the site, the window facing downrange.
+        let position = Vec3::new(LANDING_SITE_RADIUS + 20.0, 0.0, 0.0);
+        let terrain = Terrain::new(0x0A11_0011);
+        let theme = Theme::default();
+        let away = -sun();
+        assert!(through_window(away));
+        let base = CommanderWindow::new(&theme, &terrain, position, Quat::IDENTITY, sun());
+        let (_, lit) = render(&base);
+        let (_, dark) = render(&base.shadow());
+        let camera = CommanderWindow::camera(usize::from(W), usize::from(H) * 2);
+        let (x, y) = camera.project(away).unwrap();
+        let (px, py) = (2 * x as usize, 2 * y as usize);
+        let brightness = |p: &Pixels| {
+            p.get(px, py)
+                .unwrap()
+                .iter()
+                .map(|&v| u32::from(v))
+                .sum::<u32>()
+        };
+        assert!(
+            brightness(&dark) < brightness(&lit),
+            "{:?} {:?}",
+            dark.get(px, py),
+            lit.get(px, py)
+        );
+        // And the dust veils the window too.
+        let (_, dusty) = render(&base.dust(1.0, 0.0));
+        assert_ne!(dusty, lit);
     }
 }

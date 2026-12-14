@@ -114,7 +114,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   <https://apollojournals.org/alsj/main.html>.
 - **Rights**: site terms — "Copyright © 1995-2025 by Eric M. Jones. All rights reserved." for the
   journal; the underlying NASA transcripts are U.S. government work.
-- **Usage**: the descent timeline (events and times), call-outs, crew technique, what the crew saw.
+- **Usage**: the descent timeline (events and times), call-outs, crew technique, what the crew saw
+  (the LM's shadow from about 260 ft, the ground seen through the blowing dust).
 - **Epics**: APS-30, APS-50, APS-60, APS-70.
 
 #### SRC-07 · Apollo Flight Journal — Apollo 11
@@ -138,7 +139,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   edition <https://apollojournals.org/alsj/a11/a11MIssionReport_1971015566.pdf>.
 - **Rights**: public use permitted (U.S. government work), per NTRS.
 - **Usage**: actual flight values to calibrate against (times, propellant, landing point, alarm
-  times), validation of the descent scenario.
+  times), validation of the descent scenario; the blowing dust from 100 ft (§4.10), a sheet moving
+  radially outward (§11.2.1).
 - **Epics**: APS-30, APS-40, APS-50, APS-60, APS-70.
 
 #### SRC-09 · Apollo 11 Final Flight Plan
@@ -278,7 +280,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   document library).
 - **Rights**: unknown (contractor training material for NASA, hosted by the Virtual AGC project).
 - **Usage**: the commander's window outline (figure 25: +10° to −65° elevation, 13° right to 82°
-  left), two triangular windows of about 2 sq ft each.
+  left), two triangular windows of about 2 sq ft each; the LM's overall dimensions for its shadow
+  (figure 1: 22 ft 11 in tall, 14 ft 1 in wide with the tankage).
 - **Epics**: APS-50.
 
 ### Guidance, trajectory and landing point designator
@@ -293,8 +296,9 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Rights**: NASA Technical Note (U.S. government work); NTRS record not checked.
 - **Usage**: footpad tread radius (167.57 in), 5.6 ft probes on all legs but the forward one, the
   final 10-7-4 touchdown-velocity envelope, 12° effective slope and 24 in surface relief, 3σ
-  touchdown attitudes and rates (figure 12), 19 in skirt clearance, 1.35 ultimate safety factor.
-- **Epics**: APS-40, APS-70.
+  touchdown attitudes and rates (figure 12), 19 in skirt clearance, 1.35 ultimate safety factor,
+  37 in footpads (for the shadow).
+- **Epics**: APS-40, APS-50, APS-70.
 
 #### SRC-18 · Apollo Lunar-Descent Guidance (R-695)
 
@@ -378,7 +382,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-20 DSKY | SRC-05, SRC-01, SRC-04, SRC-10, SRC-11, SRC-23 | Verbs/nouns/programs from SRC-05 first. |
 | APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-26, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
 | APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-27, SRC-28, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
-| APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-29, SRC-06, SRC-08, SRC-10, SRC-01, SRC-26 | LPD reticle geometry from SRC-18. |
+| APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-29, SRC-06, SRC-08, SRC-10, SRC-01, SRC-26, SRC-28 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |
 | APS-80 AGC emulation (Luminary099) | SRC-01, SRC-03, SRC-04, SRC-05 | Core-rope image provenance decided in APS-81. |
@@ -395,6 +399,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | State vector and initial conditions at PDI (position, velocity, attitude) | Start of the descent scenario | APS-70 | SRC-08, SRC-21, SRC-22 |
 | Descent telemetry time histories (altitude, velocity, throttle, attitude) | Calibration and golden tests of the descent | APS-30, APS-40, APS-70 | SRC-08 and SRC-21 plots; `a11/A11TrajectoryAnalysis.pdf` on the ALSJ, not yet reviewed |
 | Descent engine nozzle exit below the gimbal pivot | Footpad and probe heights, hence the LUNAR CONTACT altitude | APS-40 | 1.5 m placeholder plus the 19 in skirt clearance of SRC-28 |
+| Blowing-dust density, reach and streak motion; LM stage proportions | Exact obscuration and shadow outline near the ground | APS-50 | Onset (100 ft) and behaviour from SRC-08/SRC-06; opacity, reach, streaks and the stage split are placeholders |
 | Moon's physical libration (pad-loaded 504LM) | Sky directions to a few hundredths of a degree | APS-50 | Left out; the Sun, Earth and stars come from SRC-01 LSPOS and MOONMX |
 | LPD reticle etching (graduation spacing, labels, the second reticle) | Exact LPD overlay | APS-50 | SRC-18 (two reticles 2.5 cm apart, 65° lower edge); window outline from SRC-29; 5° graduations a placeholder |
 | CSM documentation (handbooks, Colossus GSOP) | Command module phases | APS-100 | Out of scope for v1.0; inventory when APS-100 is planned |
