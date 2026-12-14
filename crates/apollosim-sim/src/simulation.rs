@@ -5,7 +5,7 @@
 //! one [`STEP`], integrates the vehicle over that step and steps the guidance computer by the same
 //! step: no subsystem keeps a clock of its own.
 //!
-//! The simulation also holds the terrain and the landing radar: each step the radar reads the new
+//! The simulation also holds the terrain, the landing radar and the IMU: each step they read the new
 //! state, and its reading goes to the computer with the rest of the sensor data.
 
 use apollosim_agc::{
@@ -17,6 +17,7 @@ use crate::{
     attitude::RigidBody,
     dps::Dps,
     dynamics::{Coast, Model, rk4},
+    imu::Imu,
     moon::Gravity,
     radar::LandingRadar,
     rcs::Rcs,
@@ -43,6 +44,7 @@ pub struct Simulation<M: Model = Coast> {
     commands: Commands,
     terrain: Terrain,
     radar: LandingRadar,
+    imu: Imu,
     sensors: Sensors,
 }
 
@@ -64,21 +66,25 @@ impl<M: Model> Simulation<M> {
             commands: Commands::default(),
             terrain: Terrain::new(seed),
             radar: LandingRadar::new(seed),
+            imu: Imu::default(),
             sensors: Sensors::default(),
         }
     }
 
     /// Advances everything by one [`STEP`]: the model and the radar antenna take the computer's
     /// latest commands ([`Model::advance`]), the vehicle is integrated from the current MET, the
-    /// MET moves on, the radar reads the new state, then the computer is stepped by the same step
+    /// MET moves on, the radar and the IMU read the new state, then the computer is stepped by the same step
     /// with that sensor data. Its commands are kept for the next step.
     pub fn step<A: Agc + ?Sized>(&mut self, agc: &mut A) {
         self.model.advance(STEP, &self.state, &self.commands);
         self.radar.advance(STEP, self.commands.radar_position2);
-        self.state = rk4(&self.model, self.met.elapsed(), &self.state, STEP);
+        let before = self.state;
+        self.state = rk4(&self.model, self.met.elapsed(), &before, STEP);
         self.met.step();
-        // The IMU and crew parts stay neutral until their models exist (APS-34).
+        // The crew part stays neutral until the crew's controls are wired (APS-34 to APS-36).
         self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
+        let gravity = (self.model.gravity(&before), self.model.gravity(&self.state));
+        self.sensors.imu = self.imu.measure(&before, &self.state, gravity, STEP);
         self.commands = agc.step(STEP, &self.sensors);
     }
 
@@ -125,6 +131,11 @@ impl<M: Model> Simulation<M> {
     /// The landing radar.
     pub fn radar(&self) -> &LandingRadar {
         &self.radar
+    }
+
+    /// The inertial measurement unit.
+    pub fn imu(&self) -> &Imu {
+        &self.imu
     }
 }
 
@@ -222,6 +233,69 @@ mod tests {
         let gauges = sim.model().inner().inner().1.quantities(&end);
         assert!(gauges[0] < 100.0 && gauges[1] < 100.0, "{gauges:?}");
         assert!(sim.model().inner().inner().1.firing().fires(15));
+        // APS-108: the outer gimbal follows the roll, and the force-free jets give no pulses.
+        let imu = sim.sensors().imu;
+        assert_eq!(imu.cdu, crate::imu::gimbal_angles(end.attitude));
+        assert!(imu.cdu.outer > 0.0, "{imu:?}");
+        assert_eq!((imu.cdu.inner, imu.cdu.middle), (0.0, 0.0));
+        assert_eq!(imu.pipa, [0; 3]);
+        assert_eq!(
+            imu.cdu.outer.to_bits(),
+            LM_OUTER_GIMBAL,
+            "{:x}",
+            imu.cdu.outer.to_bits()
+        );
+    }
+
+    /// The outer gimbal angle at the end of the LM run (APS-108).
+    const LM_OUTER_GIMBAL: u64 = 0x3ff1_728f_31e7_b42e;
+
+    /// A computer holding the descent engine on at 40%.
+    struct Burner(Display);
+
+    impl Agc for Burner {
+        fn key(&mut self, _input: Input) {}
+        fn display(&self) -> &Display {
+            &self.0
+        }
+        fn step(&mut self, _dt: Duration, _sensors: &Sensors) -> Commands {
+            Commands {
+                engine: Engine::On,
+                thrust: 0.4,
+                ..Commands::default()
+            }
+        }
+    }
+
+    #[test]
+    fn the_computer_counts_the_descent_engine_thrust() {
+        // APS-108 US3 scenario 1: 20 s of burn in orbit; pulses sum to the thrust's velocity gain.
+        // Without the rigid body, the engine's torque does not turn the vehicle off +X.
+        let (lm, _) = lm_run(0);
+        let mut sim = Simulation::new(*lm.state(), Gravity::new(Dps::default()), DEFAULT_SEED);
+        let mut agc = Burner(Display::default());
+        let mut pulses = [0_i64; 3];
+        let mut gained = 0.0;
+        for _ in 0..1_000 {
+            let mass = sim.state().masses.total();
+            sim.step(&mut agc);
+            gained += sim.model().inner().thrust() / mass * STEP.as_secs_f64();
+            for (p, n) in pulses.iter_mut().zip(sim.sensors().imu.pipa) {
+                *p += i64::from(n);
+            }
+        }
+        let counted = pulses[0] as f64 * crate::imu::PULSE;
+        assert!(gained > 10.0, "{gained}");
+        assert!(
+            (counted / gained - 1.0).abs() < 0.01,
+            "{counted} vs {gained}"
+        );
+        // The gimbal tilts the thrust a little toward the centre of gravity.
+        let side = pulses[0] / 50;
+        assert!(
+            pulses[1].abs() < side && pulses[2].abs() < side,
+            "{pulses:?}"
+        );
     }
 
     /// The exact state after 5 s of the LM run. A change means the arithmetic is no longer
@@ -473,5 +547,8 @@ mod tests {
         }
         assert!(agc.radar.iter().all(|r| !r.range_good && !r.velocity_good));
         assert_eq!(sim.sensors().radar.altitude, 0.0);
+        // APS-108: aligned and still, the IMU reads nothing.
+        assert_eq!(sim.sensors().imu, apollosim_agc::io::Imu::default());
+        assert_eq!(*sim.imu(), crate::imu::Imu::default());
     }
 }

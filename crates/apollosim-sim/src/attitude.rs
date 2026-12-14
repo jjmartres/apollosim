@@ -107,6 +107,10 @@ impl<M: Model> Model for RigidBody<M> {
     fn advance(&mut self, dt: Duration, state: &State, commands: &Commands) {
         self.inner.advance(dt, state, commands);
     }
+
+    fn gravity(&self, state: &State) -> Vec3 {
+        self.inner.gravity(state)
+    }
 }
 
 #[cfg(test)]
@@ -306,5 +310,12 @@ mod tests {
             Derivative::default()
         );
         assert_eq!(*body.inner(), Coast);
+        // Gravity passes through the wrapper.
+        let lm = RigidBody::new(crate::moon::Gravity::new(Coast));
+        let above = State {
+            position: Vec3::new(2.0e6, 0.0, 0.0),
+            ..State::default()
+        };
+        assert_eq!(lm.gravity(&above), crate::moon::gravity(above.position));
     }
 }

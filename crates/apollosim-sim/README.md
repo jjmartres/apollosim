@@ -48,12 +48,18 @@ It holds:
   velocity on the antenna axes, with noise; antenna positions 1 and 2 as loaded in LM-5's computer,
   5 s of travel between them; data good within 44,000 ft (range) and 28,000 ft (velocity, lost at
   zero Doppler); low scale below 2,500 ft.
+- **Inertial measurement unit** (`imu`): a perfect IMU whose stable member is aligned with the
+  simulation frame (the landing REFSMMAT). The gimbal angles follow the attitude in the flight
+  software's order (inner about Y, middle about Z, outer about X), rounded to CDU counts of
+  2⁻¹⁵ revolution; the PIPAs count the velocity change from every force but gravity in 1 cm/s
+  pulses, the fraction carried. Force models tell the gravity they apply (`Model::gravity`) so the
+  accelerometers can leave it out.
 - **Random numbers** (`rng`): xoshiro256**, seeded through SplitMix64; independent streams per
   subsystem; approximately normal draws by sums of uniforms.
 - **The simulation** (`simulation`): owns the mission elapsed time (MET), the state, the generator,
-  the model, the terrain and the radar. `Simulation::step` integrates the vehicle, advances the MET,
-  reads the radar and steps the guidance computer (through the `Agc` trait) with that sensor data,
-  by the same 20 ms: the MET is the only clock of a run.
+  the model, the terrain, the radar and the IMU. `Simulation::step` integrates the vehicle,
+  advances the MET, reads the radar and the IMU and steps the guidance computer (through the `Agc`
+  trait) with that sensor data, by the same 20 ms: the MET is the only clock of a run.
 
 ## Determinism
 

@@ -71,6 +71,10 @@ impl<M: Model> Model for Gravity<M> {
     fn advance(&mut self, dt: Duration, state: &State, commands: &Commands) {
         self.inner.advance(dt, state, commands);
     }
+
+    fn gravity(&self, state: &State) -> Vec3 {
+        self.inner.gravity(state) + gravity(state.position)
+    }
 }
 
 #[cfg(test)]
@@ -152,6 +156,9 @@ mod tests {
         let g = gravity(state.position);
         assert!((both.acceleration - (alone.acceleration + g)).norm() < 1e-12);
         assert_eq!(both.flow, alone.flow);
+        // The wrapper says which gravity it applies; the engine applies none.
+        assert_eq!(model.gravity(&state), g);
+        assert_eq!(model.inner().gravity(&state), Vec3::ZERO);
         model.inner_mut().set_auto_trim(false);
         assert!(!model.inner().auto_trim());
     }

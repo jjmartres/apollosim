@@ -15,6 +15,7 @@
 //! - [`moon`]: the frame and the Moon's central gravity, added to any force model;
 //! - [`terrain`]: the seeded crater field around the landing site;
 //! - [`radar`]: the landing radar, its antenna and its readings;
+//! - [`imu`]: the inertial measurement unit, its gimbal angles and accelerometer pulses;
 //! - [`rng`]: the seedable random generator;
 //! - [`simulation`]: the mission elapsed time, the state, the generator and the model, advanced
 //!   together, and the guidance computer stepped by the same clock;
@@ -24,6 +25,7 @@
 pub mod attitude;
 pub mod dps;
 pub mod dynamics;
+pub mod imu;
 pub mod math;
 pub mod moon;
 pub mod radar;

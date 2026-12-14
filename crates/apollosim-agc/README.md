@@ -37,6 +37,12 @@ Reference (`reference`):
   and unit.
 - The application's cheat sheet is drawn from it.
 
+Deterministic trigonometry (`trig`):
+- `atan`, `atan2` and `asin` built only from exactly rounded operations (the Cephes rational
+  approximation), so they give the same bits on every platform, unlike the platform's libm.
+- The simulation uses them for the IMU gimbal angles; the computer will use them for its own
+  navigation (APS-109).
+
 I/O types (`io`):
 - `Sensors`:
   - IMU gimbal angles and accelerometer (PIPA) pulses;

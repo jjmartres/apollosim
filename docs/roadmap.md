@@ -32,8 +32,8 @@ on its own branch, and governed by the project constitution (APS-2).
 | [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 32 |
 | [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 29 |
 | [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
-| [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 42 |
-| [APS-40](#aps-40--epic-lm-flight-dynamics) | LM flight dynamics | v0.2 | 34 |
+| [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 52 |
+| [APS-40](#aps-40--epic-lm-flight-dynamics) | LM flight dynamics | v0.2 | 37 |
 | [APS-50](#aps-50--epic-out-the-window-view) | Out-the-window view | v0.2 | 29 |
 | [APS-60](#aps-60--epic-flight-instruments) | Flight instruments | v0.2 | 21 |
 | [APS-70](#aps-70--epic-powered-descent-scenario) | Powered descent scenario | v0.3 | 26 |
@@ -656,7 +656,7 @@ the flight software, so that procedures from the flight plan work.
 | Priority | High |
 | Story points | 8 |
 | Labels | `agc`, `guidance` |
-| Depends on | APS-33, APS-42 |
+| Depends on | APS-33, APS-42, APS-44, APS-109, APS-110 |
 
 **User story:** As a commander, I want P63 to fly the braking phase
 automatically from PDI, so that I reach high gate on a correct trajectory.
@@ -670,6 +670,53 @@ automatically from PDI, so that I reach high gate on a correct trajectory.
 - Landing radar data are incorporated after V57; N68 shows range, time to go and
   velocity.
 - Automatic transition to P64 at high gate.
+
+### APS-109 · [Story] LGC navigation: IMU readings and state vector
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `agc`, `navigation` |
+| Depends on | APS-32, APS-108 |
+
+> Keys are sequential: the APS-30 block (APS-31…APS-36) has no free key left before APS-40, so
+> this prerequisite of P63, split out of APS-34, takes the next free key.
+
+**User story:** As the guidance computer, I want to know my attitude and to keep my state vector
+from the IMU, so that the landing programs can guide.
+
+**Acceptance criteria**
+
+- The computer reads the CDU angles into its body-to-stable-member transformation and the PIPA
+  counts into velocity increments, as SERVICER does every 2 seconds (average-G integration with
+  the lunar gravity model).
+- A state vector (position, velocity, time) can be loaded, as by an uplink, and is propagated.
+- Elementary functions are deterministic (same bits on every platform).
+
+### APS-110 · [Story] LGC digital autopilot
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-30 |
+| Priority | High |
+| Story points | 5 |
+| Labels | `agc`, `dap` |
+| Depends on | APS-43, APS-109 |
+
+> Keys are sequential: split out of APS-34 like APS-109.
+
+**User story:** As the guidance computer, I want an attitude autopilot that fires the RCS jets and
+trims the descent engine, so that the landing programs can point the thrust.
+
+**Acceptance criteria**
+
+- Attitude hold and automatic attitude maneuvers to a commanded thrust direction, with rate
+  limits, firing the jet groups of the flight software (P, U, V axes) through channels 5 and 6.
+- The descent engine gimbal trim keeps the thrust through the centre of gravity (replacing the
+  simulation's stand-in).
+- Rate command from the hand controller is left to APS-36.
 
 ### APS-35 · [Story] P64 approach and Landing Point Designator redesignation
 
@@ -822,6 +869,30 @@ I can improve.
 - Probe contact lights LUNAR CONTACT; touchdown is evaluated on vertical and
   horizontal velocity, attitude, slope and boulders.
 - Outcomes: nominal, hard landing, tip-over, crash, abort, fuel exhausted.
+
+### APS-108 · [Story] Inertial measurement unit model
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-40 |
+| Priority | High |
+| Story points | 3 |
+| Labels | `sim`, `imu` |
+| Depends on | APS-41, APS-44 |
+
+> Keys are sequential: the APS-40 block (APS-41…APS-45) has no free key left before APS-50, so
+> this prerequisite of P63 takes the next free key.
+
+**User story:** As the guidance computer, I want gimbal angles and accelerometer pulses from the
+IMU, so that I can navigate like the real one.
+
+**Acceptance criteria**
+
+- The CDU angles (outer, inner, middle) follow the vehicle attitude relative to the stable member,
+  in the flight software's gimbal order, at the CDU resolution.
+- The PIPAs count the velocity change from non-gravitational forces in 1 cm/s pulses, remainders
+  carried.
+- The simulation fills the IMU sensor data every step; runs stay bit-identical.
 
 ---
 
