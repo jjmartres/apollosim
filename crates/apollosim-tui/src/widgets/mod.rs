@@ -12,6 +12,7 @@
 //! | [`HalfBlocks`] | Canvas of two square pixels per cell |
 //! | [`Pixels`] | Raster drawn as half-block pixels, 2×2 samples a pixel |
 //! | [`TerrainView`] | The lunar surface seen from the LM, into a [`Pixels`] raster |
+//! | [`CommanderWindow`] | The commander's forward window: terrain, cabin, LPD scale, site marker |
 //! | [`Gauge`] | Labelled bar with a percentage |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
@@ -61,6 +62,7 @@ mod register;
 mod tape;
 mod terrain_view;
 mod timeline;
+pub mod window;
 
 pub use canvas::{HalfBlocks, Pixels};
 pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};
@@ -73,8 +75,9 @@ pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use reference::ReferencePanel;
 pub use register::Register;
 pub use tape::Tape;
-pub use terrain_view::{FIELD_OF_VIEW, TerrainView};
+pub use terrain_view::{Camera, FIELD_OF_VIEW, TerrainView, direction};
 pub use timeline::{Entry, Timeline};
+pub use window::CommanderWindow;
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 

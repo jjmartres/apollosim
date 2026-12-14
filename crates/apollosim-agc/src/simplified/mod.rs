@@ -29,7 +29,7 @@ pub use executive::{CORE_SETS, CycleSteal, Executive, VAC_AREAS, WAITLIST, Workl
 pub use landing::{
     APPROACH, BRAKING, FTP_COMMAND, HIGHCRIT, HIGHESTF, Ignition, LANDING_SITE, LEADTIME, LOWCRIT,
     Landing, MIN_THROTTLE, Phase, RATED_THRUST, Targets, Throttle, ZOOMTIME, acceleration, frame,
-    ignition, thrust_acceleration, time_to_go,
+    ignition, lpd_angle, thrust_acceleration, time_to_go,
 };
 pub use navigation::{
     CYCLE, DPS_EXHAUST_VELOCITY, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable,

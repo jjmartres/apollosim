@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- LPD reticle and window geometry (APS-53): `CommanderWindow` shows the terrain through the
+  commander's forward window as seen from his design eye (outline from the Grumman LM structures
+  study guide, figure 25), the cabin around it, the landing point designator scale in degrees
+  below the body Z axis (the angle N64 shows, R-695) and the designated site, which sits on the
+  scale at the computer's LPD angle; 1.4 ms for the 100×36 window. `Camera` and
+  `TerrainView::aim` share one projection; the simplified computer exports `lpd_angle`.
+
 - Procedural lunar terrain in perspective (APS-52): `TerrainView` renders the surface seen from
   the LM into the half-block raster, one ray per pixel against the landing-site sphere (the horizon
   dips with altitude), craters lit by the Sun 11.1° high in the east, small craters and boulders

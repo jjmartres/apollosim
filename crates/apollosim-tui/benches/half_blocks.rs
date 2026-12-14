@@ -1,7 +1,8 @@
 //! The out-the-window view's budget: a 100×36-cell window rendered with half-block pixels in less
 //! than 8 ms (APS-51), through the function painter ([`HalfBlocks`]) and through the raster
 //! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
-//! APS-52) at the P64 approach and low over West crater.
+//! APS-52) at the P64 approach and low over West crater, and the commander's window around it
+//! (APS-53).
 
 use std::hint::black_box;
 
@@ -12,7 +13,7 @@ use apollosim_sim::{
 };
 use apollosim_tui::{
     theme::Theme,
-    widgets::{HalfBlocks, Pixels, TerrainView},
+    widgets::{CommanderWindow, HalfBlocks, Pixels, TerrainView},
 };
 use criterion::{Criterion, criterion_group, criterion_main};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
@@ -89,5 +90,22 @@ fn terrain(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, window, terrain);
+fn commander_window(c: &mut Criterion) {
+    let theme = Theme::default();
+    let terrain = Terrain::new(0x0A11_0011);
+    let mut buf = Buffer::empty(WINDOW);
+    let mut pixels = Pixels::new();
+    // P64: 2 km up, 5 km uprange, pitched back 30°, the site marked.
+    let position = Vec3::new(LANDING_SITE_RADIUS + 2_000.0, 0.0, -5_000.0);
+    let view = CommanderWindow::new(&theme, &terrain, position, pitch(0.52), sun())
+        .site(Vec3::new(LANDING_SITE_RADIUS, 0.0, 0.0));
+    c.bench_function("commander_window_100x36", |b| {
+        b.iter(|| {
+            view.render(WINDOW, &mut buf, &mut pixels);
+            black_box(&buf);
+        });
+    });
+}
+
+criterion_group!(benches, window, terrain, commander_window);
 criterion_main!(benches);

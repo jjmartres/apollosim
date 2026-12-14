@@ -980,6 +980,10 @@ angle shown on the DSKY, so that I can see where the computer is taking me.
 - The landing site marker sits at the LPD angle shown in N64, within one
   graduation.
 
+**Notes:** the window outline comes from SRC-29 (figure 25); the graduations every 5° are a
+placeholder until the reticle's etching is documented. `CommanderWindow` joins the cockpit with
+the descent scenario (APS-72).
+
 ### APS-54 · [Story] Sky, Earth and lighting
 
 | Field | Value |
