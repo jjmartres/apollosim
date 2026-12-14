@@ -108,6 +108,8 @@ pub enum Format {
     MinSec,
     /// Two integers in D1D2 and D4D5, D3 blank.
     TwoInt,
+    /// Degrees to the hundredth: XXX.XX (DPDEG).
+    Degrees,
 }
 
 impl Format {
@@ -120,6 +122,7 @@ impl Format {
             Format::Minutes => "000XX",
             Format::Centiseconds => "0XX.XX",
             Format::Vel3 | Format::Pos7 => "XXXX.X",
+            Format::Degrees => "XXX.XX",
             Format::MinSec | Format::TwoInt => "XX XX",
         }
     }
@@ -136,6 +139,7 @@ impl Format {
             Format::Pos7 => "nmi",
             Format::MinSec => "min s",
             Format::TwoInt => "pair",
+            Format::Degrees => "deg",
         }
     }
 }

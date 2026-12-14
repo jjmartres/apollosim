@@ -6,7 +6,8 @@
 //! once a state vector is loaded (APS-109, [`Navigation`]); its digital autopilot ([`Dap`],
 //! APS-110) holds or turns the attitude and trims the descent engine. P63 ([`Burn`], APS-34) flies
 //! the braking phase from ignition to high gate, P64 the approach with landing point
-//! redesignation and P65 velocity nulling at low gate (APS-35); P66 comes with APS-36.
+//! redesignation and P65 velocity nulling at low gate (APS-35), P66 the rate of descent on the
+//! crew's ROD switch and P68 the landing confirmation (APS-36).
 //! [`Lgc::apollo11_alarms`] carries the landing programs' workload so that the Apollo 11 1202 alarm
 //! can be re-lived.
 
@@ -70,6 +71,10 @@ pub struct Guidance {
     pub crossrange: f64,
     /// The velocity gained since ignition, m/s (N62 R3, DVTOTAL).
     pub delta_v_total: f64,
+    /// Latitude of the LM, degrees (N43 R1, LAT).
+    pub latitude: f64,
+    /// Longitude of the LM, degrees (N43 R2, LONG).
+    pub longitude: f64,
 }
 
 /// The simplified Lunar Guidance Computer.
@@ -182,7 +187,7 @@ impl Agc for Lgc {
             sensors.crew.rhc_clicks,
             sensors.crew.mode_control == ModeControl::Auto,
         );
-        let burn = self.burn_step(cycled);
+        let burn = self.burn_step(cycled, sensors);
         let (mut jets, trim) = self.dap.step(
             sensors,
             &self.navigation.body_to_stable(),
@@ -246,9 +251,9 @@ mod tests {
             ]
         );
         let nouns: Vec<u8> = r.nouns.iter().map(|n| n.number).collect();
-        assert_eq!(nouns, [9, 36, 60, 61, 62, 63, 64, 68]);
+        assert_eq!(nouns, [9, 36, 43, 60, 61, 62, 63, 64, 68]);
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
-        assert_eq!(programs, [0, 63, 64, 65]);
+        assert_eq!(programs, [0, 63, 64, 65, 66, 68]);
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
         assert!(r.programs.iter().all(|p| !p.name.is_empty()));
         for n in r.nouns {

@@ -38,6 +38,18 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: true,
     },
+    // 43: DPDEG, DPDEG, POS7 (P68).
+    Noun {
+        number: 43,
+        name: "LATITUDE, LONGITUDE, ALTITUDE",
+        components: [
+            c("LATITUDE", Degrees),
+            c("LONGITUDE", Degrees),
+            c("ALTITUDE", Pos7),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
     // 60: VEL3, VEL3, COMP ALT.
     Noun {
         number: 60,
@@ -150,6 +162,11 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
     match n {
         9 => lgc.alarms.map(i64::from),
         36 => [centis / 360_000, centis / 6000 % 60, centis % 6000],
+        43 => [
+            round(g.latitude * 100.0),
+            round(g.longitude * 100.0),
+            pos7(g.altitude),
+        ],
         60 => [
             vel3(g.horizontal_velocity),
             vel3(g.altitude_rate),
@@ -286,6 +303,13 @@ mod tests {
     fn two_integers_show_d1d2_blank_d4d5() {
         assert_eq!(text(Format::TwoInt, 3547), "+35 47");
         assert_eq!(text(Format::TwoInt, 905), "+09 05");
+        // Degrees to the hundredth: 23.71° and −0.71°.
+        assert_eq!(text(Format::Degrees, 2371), "+02371");
+        assert_eq!(text(Format::Degrees, -71), "-00071");
+        assert_eq!(
+            (Format::Degrees.layout(), Format::Degrees.unit()),
+            ("XXX.XX", "deg")
+        );
     }
 
     #[test]
@@ -314,7 +338,7 @@ mod tests {
             n36.components.map(|c| c.format),
             [Format::Hours, Format::Minutes, Format::Centiseconds]
         );
-        for n in [60, 61, 62, 63, 64, 68] {
+        for n in [43, 60, 61, 62, 63, 64, 68] {
             let d = noun(n).unwrap();
             assert_eq!(d.base, Base::Decimal, "N{n}");
             assert!(!d.loadable, "N{n}");

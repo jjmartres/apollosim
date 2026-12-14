@@ -20,6 +20,9 @@
 //!   moved by DELTTFAP (STARTP64), and after it P65 nulls the velocity toward V2FG with the time
 //!   constant TAUVERT in the frozen frame (VERTGUID).
 //!
+//! In P66 the guidance pass is not flown: [`rod_acceleration`] gives the thrust for the crew's
+//! commanded altitude rate (RODCOMP). [`coordinates`] gives N43's latitude and longitude.
+//!
 //! The site LAND moves with redesignation (REDESIG); the LPD angle (LOOKANGL) and the time left to
 //! redesignate (TREDES, TDISPSET) are given for the displays, and the window vector for the
 //! autopilot (EXBRAK, EXNORM).
@@ -35,7 +38,7 @@
 use std::time::Duration;
 
 use super::navigation::{Matrix, StateVector, coast, lunar_gravity};
-use crate::trig::asin;
+use crate::trig::{asin, atan2};
 
 /// One degree, rad.
 const DEG: f64 = std::f64::consts::PI / 180.0;
@@ -100,6 +103,16 @@ const PROJMAX: f64 = 0.422_62;
 const PROJMIN: f64 = 0.258_82;
 /// TCGFAPPR + 4 s: TREDES is zero two passes before the approach frame freezes [SRC-01 TDISPSET].
 const TREDES_END: f64 = 34.0;
+/// RODSCALE: the commanded altitude rate change of one ROD click, m/s (1 ft/s) [SRC-26].
+pub const RODSCALE: f64 = FT;
+/// TAUROD: the P66 altitude-rate time constant, s [SRC-26].
+pub const TAUROD: f64 = 1.5;
+/// LAG/TAU: the throttle lag over TAUROD [SRC-26].
+pub const LAG_TAU: f64 = 0.413_333;
+/// MINFORCE: the least thrust P66 commands, N (980 lbf) [SRC-26].
+pub const MINFORCE: f64 = 980.0 * LBF;
+/// MAXFORCE: the most thrust P66 commands, N (6300 lbf) [SRC-26].
+pub const MAXFORCE: f64 = 6_300.0 * LBF;
 /// DELQFIX: the altitude data reasonableness limit after high gate, m (200 ft) [SRC-26].
 pub const DELQFIX: f64 = 200.0 * FT;
 
@@ -153,6 +166,8 @@ pub enum Phase {
     Approach,
     /// P65, velocity nulling.
     Vertical,
+    /// P66, rate of descent: the crew's commanded altitude rate, flown by [`rod_acceleration`].
+    Rod,
 }
 
 impl Phase {
@@ -160,7 +175,7 @@ impl Phase {
     pub fn targets(self) -> &'static Targets {
         match self {
             Phase::Braking => &BRAKING,
-            Phase::Approach | Phase::Vertical => &APPROACH,
+            Phase::Approach | Phase::Vertical | Phase::Rod => &APPROACH,
         }
     }
 }
@@ -347,6 +362,9 @@ impl Landing {
         let rg = apply(&cg, sub(state.position, self.site));
         let vg = apply(&cg, state.velocity);
         let g = apply(&cg, lunar_gravity(state.position));
+        if self.phase == Phase::Rod {
+            return false;
+        }
         if self.phase == Phase::Vertical {
             let acg: Vector = std::array::from_fn(|i| (V2FG[i] - vg[i]) / TAUVERT);
             let (afc, magnitude) = thrust_acceleration(acg, g, mass);
@@ -394,7 +412,7 @@ impl Landing {
                 let b = (proj - PROJMIN).max(0.0);
                 Some(std::array::from_fn(|i| a * cg[2][i] + b * u[i]))
             }
-            Phase::Vertical => None,
+            Phase::Vertical | Phase::Rod => None,
         }
     }
 
@@ -417,6 +435,40 @@ impl Landing {
             self.site = n.map(|c| c * radius);
         }
     }
+}
+
+/// The P66 thrust acceleration /AFC/, m/s² (RODCOMP): the vertical acceleration that brings the
+/// altitude rate `hdot` to `vdgvert` in TAUROD, plus the gravity `g` (magnitude), over the thrust
+/// axis's vertical component `cos`; then lead for the throttle lag, LAG/TAU times its difference
+/// from the `measured` thrust acceleration; within MINFORCE and MAXFORCE for the `mass`.
+pub fn rod_acceleration(
+    vdgvert: f64,
+    hdot: f64,
+    g: f64,
+    cos: f64,
+    measured: f64,
+    mass: f64,
+) -> f64 {
+    let a = ((vdgvert - hdot) / TAUROD + g) / cos.max(0.1);
+    let afc = a + LAG_TAU * (a - measured);
+    afc.clamp(MINFORCE / mass, MAXFORCE / mass)
+}
+
+/// RLS: the Apollo 11 landing site, Moon-fixed, m [SRC-26]; its radius is [`LANDING_SITE`]'s.
+const RLS: Vector = [1_588_471.994, 697_547.495_4, 21_616.999_8];
+
+/// The latitude and longitude, degrees, of the LM at `position` (LAT-LONG): the site's (from RLS)
+/// moved by the LM's angle from the site, the guidance frame's across axis (Y) taken as north and
+/// downrange (Z) as west, as Apollo 11 approached.
+pub fn coordinates(position: Vector) -> (f64, f64) {
+    let r = norm(RLS);
+    let latitude = asin(RLS[2] / r) / DEG;
+    let longitude = atan2(RLS[1], RLS[0]) / DEG;
+    let horizontal = (position[0] * position[0] + position[2] * position[2]).sqrt();
+    (
+        latitude + atan2(position[1], horizontal) / DEG,
+        longitude - atan2(position[2], position[0]) / DEG,
+    )
 }
 
 /// The LPD angle (LOOKANGL), degrees: the depression of the line of sight to the `site` from the
@@ -690,6 +742,60 @@ pub(crate) mod tests {
         assert!(landing.pass(&low, 10_000.0));
         assert_eq!(landing.phase, Phase::Vertical);
         assert_eq!(Phase::Vertical.targets(), &APPROACH);
+    }
+
+    #[test]
+    fn the_site_is_at_the_apollo_11_coordinates() {
+        let (lat, long) = coordinates(LANDING_SITE);
+        assert!(
+            close(lat, 0.713_88, 1e-4) && close(long, 23.707_77, 1e-4),
+            "{lat} {long}"
+        );
+        // 1 km north (across) and 1 km west (downrange): +0.033°, −0.033°.
+        let (n, w) = coordinates([LANDING_SITE[0], 1_000.0, 1_000.0]);
+        let deg = 1_000.0 / LANDING_SITE[0] / DEG;
+        assert!(
+            close(n - lat, deg, 1e-6) && close(long - w, deg, 1e-6),
+            "{n} {w}"
+        );
+        assert!(close(norm(RLS), LANDING_SITE[0], 1e-6));
+    }
+
+    #[test]
+    fn the_rod_law_brings_the_altitude_rate_to_the_command() {
+        let (m, g) = (7_000.0, 1.62);
+        // On the command, upright, thrust already right: hover thrust.
+        assert!(close(rod_acceleration(-1.0, -1.0, g, 1.0, g, m), g, 1e-12));
+        // Descending 1 m/s too fast: 1/1.5 m/s² more, plus the lag lead.
+        let a = 1.0 / TAUROD + g;
+        assert!(close(rod_acceleration(-1.0, -2.0, g, 1.0, a, m), a, 1e-12));
+        assert!(close(
+            rod_acceleration(-1.0, -2.0, g, 1.0, g, m),
+            a + LAG_TAU * (a - g),
+            1e-12
+        ));
+        // Tilted 60°: twice the thrust.
+        assert!(close(
+            rod_acceleration(-1.0, -1.0, g, 0.5, 2.0 * g, m),
+            2.0 * g,
+            1e-12
+        ));
+        // Limits.
+        assert_eq!(rod_acceleration(-1.0, 30.0, g, 1.0, g, m), MINFORCE / m);
+        assert_eq!(rod_acceleration(-1.0, -30.0, g, 1.0, g, m), MAXFORCE / m);
+        // P66 is not flown by the guidance pass.
+        let mut landing = Landing {
+            phase: Phase::Rod,
+            ..Landing::default()
+        };
+        let state = StateVector {
+            position: [LANDING_SITE[0] + 30.0, 0.0, 0.0],
+            velocity: [-1.0, 0.0, 0.0],
+            epoch: Duration::ZERO,
+        };
+        assert!(!landing.pass(&state, m) && landing.afc == [0.0; 3]);
+        assert_eq!(Phase::Rod.targets(), &APPROACH);
+        assert_eq!(landing.window(state.position, [1.0, 0.0, 0.0]), None);
     }
 
     #[test]

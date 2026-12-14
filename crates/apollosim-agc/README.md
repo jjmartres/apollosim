@@ -119,8 +119,24 @@ Simplified Lunar Guidance Computer (`simplified`):
   - after high gate, radar altitude data off by more than 200 ft + H/8 are not used;
   - at approach time to go −12 s, P65 and V06N60: the velocity is nulled toward 3 ft/s down with
     a 10 s time constant;
-  - simplifications: clicks are counted per step; no ENTER recycle or V34 at V06N64; the crew's
-    P66 selection is APS-36.
+  - simplifications: clicks are counted per step; no ENTER recycle or V34 at V06N64.
+- P66 and P68, rate of descent and landing confirmation (`rod_acceleration`, `coordinates`;
+  Luminary099 `LUNAR_LANDING_GUIDANCE_EQUATIONS` R13, RODCOMP, `THE_LUNAR_LANDING` LANDJUNK;
+  Apollo 11 erasable load):
+  - at each pass of P63, P64 or P65, the mode control at ATT HOLD and a rate-of-descent click
+    start P66 (R13): the current altitude rate becomes the command, steering and redesignation
+    stop; clicks are otherwise dropped;
+  - every second, each click moves the command by 1 ft/s (DESCENT+ slower) and the throttle
+    follows ((command − altitude rate)/1.5 s + g) over the thrust axis's vertical component,
+    with the throttle-lag lead LAG/TAU 0.413, between 980 and 6,300 lbf; V06N60;
+  - in ATT HOLD the hand controller commands body rates by the flight software's
+    linear/quadratic law, 20°/s at full deflection (42 counts);
+  - V37E68E (P68): guidance ends and the engine is shut, attitude held with the 5° deadband,
+    V06N43 flashing (latitude and longitude from the Apollo 11 RLS, altitude) until PRO; V34 goes
+    to P00;
+  - simplifications: no P67; the hand-controller rate command works in ATT HOLD only; N43 takes
+    the guidance frame's across axis as north and downrange as west; touchdown detection is
+    APS-45.
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);

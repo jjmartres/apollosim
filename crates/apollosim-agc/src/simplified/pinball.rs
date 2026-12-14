@@ -64,6 +64,14 @@ pub(crate) const PROGRAMS: &[Program] = &[
         number: 65,
         name: "VELOCITY NULLING",
     },
+    Program {
+        number: 66,
+        name: "RATE OF DESCENT",
+    },
+    Program {
+        number: 68,
+        name: "LANDING CONFIRMATION",
+    },
 ];
 
 /// A verb numbered `number`, named `name`.
@@ -205,7 +213,7 @@ impl Lgc {
             // PRO during a load proceeds without data (as V33); otherwise nothing here.
             // PRO at V99 is the go-ahead for ignition.
             Key::Pro => {
-                if !self.burn_proceed() {
+                if !self.burn_proceed() && !self.p68_proceed() {
                     self.end_load();
                 }
             }
@@ -401,7 +409,7 @@ impl Lgc {
             // VBPROC and VBTERM: proceed without data, or terminate the load or monitor.
             33 | 34 => {
                 // V34 at V99 calls the burn off (GOTOPOOH).
-                if verb == 34 && self.burn_terminate() {
+                if verb == 34 && (self.burn_terminate() || self.p68_terminate()) {
                     return;
                 }
                 self.end_load();
@@ -511,8 +519,9 @@ impl Lgc {
             // P64 and P65 come only from the guidance; P63 needs a state vector and a mass.
             Some(program)
                 if PROGRAMS.iter().any(|p| p.number == program)
-                    && !matches!(program, 64 | 65)
-                    && (program != 63 || self.start_p63()) =>
+                    && !matches!(program, 64..=66)
+                    && (program != 63 || self.start_p63())
+                    && (program != 68 || self.start_p68()) =>
             {
                 self.program = program;
                 self.display.prog = Pair::number(program).unwrap_or(Pair::BLANK);
@@ -527,6 +536,11 @@ impl Lgc {
                     // The program takes the DSKY for its first display.
                     self.pinball.crew = false;
                     self.request_display(6, 61);
+                } else if program == 68 {
+                    // GOFLASH: "ASTRONAUT: NOW LOOK WHERE YOU ENDED UP".
+                    self.pinball.crew = false;
+                    self.request_display(6, 43);
+                    self.display.flashing = true;
                 }
             }
             // Fewer than two digits, or no such program: alarm, and wait for another number.
@@ -1051,7 +1065,7 @@ pub(crate) mod tests {
         let reference = Lgc::new().reference();
         // P63 needs a state vector and a mass (see the burn tests); P64 and P65 come only from
         // the guidance.
-        for program in (0..100u8).filter(|p| !matches!(p, 63..=65)) {
+        for program in (0..100u8).filter(|p| !matches!(p, 63..=66 | 68)) {
             let listed = reference.programs.iter().any(|p| p.number == program);
             assert_eq!(
                 accepted(&format!("V37E{program:02}E")),
