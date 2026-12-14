@@ -56,6 +56,16 @@ const LARGE: Layer = Layer {
     r_max: 3_000.0,
 };
 
+/// Boulders: at most one per square cell of this side, in metres.
+const BOULDER_CELL: f64 = 25.0;
+/// One cell in this many has a boulder.
+const BOULDER_SPARSE: u64 = 3;
+/// Boulder heights, in metres: 0.2 + 1.3·u² for a uniform u.
+const BOULDER_MIN: f64 = 0.2;
+const BOULDER_MAX: f64 = 1.5;
+/// Stream constant of the boulder population.
+const BOULDER_STREAM: u64 = 0xb01d;
+
 /// Rim-to-floor depth over radius (depth/diameter 0.2), and rim height over radius.
 const DEPTH: f64 = 0.4;
 const RIM: f64 = 0.08;
@@ -116,6 +126,50 @@ impl Terrain {
     pub fn altitude(&self, p: Vec3) -> f64 {
         let ground = Terrain::coordinates(p).map_or(0.0, |(d, c)| self.height(d, c));
         p.norm() - (LANDING_SITE_RADIUS + ground)
+    }
+
+    /// The height of the boulder at the given tangent-plane coordinates, in metres, zero between
+    /// boulders. A boulder is a dome as wide as it is high, at most one per
+    /// 25-metre cell; none reaches the clear disc around the site.
+    ///
+    /// Boulders are felt by the footpads and the probes only: they are not part of
+    /// [`Terrain::height`], so the landing radar, whose beam averages them out, does not see them.
+    pub fn boulder(&self, down: f64, cross: f64) -> f64 {
+        if !self.craters {
+            return 0.0;
+        }
+        let (ix, iy) = (
+            cell_index(down, BOULDER_CELL),
+            cell_index(cross, BOULDER_CELL),
+        );
+        let mut h: f64 = 0.0;
+        for jx in ix - 1..=ix + 1 {
+            for jy in iy - 1..=iy + 1 {
+                let mut rng = Rng::seeded(cell_seed(self.seed, BOULDER_STREAM, jx, jy));
+                if !rng.next_u64().is_multiple_of(BOULDER_SPARSE) {
+                    continue;
+                }
+                let cx = (jx as f64 + rng.next_f64()) * BOULDER_CELL;
+                let cy = (jy as f64 + rng.next_f64()) * BOULDER_CELL;
+                let u = rng.next_f64();
+                let r = BOULDER_MIN + (BOULDER_MAX - BOULDER_MIN) * u * u;
+                if (cx * cx + cy * cy).sqrt() < CLEAR_RADIUS + r {
+                    continue;
+                }
+                let (dx, dy) = (down - cx, cross - cy);
+                let d2 = dx * dx + dy * dy;
+                if d2 < r * r {
+                    h = h.max((r * r - d2).sqrt());
+                }
+            }
+        }
+        h
+    }
+
+    /// The height of the ground below `p` above the landing-site sphere, boulders included, in
+    /// metres; the sphere itself on the far hemisphere.
+    pub fn ground(&self, p: Vec3) -> f64 {
+        Terrain::coordinates(p).map_or(0.0, |(d, c)| self.height(d, c) + self.boulder(d, c))
     }
 
     /// The contribution of one crater population at a point.
@@ -229,6 +283,39 @@ mod tests {
         let inside = h.iter().filter(|&&x| x < 0.0).count();
         assert!(inside > 100, "{inside} samples inside craters");
         assert!(h.iter().filter(|&&x| x > 0.0).count() > 100);
+    }
+
+    #[test]
+    fn boulders_lie_outside_the_clear_disc() {
+        let t = Terrain::new(0x0A11_0011);
+        let mut rocks = 0;
+        let mut highest: f64 = 0.0;
+        // A 1 km square around the site, every metre and a half.
+        for i in -333..=333 {
+            for j in -333..=333 {
+                let (d, c) = (f64::from(i) * 1.5, f64::from(j) * 1.5);
+                let b = t.boulder(d, c);
+                if d * d + c * c < CLEAR_RADIUS * CLEAR_RADIUS {
+                    assert_eq!(b, 0.0, "{d} {c}");
+                }
+                if b > 0.0 {
+                    rocks += 1;
+                }
+                highest = highest.max(b);
+            }
+        }
+        assert!(rocks > 200, "{rocks}");
+        assert!(highest > 0.5 && highest <= BOULDER_MAX, "{highest}");
+        // Pure function of seed and place; none on the flat terrain; not in the height.
+        assert_eq!(
+            t.boulder(321.0, -456.0).to_bits(),
+            Terrain::new(0x0A11_0011).boulder(321.0, -456.0).to_bits()
+        );
+        assert_eq!(Terrain::flat().boulder(321.0, -456.0), 0.0);
+        let p = Vec3::new(LANDING_SITE_RADIUS, 300.0, 400.0);
+        let (d, c) = Terrain::coordinates(p).unwrap();
+        assert_eq!(t.ground(p), t.height(d, c) + t.boulder(d, c));
+        assert_eq!(t.ground(Vec3::new(-1.0, 0.0, 0.0)), 0.0);
     }
 
     #[test]

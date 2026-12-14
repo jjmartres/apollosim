@@ -266,6 +266,19 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 
 ### Guidance, trajectory and landing point designator
 
+#### SRC-28 · Apollo Experience Report — Lunar Module Landing Gear Subsystem (TN D-6850)
+
+- **What**: development and Apollo 11 flight results of the LM landing gear: footpad layout,
+  surface-sensing probes, design touchdown envelope, lunar-surface specification, toppling
+  stability.
+- **Author**: William F. Rogers, NASA MSC, June 1972.
+- **Link**: <https://apollojournals.org/alsj/tnD6850LMLandingGearSubsytem.pdf>
+- **Rights**: NASA Technical Note (U.S. government work); NTRS record not checked.
+- **Usage**: footpad tread radius (167.57 in), 5.6 ft probes on all legs but the forward one, the
+  final 10-7-4 touchdown-velocity envelope, 12° effective slope and 24 in surface relief, 3σ
+  touchdown attitudes and rates (figure 12), 19 in skirt clearance, 1.35 ultimate safety factor.
+- **Epics**: APS-40, APS-70.
+
 #### SRC-18 · Apollo Lunar-Descent Guidance (R-695)
 
 - **What**: Allan R. Klumpp, MIT Charles Stark Draper Laboratory report R-695, June 1971: braking,
@@ -347,7 +360,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-10 TUI shell & design system | SRC-10, SRC-16 | Visual references only (panel layout, instrument styling); the shell itself is not historical. |
 | APS-20 DSKY | SRC-05, SRC-01, SRC-04, SRC-10, SRC-11, SRC-23 | Verbs/nouns/programs from SRC-05 first. |
 | APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-26, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
-| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-27, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
+| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-27, SRC-28, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
 | APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-06, SRC-10, SRC-01 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |
@@ -364,6 +377,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | LM-5 mass properties and propellant load at powered descent initiation | Correct dynamics and fuel margins | APS-40, APS-70 | SRC-17 (to be checked for LM-5), SRC-08 |
 | State vector and initial conditions at PDI (position, velocity, attitude) | Start of the descent scenario | APS-70 | SRC-08, SRC-21, SRC-22 |
 | Descent telemetry time histories (altitude, velocity, throttle, attitude) | Calibration and golden tests of the descent | APS-30, APS-40, APS-70 | SRC-08 and SRC-21 plots; `a11/A11TrajectoryAnalysis.pdf` on the ALSJ, not yet reviewed |
+| Descent engine nozzle exit below the gimbal pivot | Footpad and probe heights, hence the LUNAR CONTACT altitude | APS-40 | 1.5 m placeholder plus the 19 in skirt clearance of SRC-28 |
 | LM window geometry and field of view | Accurate out-the-window view and LPD overlay | APS-50 | SRC-18 (LPD reticles), SRC-10 |
 | CSM documentation (handbooks, Colossus GSOP) | Command module phases | APS-100 | Out of scope for v1.0; inventory when APS-100 is planned |
 

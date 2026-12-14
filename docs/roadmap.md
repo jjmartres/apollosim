@@ -766,7 +766,8 @@ so that I can fly the final metres like Armstrong did.
 - On touchdown, P68 is selected and the landing is confirmed on the DSKY.
 
 Note (APS-36): the flight software's P68 is selected by the crew (V37E68E) after touchdown;
-touchdown detection and the LUNAR CONTACT light come with APS-45. The crew's controls (mode
+touchdown detection and the LUNAR CONTACT light came with APS-45 (the light and the outcome are
+in the simulation; showing them is for APS-64 and APS-72). The crew's controls (mode
 control, ROD switch, hand controller) are read by the computer but not yet bound to keys.
 
 ---

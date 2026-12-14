@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Touchdown detection and landing assessment (APS-45): four footpads and three 5.6 ft probes
+  (TN D-6850); LUNAR CONTACT when a probe reaches the ground; at the first footpad the LM rests and
+  the landing is judged against the landing gear's design (10-7-4 velocity envelope, 12° slope,
+  attitude, rates, boulders): nominal, hard landing, tip-over or crash; ABORT or empty descent
+  tanks end the descent first. The terrain gains boulders, felt by the footpads and probes only.
+  From the pre-PDI orbit, a levelled P66 landing is nominal at 2.4 ft/s, 26 m from the site.
+
 - P66 and P68 in the simplified computer (APS-36): ATT HOLD and a rate-of-descent click take
   over from the automatic landing (R13); each click moves the commanded altitude rate by 1 ft/s
   and the throttle follows it every second (RODCOMP); the hand controller commands attitude
