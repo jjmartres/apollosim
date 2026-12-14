@@ -44,7 +44,11 @@ It holds:
 - **The Moon** (`moon`): the frame (Moon-centred, non-rotating, X through the landing site, Z
   downrange, Y cross-range), the flight software's gravitational parameter, the landing-site radius
   loaded in LM-5's computer, `Gravity<M>`, which adds central gravity to any force model, and the
-  Sun's direction at touchdown: 11.1° high in the east (derived from the mission report).
+  Sun's direction at touchdown, from the ephemeris.
+- **The sky** (`sky`): the flown computer's ephemeris (LSPOS), lunar orientation (MOONMX) and
+  navigation-star catalogue, turned into the site's frame for a mission time: the Sun, the Earth
+  (direction, phase, apparent size) and the 37 stars. At touchdown the Sun stands 10.9° high in the
+  east and the Earth 58.7° high in the west, 67% lit.
 - **Terrain** (`terrain`): a seeded crater field above the landing-site sphere, in tangent-plane
   coordinates around the site, with a flat disc of 200 m at the site. Heights are a pure function
   of the point and the seed, for the radar now and the window view later. Boulders 0.2 to 1.5 m

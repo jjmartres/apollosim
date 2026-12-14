@@ -14,6 +14,7 @@
 
 use apollosim_sim::{
     math::{Quat, Vec3},
+    sky::Sky,
     terrain::Terrain,
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
@@ -89,6 +90,8 @@ pub struct CommanderWindow<'a> {
     attitude: Quat,
     sun: Vec3,
     site: Option<Vec3>,
+    sky: Option<Sky>,
+    stars: &'a [Vec3],
 }
 
 impl<'a> CommanderWindow<'a> {
@@ -108,7 +111,17 @@ impl<'a> CommanderWindow<'a> {
             attitude,
             sun,
             site: None,
+            sky: None,
+            stars: &[],
         }
+    }
+
+    /// Adds the sky: the Earth of `sky` and the `stars` (unit vectors, simulation frame), seen
+    /// through the window only.
+    pub fn sky(mut self, sky: Sky, stars: &'a [Vec3]) -> Self {
+        self.sky = Some(sky);
+        self.stars = stars;
+        self
     }
 
     /// Marks the designated landing site, in the simulation frame.
@@ -172,7 +185,13 @@ impl<'a> CommanderWindow<'a> {
         let fov = 2.0 * ((w as f64 / 2.0) / camera.focal).atan();
         let heading = (-camera.forward.y).atan2(camera.forward.z);
         let elevation = camera.forward.x.asin();
-        TerrainView::new(
+        let mut inside = vec![false; w * h];
+        for py in 0..h {
+            for px in 0..w {
+                inside[py * w + px] = through_window(camera.ray(px as f64 + 0.5, py as f64 + 0.5));
+            }
+        }
+        let mut view = TerrainView::new(
             self.theme,
             self.terrain,
             self.position,
@@ -180,17 +199,16 @@ impl<'a> CommanderWindow<'a> {
             self.sun,
         )
         .aim(heading, elevation)
-        .fov(fov)
-        .paint(pixels);
+        .fov(fov);
+        if let Some(sky) = self.sky {
+            view = view.sky(sky, self.stars);
+        }
+        view.paint_through(pixels, Some(&inside));
         // The cabin around the window.
         let cabin = rgb(self.theme.surface0);
-        let mut inside = vec![false; w * h];
         for py in 0..h {
             for px in 0..w {
-                let d = camera.ray(px as f64 + 0.5, py as f64 + 0.5);
-                if through_window(d) {
-                    inside[py * w + px] = true;
-                } else {
+                if !inside[py * w + px] {
                     pixels.set_pixel(px, py, cabin);
                 }
             }
@@ -279,7 +297,10 @@ fn rgb(c: Color) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use apollosim_agc::simplified::lpd_angle;
-    use apollosim_sim::moon::{LANDING_SITE_RADIUS, sun};
+    use apollosim_sim::{
+        moon::{LANDING_SITE_RADIUS, sun},
+        sky::{TOUCHDOWN, sky, stars},
+    };
 
     use super::*;
     use crate::widgets::test_support::stays_inside;
@@ -425,5 +446,54 @@ mod tests {
                 .site(site())
                 .render(area, buf, &mut Pixels::new());
         });
+    }
+
+    #[test]
+    fn the_earth_is_out_the_front_window_windows_up() {
+        // Braking windows-up: the thrust axis (X) uprange, the nose (Z) 80° above the horizontal.
+        let (position, attitude) = approach(80.0 * DEG);
+        let sky = sky(TOUCHDOWN);
+        // In body axes, the Earth lies inside the outline [SRC-06: "right out our front window"].
+        let body = attitude.conjugate().rotate(sky.earth);
+        assert!(through_window(body), "{body:?}");
+        let terrain = Terrain::new(0x0A11_0011);
+        let theme = Theme::default();
+        let base = CommanderWindow::new(&theme, &terrain, position, attitude, sun());
+        let (_, without) = render(&base);
+        let (_, with) = render(&base.sky(sky, &[]));
+        let camera = CommanderWindow::camera(usize::from(W), usize::from(H) * 2);
+        let (x, y) = camera.project(body).unwrap();
+        let (px, py) = (x as usize, y as usize);
+        assert_ne!(with.get(2 * px, 2 * py), without.get(2 * px, 2 * py));
+    }
+
+    #[test]
+    fn stars_show_through_the_window_only_with_no_ground_in_it() {
+        let terrain = Terrain::new(0x0A11_0011);
+        let theme = Theme::default();
+        let catalogue = stars(TOUCHDOWN);
+        let count = |p: &Pixels| {
+            let star = rgb(theme.glow());
+            let mut n = 0;
+            for y in 0..p.height() {
+                for x in 0..p.width() {
+                    n += usize::from(p.get(x, y) == Some(star));
+                }
+            }
+            n
+        };
+        // Ground in the window: no stars.
+        let (position, attitude) = approach(0.4);
+        let view = CommanderWindow::new(&theme, &terrain, position, attitude, sun());
+        assert_eq!(
+            render(&view.sky(sky(TOUCHDOWN), &catalogue)).1,
+            render(&view).1
+        );
+        // The nose straight up: only sky, some stars.
+        let (position, attitude) = approach(std::f64::consts::FRAC_PI_2);
+        let view = CommanderWindow::new(&theme, &terrain, position, attitude, sun())
+            .sky(sky(TOUCHDOWN), &catalogue);
+        let (_, pixels) = render(&view);
+        assert!(count(&pixels) > 0);
     }
 }

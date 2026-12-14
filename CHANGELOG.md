@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sky, Earth and lighting (APS-54): `apollosim_sim::sky` ports the flown computer's ephemeris
+  (LSPOS), lunar orientation (MOONMX) and 37-star catalogue to give the Sun, the Earth and the stars
+  at the landing site for any mission time: at touchdown the Sun stands 10.9° high in the east and
+  the Earth 58.7° high in the west, 67% lit. The views draw the Earth at its apparent size, lit on
+  the Sun's side, and the stars when no ground is in view; windows-up during braking the Earth is in
+  the commander's window. `moon::sun()` now comes from the ephemeris; 0.9 ms for the 100×36 window.
+
 - LPD reticle and window geometry (APS-53): `CommanderWindow` shows the terrain through the
   commander's forward window as seen from his design eye (outline from the Grumman LM structures
   study guide, figure 25), the cabin around it, the landing point designator scale in degrees

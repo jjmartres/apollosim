@@ -8,13 +8,18 @@
 //! boulders smaller than a pixel are left out instead of aliasing. Pixels the horizon crosses blend
 //! sky and ground by the share of four sub-rays that hit.
 //!
+//! The sky (APS-54), given one with [`TerrainView::sky`]: the Earth as a disc of its apparent size,
+//! lit on the Sun's side, its edge blended by the same sub-rays; the navigation stars as single
+//! points, only when no ground is in view: the eye adapted to the sunlit surface sees none.
+//!
 //! Simplifications: relief shades the ground but does not hide it nor cast shadows (the rays stop on
-//! the sphere); the sky is empty (stars, Earth: APS-54); the window looks along the body +Z axis with
-//! a placeholder field of view until APS-53 sets the window geometry.
+//! the sphere); the Sun itself is not drawn; the Earth's night side is uniformly dark (no
+//! earthshine, no clouds).
 
 use apollosim_sim::{
     math::{Quat, Vec3},
     moon::LANDING_SITE_RADIUS,
+    sky::Sky,
     terrain::{Sampler, Terrain},
 };
 use ratatui::style::Color;
@@ -31,6 +36,8 @@ const AMBIENT: f64 = 0.04;
 const FLAT: f64 = 0.6;
 /// Grazing rays: the footprint stretches at most this much.
 const MIN_INCIDENCE: f64 = 0.05;
+/// The Earth's night side: this share of its day colour over the sky.
+const NIGHT: f64 = 0.08;
 
 /// The surface seen from the LM.
 ///
@@ -55,6 +62,8 @@ pub struct TerrainView<'a> {
     heading: f64,
     elevation: f64,
     fov: f64,
+    sky: Option<Sky>,
+    stars: &'a [Vec3],
 }
 
 /// A pinhole projection of body directions onto displayed pixels: the image's centre looks along
@@ -133,6 +142,8 @@ impl<'a> TerrainView<'a> {
             heading: 0.0,
             elevation: 0.0,
             fov: FIELD_OF_VIEW,
+            sky: None,
+            stars: &[],
         }
     }
 
@@ -150,12 +161,26 @@ impl<'a> TerrainView<'a> {
         self
     }
 
+    /// Adds the sky: the Earth of `sky` and the `stars` (unit vectors, simulation frame).
+    pub fn sky(mut self, sky: Sky, stars: &'a [Vec3]) -> Self {
+        self.sky = Some(sky);
+        self.stars = stars;
+        self
+    }
+
     /// Paints the view into every displayed pixel of `pixels`.
     pub fn paint(&self, pixels: &mut Pixels) {
+        self.paint_through(pixels, None);
+    }
+
+    /// Paints the view into the displayed pixels of `pixels` that `inside` marks (row-major, one
+    /// flag per displayed pixel), or all of them; only those decide whether ground is in view.
+    pub fn paint_through(&self, pixels: &mut Pixels, inside: Option<&[bool]>) {
         let (w, h) = (pixels.width() / 2, pixels.height() / 2);
         if w == 0 || h == 0 {
             return;
         }
+        let shown = |px: usize, py: usize| inside.is_none_or(|m| m[py * w + px]);
         let sky = rgb(self.theme.void());
         let camera = Camera::new(self.heading, self.elevation, self.fov, w, h);
         // The camera in the simulation frame.
@@ -179,6 +204,27 @@ impl<'a> TerrainView<'a> {
             }
             return;
         }
+        // The Earth: its direction, the sine of its angular radius, the cosine of the cone where a
+        // pixel may touch it, and its colours.
+        let day = rgb(self.theme.blue);
+        let night = blend(sky, day, NIGHT);
+        let earth = self.sky.map(|s| {
+            let near = (s.earth_radius + 2.0 * angle).cos();
+            (s.earth, s.earth_radius.sin(), near, s.sun)
+        });
+        // The sky's colour along unit `d`: the Earth's sphere, lit by Lambert, or deep space.
+        let background = |d: Vec3| {
+            if let Some((e, r, _, sun)) = earth {
+                let b = d.dot(e);
+                let disc = b * b - 1.0 + r * r;
+                if b > 0.0 && disc >= 0.0 {
+                    let n = (d * (b - disc.sqrt()) - e) * r.recip();
+                    return blend(night, day, n.dot(sun).max(0.0));
+                }
+            }
+            sky
+        };
+        let near_earth = |d: Vec3| earth.is_some_and(|(e, _, near, _)| d.dot(e) > near);
         let ray = |x: f64, y: f64| {
             let d = world.ray(x, y);
             d * d.norm().recip()
@@ -192,8 +238,12 @@ impl<'a> TerrainView<'a> {
         };
         // Neighbouring pixels share their terrain cells: read once per frame.
         let mut sampler = Sampler::new(self.terrain);
+        let mut ground_seen = false;
         for py in 0..h {
             for px in 0..w {
+                if !shown(px, py) {
+                    continue;
+                }
                 let (x, y) = (px as f64, py as f64);
                 let centre = ray(x + 0.5, y + 0.5);
                 let subs = [
@@ -204,8 +254,23 @@ impl<'a> TerrainView<'a> {
                 ];
                 let hits = subs.map(|d| hit(d).map(|t| (d, t)));
                 let covered = hits.iter().flatten().count();
-                let colour = if covered == 0 {
+                ground_seen |= covered > 0;
+                // The sky behind: the mean of the sub-rays that miss the ground, near the Earth.
+                let behind = if near_earth(centre) && covered < 4 {
+                    let mut sum = [0.0; 3];
+                    for (d, _) in subs.iter().zip(&hits).filter(|(_, h)| h.is_none()) {
+                        let c = background(*d);
+                        for k in 0..3 {
+                            sum[k] += f64::from(c[k]);
+                        }
+                    }
+                    let n = (4 - covered) as f64;
+                    sum.map(|v| (v / n).round() as u8)
+                } else {
                     sky
+                };
+                let colour = if covered == 0 {
+                    behind
                 } else {
                     // Shaded where the centre lands, or a sub-ray that does.
                     let (d, t) = hit(centre)
@@ -216,10 +281,29 @@ impl<'a> TerrainView<'a> {
                     if covered == 4 {
                         ground
                     } else {
-                        blend(sky, ground, covered as f64 / 4.0)
+                        blend(behind, ground, covered as f64 / 4.0)
                     }
                 };
                 pixels.set_pixel(px, py, colour);
+            }
+        }
+        if ground_seen {
+            return;
+        }
+        // Only sky in view: the stars, where the Earth does not hide them.
+        let star = rgb(self.theme.glow());
+        for &s in self.stars {
+            if near_earth(s) {
+                continue;
+            }
+            if let Some((x, y)) = world.project(s) {
+                let (px, py) = (x.floor(), y.floor());
+                if px >= 0.0 && py >= 0.0 && (px as usize) < w && (py as usize) < h {
+                    let (px, py) = (px as usize, py as usize);
+                    if shown(px, py) {
+                        pixels.set_pixel(px, py, star);
+                    }
+                }
             }
         }
     }
@@ -264,7 +348,11 @@ fn blend(a: [u8; 3], b: [u8; 3], t: f64) -> [u8; 3] {
 
 #[cfg(test)]
 mod tests {
-    use apollosim_sim::{moon::sun, terrain::WEST_CRATER};
+    use apollosim_sim::{
+        moon::sun,
+        sky::{TOUCHDOWN, sky as sky_at, stars},
+        terrain::WEST_CRATER,
+    };
 
     use super::*;
 
@@ -432,5 +520,76 @@ mod tests {
             .map(|(x, y)| pixel(&a, x, y))
             .collect();
         assert!(shades.len() > 5, "{}", shades.len());
+    }
+
+    /// The view 1 km above the site, aimed at simulation-frame direction `d`, `fov` wide.
+    fn looking_at(d: Vec3, fov: f64) -> TerrainView<'static> {
+        static THEME: std::sync::LazyLock<Theme> = std::sync::LazyLock::new(Theme::default);
+        static TERRAIN: std::sync::LazyLock<Terrain> =
+            std::sync::LazyLock::new(|| Terrain::new(0x0A11_0011));
+        let position = Vec3::new(LANDING_SITE_RADIUS + 1_000.0, 0.0, 0.0);
+        TerrainView::new(&THEME, &TERRAIN, position, Quat::IDENTITY, sun())
+            .aim((-d.y).atan2(d.z), d.x.asin())
+            .fov(fov)
+    }
+
+    fn painted(view: &TerrainView) -> Pixels {
+        let mut p = Pixels::new();
+        p.resize(W, H);
+        view.paint(&mut p);
+        p
+    }
+
+    #[test]
+    fn the_earth_is_lit_on_the_suns_side() {
+        let sky = sky_at(TOUCHDOWN);
+        let e = sky.earth;
+        // 8° across: the Earth, 1.9°, about 24 displayed pixels wide.
+        let view = looking_at(e, 8.0 * std::f64::consts::PI / 180.0).sky(sky, &[]);
+        let pixels = painted(&view);
+        let world = |d: Vec3| {
+            let c = Camera::new((-e.y).atan2(e.z), e.x.asin(), view.fov, 100, 72);
+            let (x, y) = c.project(d).unwrap();
+            pixels.get(2 * x as usize, 2 * y as usize).unwrap()
+        };
+        // Toward the Sun across the disc, and away from it, at 0.7 of its radius.
+        let across = sky.sun - e * sky.sun.dot(e);
+        let across = across * across.norm().recip();
+        let r = sky.earth_radius;
+        let toward = world(e + across * (0.7 * r));
+        let away = world(e - across * (0.7 * r));
+        let space = rgb(Theme::default().void());
+        let brightness = |c: [u8; 3]| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+        assert!(
+            brightness(toward) > brightness(away) + 60,
+            "{toward:?} {away:?}"
+        );
+        assert_ne!(away, space);
+        assert_eq!(world(e + across * (3.0 * r)), space);
+    }
+
+    #[test]
+    fn stars_show_only_when_no_ground_is_in_view() {
+        let catalogue = stars(TOUCHDOWN);
+        // The highest star, overhead: sky only, the star drawn.
+        let top = catalogue
+            .iter()
+            .copied()
+            .fold(
+                Vec3::new(-1.0, 0.0, 0.0),
+                |a, b| if b.x > a.x { b } else { a },
+            );
+        let view = looking_at(top, FIELD_OF_VIEW);
+        let with = painted(&view.sky(sky_at(TOUCHDOWN), &catalogue));
+        let star = rgb(Theme::default().glow());
+        assert_eq!(with.get(100, 72), Some(star));
+        assert_ne!(painted(&view).get(100, 72), Some(star));
+        // At the horizon, ground in view: the same image with or without stars.
+        let level = Vec3::new(0.0, top.y, top.z);
+        let view = looking_at(level * level.norm().recip(), FIELD_OF_VIEW);
+        assert_eq!(
+            painted(&view.sky(sky_at(TOUCHDOWN), &catalogue)),
+            painted(&view)
+        );
     }
 }

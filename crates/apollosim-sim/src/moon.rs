@@ -26,19 +26,13 @@ pub const MU: f64 = 4.902_778_0e12;
 /// `(LANDING_SITE_RADIUS, 0, 0)` in the simulation frame.
 pub const LANDING_SITE_RADIUS: f64 = 1_735_016.737_308_750_6;
 
-/// The Sun's elevation above the landing site's horizon at touchdown, in radians: 11.1°. Derived
-/// from [SRC-08 §11: the Sun 14.5° to 16° high during the EVA, which began at 109:24 GET]: the Moon turns 360° per
-/// synodic month (29.53 days), 0.508°/h, and touchdown came 6.6 h earlier, at 102:45:40.
-pub const SUN_ELEVATION: f64 = 11.1 * std::f64::consts::PI / 180.0;
-
-/// The unit vector toward the Sun at the landing site, in the simulation frame: up by
-/// [`SUN_ELEVATION`], in the east, which is uprange (−Z) since Apollo 11 approached flying west.
+/// The unit vector toward the Sun at the landing site at touchdown, in the simulation frame, from
+/// the flown computer's ephemeris ([`crate::sky`]): 10.9° high, almost due east (uprange, −Z), as
+/// the mission report's 14.5° at the start of the EVA implies [SRC-08 §11].
 ///
-/// Simplification: the Sun stands due east (the site lies 0.7° from the equator) and does not move
-/// during a run.
+/// Simplification: the Sun does not move during a run.
 pub fn sun() -> Vec3 {
-    use apollosim_agc::trig::{cos, sin};
-    Vec3::new(sin(SUN_ELEVATION), 0.0, -cos(SUN_ELEVATION))
+    crate::sky::sky(crate::sky::TOUCHDOWN).sun
 }
 
 /// The gravitational acceleration at `position`, in m/s²: −μ r/|r|³. Zero at the centre, where it
@@ -100,9 +94,9 @@ mod tests {
     fn the_sun_stands_low_in_the_east() {
         let s = sun();
         assert!((s.norm() - 1.0).abs() < 1e-15);
-        // 11.1° above the horizon, uprange.
-        assert!((s.x - 0.192_521).abs() < 1e-6, "{}", s.x);
-        assert!(s.z < -0.98 && s.y == 0.0);
+        // About 10.9° above the horizon, uprange.
+        assert!((s.x - 0.189).abs() < 0.002, "{}", s.x);
+        assert!(s.z < -0.98 && s.y.abs() < 0.03);
     }
     use crate::{
         dps::Dps,

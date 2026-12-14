@@ -2,13 +2,14 @@
 //! than 8 ms (APS-51), through the function painter ([`HalfBlocks`]) and through the raster
 //! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
 //! APS-52) at the P64 approach and low over West crater, and the commander's window around it
-//! (APS-53).
+//! (APS-53), with the Earth and the stars windows-up (APS-54).
 
 use std::hint::black_box;
 
 use apollosim_sim::{
     math::{Quat, Vec3},
     moon::{LANDING_SITE_RADIUS, sun},
+    sky::{TOUCHDOWN, sky, stars},
     terrain::Terrain,
 };
 use apollosim_tui::{
@@ -100,6 +101,16 @@ fn commander_window(c: &mut Criterion) {
     let view = CommanderWindow::new(&theme, &terrain, position, pitch(0.52), sun())
         .site(Vec3::new(LANDING_SITE_RADIUS, 0.0, 0.0));
     c.bench_function("commander_window_100x36", |b| {
+        b.iter(|| {
+            view.render(WINDOW, &mut buf, &mut pixels);
+            black_box(&buf);
+        });
+    });
+    // Braking windows-up: the nose 80° above the horizontal, the Earth in the window.
+    let catalogue = stars(TOUCHDOWN);
+    let view = CommanderWindow::new(&theme, &terrain, position, pitch(1.4), sun())
+        .sky(sky(TOUCHDOWN), &catalogue);
+    c.bench_function("commander_window_sky_100x36", |b| {
         b.iter(|| {
             view.render(WINDOW, &mut buf, &mut pixels);
             black_box(&buf);
