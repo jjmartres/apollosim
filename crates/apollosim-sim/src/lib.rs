@@ -14,6 +14,7 @@
 //! - [`attitude`]: the rigid-body rotation, its inertia following the vehicle mass;
 //! - [`moon`]: the frame and the Moon's central gravity, added to any force model;
 //! - [`sky`]: the Sun, the Earth and the stars at the landing site, from the flown ephemeris;
+//! - [`shape`]: the LM's outer shape, for its shadow;
 //! - [`terrain`]: the seeded crater and boulder fields around the landing site;
 //! - [`touchdown`]: the landing gear, the LUNAR CONTACT light and the landing's outcome;
 //! - [`radar`]: the landing radar, its antenna and its readings;
@@ -33,6 +34,7 @@ pub mod moon;
 pub mod radar;
 pub mod rcs;
 pub mod rng;
+pub mod shape;
 pub mod simulation;
 pub mod sky;
 pub mod state;

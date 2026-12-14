@@ -1025,6 +1025,10 @@ ground, so that the final approach is as hard as in reality.
   proportionally to thrust.
 - The LM shadow is projected on the terrain according to the sun position.
 
+**Notes:** the dust's onset and behaviour come from SRC-08 (§4.10, §11.2.1) and the crew debrief
+(SRC-06); its opacity, reach and streaks are placeholders. The shadow is cast from the LM's outer
+shape (SRC-29 figure 1, SRC-28 footpads), the split between stages a placeholder.
+
 ---
 
 ## APS-60 · [Epic] Flight instruments

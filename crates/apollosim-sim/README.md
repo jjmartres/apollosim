@@ -45,6 +45,9 @@ It holds:
   downrange, Y cross-range), the flight software's gravitational parameter, the landing-site radius
   loaded in LM-5's computer, `Gravity<M>`, which adds central gravity to any force model, and the
   Sun's direction at touchdown, from the ephemeris.
+- **The LM's shape** (`shape`): its outer volumes in body axes (octagonal descent stage, ascent
+  stage, legs, footpads; 22 ft 11 in tall, 14 ft 1 in wide) and whether a ray meets them, for its
+  shadow.
 - **The sky** (`sky`): the flown computer's ephemeris (LSPOS), lunar orientation (MOONMX) and
   navigation-star catalogue, turned into the site's frame for a mission time: the Sun, the Earth
   (direction, phase, apparent size) and the 37 stars. At touchdown the Sun stands 10.9° high in the

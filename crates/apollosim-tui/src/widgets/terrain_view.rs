@@ -12,6 +12,12 @@
 //! lit on the Sun's side, its edge blended by the same sub-rays; the navigation stars as single
 //! points, only when no ground is in view: the eye adapted to the sunlit surface sees none.
 //!
+//! Near the ground (APS-55), given [`TerrainView::shadow`], ground the LM hides from the Sun gets the
+//! ambient light only ([`apollosim_sim::shape`], the view's position taken as the LM's gimbal
+//! pivot); given [`TerrainView::dust`], below 100 ft the descent engine's blast veils the ground in
+//! a sheet of dust moving radially outward, denser lower down and with more thrust [SRC-08 §4.10,
+//! §11.2.1].
+//!
 //! Simplifications: relief shades the ground but does not hide it nor cast shadows (the rays stop on
 //! the sphere); the Sun itself is not drawn; the Earth's night side is uniformly dark (no
 //! earthshine, no clouds).
@@ -19,6 +25,7 @@
 use apollosim_sim::{
     math::{Quat, Vec3},
     moon::LANDING_SITE_RADIUS,
+    shape,
     sky::Sky,
     terrain::{Sampler, Terrain},
 };
@@ -38,6 +45,22 @@ const FLAT: f64 = 0.6;
 const MIN_INCIDENCE: f64 = 0.05;
 /// The Earth's night side: this share of its day colour over the sky.
 const NIGHT: f64 = 0.08;
+/// Dust appears below 100 ft above the ground [SRC-08 §4.10], in metres.
+pub const DUST_ONSET: f64 = 100.0 * 0.3048;
+/// The dust's opacity at full thrust on the ground: the ground stays visible through it [SRC-06,
+/// Armstrong's debrief] (placeholder).
+const DUST_MAX: f64 = 0.6;
+/// The radius, in metres, where the sheet's opacity halves (placeholder).
+const DUST_REACH: f64 = 60.0;
+/// The streaks: sectors around the blast, cells along them, in metres, moving outward in m/s
+/// (placeholders).
+const DUST_SECTORS: f64 = 96.0;
+const DUST_CELL: f64 = 4.0;
+const DUST_SPEED: f64 = 15.0;
+/// The brightness of the sunlit dust.
+const DUST_GLOW: f64 = 0.7;
+/// A sphere holding the LM, body axes: its shadow test starts with it.
+const LM_BOUND: (Vec3, f64) = (Vec3::new(1.5, 0.0, 0.0), 6.2);
 
 /// The surface seen from the LM.
 ///
@@ -64,6 +87,17 @@ pub struct TerrainView<'a> {
     fov: f64,
     sky: Option<Sky>,
     stars: &'a [Vec3],
+    shadow: bool,
+    dust: Option<(f64, f64)>,
+}
+
+/// What the ground's shading needs near the ground, fixed for a frame.
+struct Low {
+    /// The LM's bounding sphere's centre, simulation frame, and the Sun in body axes.
+    shadow: Option<(Vec3, Vec3)>,
+    /// The point under the LM, the local cross-range and downrange axes, the opacity before the
+    /// falloff and streaks, and the streaks' outward shift in cells.
+    dust: Option<(Vec3, Vec3, Vec3, f64, f64)>,
 }
 
 /// A pinhole projection of body directions onto displayed pixels: the image's centre looks along
@@ -144,7 +178,55 @@ impl<'a> TerrainView<'a> {
             fov: FIELD_OF_VIEW,
             sky: None,
             stars: &[],
+            shadow: false,
+            dust: None,
         }
+    }
+
+    /// Casts the LM's shadow, the view's position taken as its gimbal pivot.
+    pub fn shadow(mut self) -> Self {
+        self.shadow = true;
+        self
+    }
+
+    /// Raises the descent engine's dust at `thrust` (fraction of the rated thrust, 0–1), `time`
+    /// seconds into the run.
+    pub fn dust(mut self, thrust: f64, time: f64) -> Self {
+        self.dust = Some((thrust.clamp(0.0, 1.0), time));
+        self
+    }
+
+    /// The frame's near-ground state.
+    fn low(&self) -> Low {
+        let p = self.position;
+        let shadow = self.shadow.then(|| {
+            let inverse = self.attitude.conjugate();
+            (
+                p + self.attitude.rotate(LM_BOUND.0),
+                inverse.rotate(self.sun),
+            )
+        });
+        let dust = self.dust.and_then(|(thrust, time)| {
+            let height = self.terrain.altitude(p);
+            let ramp = (1.0 - height / DUST_ONSET).clamp(0.0, 1.0);
+            let strength = DUST_MAX * thrust * ramp;
+            (strength > 0.0).then(|| {
+                let up = p * p.norm().recip();
+                let under = up * LANDING_SITE_RADIUS;
+                let tangent = |a: Vec3| {
+                    let v = a - up * a.dot(up);
+                    v * v.norm().recip()
+                };
+                (
+                    under,
+                    tangent(Vec3::new(0.0, 1.0, 0.0)),
+                    tangent(Vec3::new(0.0, 0.0, 1.0)),
+                    strength,
+                    DUST_SPEED * time / DUST_CELL,
+                )
+            })
+        });
+        Low { shadow, dust }
     }
 
     /// Aims the image's centre at visual heading `heading` (left positive) and elevation
@@ -196,7 +278,8 @@ impl<'a> TerrainView<'a> {
         let c = p.dot(p) - LANDING_SITE_RADIUS * LANDING_SITE_RADIUS;
         if c <= 0.0 {
             // At or below the sphere: the ground at the vehicle fills the window.
-            let ground = self.shade(&mut Sampler::new(self.terrain), p, p, angle, 0.0);
+            let low = self.low();
+            let ground = self.shade(&low, &mut Sampler::new(self.terrain), p, p, angle, 0.0);
             for py in 0..h {
                 for px in 0..w {
                     pixels.set_pixel(px, py, ground);
@@ -238,6 +321,7 @@ impl<'a> TerrainView<'a> {
         };
         // Neighbouring pixels share their terrain cells: read once per frame.
         let mut sampler = Sampler::new(self.terrain);
+        let low = self.low();
         let mut ground_seen = false;
         for py in 0..h {
             for px in 0..w {
@@ -277,7 +361,7 @@ impl<'a> TerrainView<'a> {
                         .map(|t| (centre, t))
                         .or_else(|| hits.into_iter().flatten().next())
                         .unwrap_or((centre, 0.0));
-                    let ground = self.shade(&mut sampler, p + d * t, d, angle, t);
+                    let ground = self.shade(&low, &mut sampler, p + d * t, d, angle, t);
                     if covered == 4 {
                         ground
                     } else {
@@ -310,7 +394,15 @@ impl<'a> TerrainView<'a> {
 
     /// The colour of the ground at `q` on the sphere, seen along `d` from `t` metres by a pixel
     /// `angle` radians wide.
-    fn shade(&self, sampler: &mut Sampler, q: Vec3, d: Vec3, angle: f64, t: f64) -> [u8; 3] {
+    fn shade(
+        &self,
+        low: &Low,
+        sampler: &mut Sampler,
+        q: Vec3,
+        d: Vec3,
+        angle: f64,
+        t: f64,
+    ) -> [u8; 3] {
         let n0 = q * q.norm().recip();
         let incidence = (-d.dot(n0)).max(MIN_INCIDENCE);
         let footprint = t * angle / incidence;
@@ -328,10 +420,69 @@ impl<'a> TerrainView<'a> {
         let n = n * n.norm().recip();
         let sun_height = self.sun.dot(n0).max(MIN_INCIDENCE);
         let light = n.dot(self.sun).max(0.0) / sun_height;
-        rgb(self
+        let light = if self.shaded(low, q) { 0.0 } else { light };
+        let ground = rgb(self
             .theme
-            .shade((AMBIENT + (FLAT - AMBIENT) * light).min(1.0)))
+            .shade((AMBIENT + (FLAT - AMBIENT) * light).min(1.0)));
+        match low.dust {
+            Some(dust) => blend(
+                ground,
+                rgb(self.theme.shade(DUST_GLOW)),
+                haze(dust, q, footprint),
+            ),
+            None => ground,
+        }
     }
+
+    /// Whether the LM hides the Sun from the ground at `q`.
+    fn shaded(&self, low: &Low, q: Vec3) -> bool {
+        let Some((centre, sun)) = low.shadow else {
+            return false;
+        };
+        // The bounding sphere first: most of the ground is far from the shadow.
+        let w = centre - q;
+        let along = w.dot(self.sun);
+        if along <= 0.0 || w.dot(w) - along * along > LM_BOUND.1 * LM_BOUND.1 {
+            return false;
+        }
+        let origin = self.attitude.conjugate().rotate(q - self.position);
+        shape::occludes(origin, sun)
+    }
+}
+
+/// The dust's opacity over the ground at `q`, seen by a pixel of `footprint` metres: the sheet
+/// thins with the distance from under the LM, and its streaks, moving outward, fade where they are
+/// smaller than the pixel.
+fn haze(
+    (under, cross, down, strength, shift): (Vec3, Vec3, Vec3, f64, f64),
+    q: Vec3,
+    footprint: f64,
+) -> f64 {
+    let v = q - under;
+    let r = v.norm();
+    let falloff = 1.0 / (1.0 + (r / DUST_REACH) * (r / DUST_REACH));
+    let turn = v.dot(cross).atan2(v.dot(down)) / std::f64::consts::TAU + 0.5;
+    let sector = (turn * DUST_SECTORS).floor() as i64;
+    let x = r / DUST_CELL - shift;
+    let cell = x.floor();
+    let f = x - cell;
+    let (a, b) = (noise(sector, cell as i64), noise(sector, cell as i64 + 1));
+    let n = a + (b - a) * f;
+    let sharp = (1.0 - footprint / DUST_CELL).clamp(0.0, 1.0);
+    let streak = 0.5 + sharp * (n - 0.5);
+    (strength * falloff * (0.4 + 1.2 * streak)).min(0.95)
+}
+
+/// A value in [0, 1) for a streak cell (SplitMix64).
+fn noise(sector: i64, cell: i64) -> f64 {
+    let mut z = (sector as u64)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(cell as u64)
+        .wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 53) as f64
 }
 
 fn rgb(c: Color) -> [u8; 3] {
@@ -591,5 +742,83 @@ mod tests {
             painted(&view.sky(sky_at(TOUCHDOWN), &catalogue)),
             painted(&view)
         );
+    }
+
+    /// The view from `height` metres over the site, upright, aimed `depression` radians below the
+    /// horizontal downrange-ish along `heading`.
+    fn low(height: f64, heading: f64, depression: f64, fov: f64) -> TerrainView<'static> {
+        static THEME: std::sync::LazyLock<Theme> = std::sync::LazyLock::new(Theme::default);
+        static TERRAIN: std::sync::LazyLock<Terrain> =
+            std::sync::LazyLock::new(|| Terrain::new(0x0A11_0011));
+        let position = Vec3::new(LANDING_SITE_RADIUS + height, 0.0, 0.0);
+        TerrainView::new(&THEME, &TERRAIN, position, Quat::IDENTITY, sun())
+            .aim(heading, -depression)
+            .fov(fov)
+    }
+
+    /// The summed absolute difference of two images.
+    fn difference(a: &Pixels, b: &Pixels) -> u64 {
+        let mut sum = 0;
+        for y in 0..a.height() {
+            for x in 0..a.width() {
+                let (p, q) = (a.get(x, y).unwrap(), b.get(x, y).unwrap());
+                for k in 0..3 {
+                    sum += u64::from(p[k].abs_diff(q[k]));
+                }
+            }
+        }
+        sum
+    }
+
+    #[test]
+    fn dust_rises_below_100_ft_with_the_thrust() {
+        let down = 30.0 * std::f64::consts::PI / 180.0;
+        // Above 100 ft: nothing.
+        let high = low(DUST_ONSET + 5.0, 0.0, down, FIELD_OF_VIEW);
+        assert_eq!(painted(&high.dust(1.0, 0.0)), painted(&high));
+        // Below: more veil with more thrust, none without.
+        let view = low(10.0, 0.0, down, FIELD_OF_VIEW);
+        let clear = painted(&view);
+        let weak = difference(&painted(&view.dust(0.3, 0.0)), &clear);
+        let strong = difference(&painted(&view.dust(0.9, 0.0)), &clear);
+        assert_eq!(painted(&view.dust(0.0, 0.0)), clear);
+        assert!(weak > 0 && strong > weak, "{weak} {strong}");
+        // The ground stays visible: the veiled image still varies.
+        let veiled = painted(&view.dust(1.0, 0.0));
+        let first = veiled.get(0, veiled.height() - 1);
+        assert!((0..veiled.width()).any(|x| veiled.get(x, veiled.height() - 1) != first));
+        // The streaks move outward with time.
+        assert_ne!(painted(&view.dust(0.6, 0.5)), painted(&view.dust(0.6, 0.0)));
+    }
+
+    #[test]
+    fn the_shadow_falls_away_from_the_sun() {
+        // 20 m up: the shadow lies 10.9° below the horizontal, opposite the Sun.
+        let away = -sun();
+        let heading = (-away.y).atan2(away.z);
+        let view = low(
+            20.0,
+            heading,
+            -away.x.asin(),
+            20.0 * std::f64::consts::PI / 180.0,
+        );
+        let lit = painted(&view);
+        let dark = painted(&view.shadow());
+        let centre = |p: &Pixels| {
+            p.get(100, 72)
+                .unwrap()
+                .iter()
+                .map(|&v| u32::from(v))
+                .sum::<u32>()
+        };
+        assert!(centre(&dark) < centre(&lit));
+        // Looking toward the Sun's side instead: no shadow there.
+        let view = low(
+            20.0,
+            heading + 1.0,
+            -away.x.asin(),
+            20.0 * std::f64::consts::PI / 180.0,
+        );
+        assert_eq!(painted(&view.shadow()), painted(&view));
     }
 }

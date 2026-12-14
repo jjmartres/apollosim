@@ -2,7 +2,8 @@
 //! than 8 ms (APS-51), through the function painter ([`HalfBlocks`]) and through the raster
 //! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
 //! APS-52) at the P64 approach and low over West crater, and the commander's window around it
-//! (APS-53), with the Earth and the stars windows-up (APS-54).
+//! (APS-53), with the Earth and the stars windows-up (APS-54), and with the LM's shadow and the
+//! blowing dust 15 m up (APS-55).
 
 use std::hint::black_box;
 
@@ -111,6 +112,17 @@ fn commander_window(c: &mut Criterion) {
     let view = CommanderWindow::new(&theme, &terrain, position, pitch(1.4), sun())
         .sky(sky(TOUCHDOWN), &catalogue);
     c.bench_function("commander_window_sky_100x36", |b| {
+        b.iter(|| {
+            view.render(WINDOW, &mut buf, &mut pixels);
+            black_box(&buf);
+        });
+    });
+    // P66: upright 15 m over the site, half thrust, the shadow and the dust.
+    let low = Vec3::new(LANDING_SITE_RADIUS + 15.0, 0.0, 0.0);
+    let view = CommanderWindow::new(&theme, &terrain, low, Quat::IDENTITY, sun())
+        .shadow()
+        .dust(0.45, 3.0);
+    c.bench_function("commander_window_low_100x36", |b| {
         b.iter(|| {
             view.render(WINDOW, &mut buf, &mut pixels);
             black_box(&buf);
