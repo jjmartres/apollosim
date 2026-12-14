@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- P64 and P65 in the simplified computer (APS-35): the approach phase with the landing point
+  designator (V06N64 with the redesignation time and LPD angle), landing site redesignation by
+  hand-controller clicks after PRO, the window turned toward the site, the landing radar antenna
+  to position 2 before high gate, the altitude reasonableness test, and P65 velocity nulling at
+  low gate. From the pre-PDI orbit, P65 comes 152 s after P64 at 48 m, 51 m from the site.
+
 - P63, the braking phase, in the simplified computer (APS-34): ignition algorithm (IGNALG),
   BURNBABY countdown with ullage and V99 "please enable engine", quadratic guidance towards the
   Apollo 11 high-gate targets, throttle at the FTP until the commanded thrust is throttleable,

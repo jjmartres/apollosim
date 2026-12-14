@@ -743,6 +743,9 @@ hazardous terrain.
   azimuth) and updates the LPD angle.
 - Automatic transition to P65/P66 according to the crew selection.
 
+Note (APS-35): the flight software's steps are the other way round, 2° in azimuth (AZEACH) and
+0.5° in elevation (ELEACH); they are followed. The crew's P66 selection comes with APS-36.
+
 ### APS-36 · [Story] P66 rate-of-descent and P68 landing confirmation
 
 | Field | Value |

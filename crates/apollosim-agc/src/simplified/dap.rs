@@ -20,8 +20,9 @@
 //!
 //! With the mode control switch at ATT HOLD the attitude at engagement is held; at AUTO, a
 //! commanded thrust direction is reached by the shortest rotation at the maneuver rate (0.5, 2, 5
-//! or 10°/s [SRC-01 `ATTITUDE_MANEUVER_ROUTINE.agc`]), roll about the thrust axis left free; at
-//! OFF nothing fires and the target follows the vehicle.
+//! or 10°/s [SRC-01 `ATTITUDE_MANEUVER_ROUTINE.agc`]), then turned about the thrust axis at the
+//! same rate to bring the window (+Z) toward a commanded window vector (FINDCDUW), if any; at OFF
+//! nothing fires and the target follows the vehicle.
 //!
 //! Simplifications: the attitude, rate and offset acceleration of each axis come from a
 //! three-state filter on the gimbal-angle attitude that knows the commanded jet effect (the flight
@@ -223,6 +224,7 @@ pub struct Dap {
     rate: f64,
     target: Matrix,
     goal: Option<Vector>,
+    window: Option<Vector>,
     axes: [Axis; 3],
     engaged: bool,
     step: u32,
@@ -245,6 +247,7 @@ impl Default for Dap {
             rate: MANEUVER_RATES[1],
             target: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             goal: None,
+            window: None,
             axes: [Axis::default(); 3],
             engaged: false,
             step: 0,
@@ -290,9 +293,24 @@ impl Dap {
         }
     }
 
-    /// Forgets the commanded direction: the target attitude is held.
+    /// Asks for the window (body +Z) to turn toward `window` about the thrust axis, stable-member
+    /// axes (FINDCDUW); taken up in AUTO with a commanded direction. A zero vector is ignored.
+    pub fn turn_window(&mut self, window: [f64; 3]) {
+        let n = dot(window, window).sqrt();
+        if n > 0.0 {
+            self.window = Some(window.map(|c| c / n));
+        }
+    }
+
+    /// The commanded window direction, if any.
+    pub fn window(&self) -> Option<[f64; 3]> {
+        self.window
+    }
+
+    /// Forgets the commanded direction and window: the target attitude is held.
     pub fn hold(&mut self) {
         self.goal = None;
+        self.window = None;
     }
 
     /// The commanded thrust direction, if any.
@@ -407,6 +425,27 @@ impl Dap {
                     dot(column(&self.target, 2), u),
                 ];
                 target_rate = body.map(|c| c * turn / t);
+            }
+            // Then the window turns toward its vector about the thrust axis.
+            if let Some(w) = self.window {
+                let x = column(&self.target, 0);
+                let z = column(&self.target, 2);
+                let along = dot(w, x);
+                let wp = [
+                    w[0] - along * x[0],
+                    w[1] - along * x[1],
+                    w[2] - along * x[2],
+                ];
+                let angle = atan2(dot(cross(z, wp), x), dot(z, wp));
+                if dot(wp, wp) > 1e-12 && angle != 0.0 {
+                    let turn = if angle > 0.0 {
+                        angle.min(self.rate * t)
+                    } else {
+                        angle.max(-self.rate * t)
+                    };
+                    self.target = product(&rotation(x, turn), &self.target);
+                    target_rate[0] += turn / t;
+                }
             }
         }
         // The estimates: predict with the jets fired, the offsets and the target's motion, then
@@ -663,6 +702,47 @@ mod tests {
         dap.point([-1.0, 0.0, 0.0]);
         dap.step(&sensors(ModeControl::Auto), &IDENTITY, 15_000.0, 0.0);
         assert!(dap.target()[0][0] < 1.0);
+    }
+
+    #[test]
+    fn the_window_turns_about_the_thrust_axis() {
+        // FINDCDUW: thrust axis on its goal, the window (+Z) rolls toward its vector at the
+        // maneuver rate, the thrust axis left in place.
+        let mut dap = Dap::default();
+        dap.point([1.0, 0.0, 0.0]);
+        dap.turn_window([0.0, 0.0, 0.0]);
+        assert_eq!(dap.window(), None);
+        dap.turn_window([3.0, 1.0, 1.0]);
+        assert!(dap.window().is_some());
+        for _ in 0..50 {
+            dap.step(&sensors(ModeControl::Auto), &IDENTITY, 15_000.0, 0.0);
+        }
+        let z = column(&dap.target(), 2);
+        let rolled = atan2(-z[1], z[2]);
+        assert!(
+            (rolled.abs() - 10.0 * 0.2 * DEG).abs() < 1e-12,
+            "{}",
+            rolled / DEG
+        );
+        for _ in 0..2_000 {
+            dap.step(&sensors(ModeControl::Auto), &IDENTITY, 15_000.0, 0.0);
+        }
+        let z = column(&dap.target(), 2);
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        assert!((z[1] - h).abs() < 1e-9 && (z[2] - h).abs() < 1e-9, "{z:?}");
+        assert!((dap.target()[0][0] - 1.0).abs() < 1e-12);
+        // ATT HOLD: no turn; hold forgets the window.
+        let before = dap.target();
+        dap.turn_window([0.0, 0.0, 1.0]);
+        dap.step(
+            &sensors(ModeControl::AttitudeHold),
+            &IDENTITY,
+            15_000.0,
+            0.0,
+        );
+        assert_eq!(dap.target(), before);
+        dap.hold();
+        assert_eq!(dap.window(), None);
     }
 
     #[test]

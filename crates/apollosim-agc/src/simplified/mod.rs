@@ -5,7 +5,8 @@
 //! the flight computer's limits and alarms (APS-32, [`Executive`]), and navigates from the IMU
 //! once a state vector is loaded (APS-109, [`Navigation`]); its digital autopilot ([`Dap`],
 //! APS-110) holds or turns the attitude and trims the descent engine. P63 ([`Burn`], APS-34) flies
-//! the braking phase from ignition to high gate; P64 and P66 come with APS-35 and APS-36.
+//! the braking phase from ignition to high gate, P64 the approach with landing point
+//! redesignation and P65 velocity nulling at low gate (APS-35); P66 comes with APS-36.
 //! [`Lgc::apollo11_alarms`] carries the landing programs' workload so that the Apollo 11 1202 alarm
 //! can be re-lived.
 
@@ -38,7 +39,7 @@ use std::time::Duration;
 
 use crate::Agc;
 use crate::dsky::{Display, Input, Pair};
-use crate::io::{Commands, Jets, LandingRadar, RadarPosition, Sensors};
+use crate::io::{Commands, Jets, LandingRadar, ModeControl, RadarPosition, Sensors};
 use crate::reference::Reference;
 
 /// The guidance quantities the descent nouns show, in SI units. They stay at zero until the
@@ -138,14 +139,23 @@ impl Lgc {
         let Some(state) = self.navigation.state_vector() else {
             return;
         };
-        if !radar.range_good {
+        // HIGATASK: no radar data from the position-2 command until the antenna gets there.
+        let (repositioning, after_high_gate) = self.burn.map_or((false, false), |b| {
+            (
+                b.position2 && radar.position != RadarPosition::Two,
+                b.landing.phase != landing::Phase::Braking,
+            )
+        });
+        if !radar.range_good || repositioning {
             return;
         }
         let attitude = self.navigation.body_to_stable();
         let (delta_h, correction) =
             landing::altitude_update(radar.altitude, beam, &attitude, state.position);
         self.guidance.delta_h = delta_h;
-        if self.lr_updates {
+        // After high gate, altitude data off by more than DELQFIX + H/8 are not believed.
+        let reasonable = !after_high_gate || landing::reasonable(delta_h, state.position);
+        if self.lr_updates && reasonable {
             self.navigation.correct_position(correction);
         }
     }
@@ -168,6 +178,10 @@ impl Agc for Lgc {
         if cycled {
             self.radar_update(&sensors.radar);
         }
+        self.redesignation_clicks(
+            sensors.crew.rhc_clicks,
+            sensors.crew.mode_control == ModeControl::Auto,
+        );
         let burn = self.burn_step(cycled);
         let (mut jets, trim) = self.dap.step(
             sensors,
@@ -183,9 +197,9 @@ impl Agc for Lgc {
         Commands {
             engine: burn.engine,
             thrust: burn.thrust,
+            radar_position2: burn.position2,
             jets,
             trim,
-            ..Commands::default()
         }
     }
 
@@ -234,7 +248,7 @@ mod tests {
         let nouns: Vec<u8> = r.nouns.iter().map(|n| n.number).collect();
         assert_eq!(nouns, [9, 36, 60, 61, 62, 63, 64, 68]);
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
-        assert_eq!(programs, [0, 63, 64]);
+        assert_eq!(programs, [0, 63, 64, 65]);
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
         assert!(r.programs.iter().all(|p| !p.name.is_empty()));
         for n in r.nouns {

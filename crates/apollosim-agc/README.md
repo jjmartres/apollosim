@@ -95,15 +95,32 @@ Simplified Lunar Guidance Computer (`simplified`):
     towards the high-gate targets, time to go from the phase's cubic, the thrust pointed along the
     commanded acceleration; the throttle holds the FTP until the needed thrust falls below
     5,985 lbf and returns to it above 6,615 lbf; V06N63 refreshed;
-  - at time to go −62 s, P64 with the approach targets (its displays and the LPD come with
-    APS-35);
+  - the autopilot also turns the window (+Z) about the thrust axis: up in the braking phase;
+  - at time to go −68 s the landing radar antenna is commanded to position 2, its data ignored
+    until it gets there;
   - after V57, the altitude is updated from good landing radar range data below 50,000 ft with
     the weight 0.35 (1 − H/HMAX); N68 shows ΔH;
   - N61 (time to go, time from ignition, crossrange), N62 (speed, time from ignition, Δv), N63 and
     N68 show the flight software's quantities;
   - simplifications: the Moon does not rotate; the guidance frame leaves out CGCALC's velocity
-    term; no crew V50N18 for the burn attitude; no radar velocity updates, reasonableness test,
-    antenna position check or throttle lag compensation.
+    term; no crew V50N18 for the burn attitude; no radar velocity updates, antenna position check
+    or throttle lag compensation.
+- P64 and P65, approach and velocity nulling (`Landing::redesignate`, `lpd_angle`, `tredes`;
+  Luminary099 `LUNAR_LANDING_GUIDANCE_EQUATIONS`, `SERVICER`; Apollo 11 erasable load):
+  - at braking time to go −62 s, P64: the time to go moves by DELTTFAP (−110 s), the approach
+    targets are flown, and the window turns toward a blend of downrange and the line of sight to
+    the site (EXNORM);
+  - V06N64 flashes until PRO, which permits redesignation, then shows each pass: R1 the time left
+    to redesignate (−TTF − 34 s, 99 at most) and the LPD angle (the site's depression below the
+    plane normal to the thrust axis), R2 the altitude rate, R3 the altitude;
+  - while time is left, each hand-controller click in AUTO moves the site (REDESIG): roll 2° in
+    azimuth, pitch 0.5° in elevation (forward is farther), the line of sight kept below the
+    horizon;
+  - after high gate, radar altitude data off by more than 200 ft + H/8 are not used;
+  - at approach time to go −12 s, P65 and V06N60: the velocity is nulled toward 3 ft/s down with
+    a 10 s time constant;
+  - simplifications: clicks are counted per step; no ENTER recycle or V34 at V06N64; the crew's
+    P66 selection is APS-36.
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);
