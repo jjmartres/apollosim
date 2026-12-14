@@ -68,6 +68,7 @@ pub struct Navigation {
     attitude: Matrix,
     mass: f64,
     delta_v: f64,
+    cycles: u64,
 }
 
 impl Default for Navigation {
@@ -79,6 +80,7 @@ impl Default for Navigation {
             attitude: IDENTITY,
             mass: 0.0,
             delta_v: 0.0,
+            cycles: 0,
         }
     }
 }
@@ -115,6 +117,35 @@ pub fn body_to_stable(cdu: &Cdu) -> Matrix {
     [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
 }
 
+/// One average-G step of `dt` seconds from `state` (gravity `g0` there) with the velocity change
+/// `dv`: the new position and velocity, and the gravity at the new position.
+fn average_g(state: &StateVector, dv: Vector, g0: Vector, dt: f64) -> (Vector, Vector, Vector) {
+    let half = scale(add(dv, scale(g0, dt)), 0.5);
+    let position = add(state.position, scale(add(state.velocity, half), dt));
+    let g1 = lunar_gravity(position);
+    let velocity = add(add(state.velocity, dv), scale(add(g0, g1), 0.5 * dt));
+    (position, velocity, g1)
+}
+
+/// `state` coasted (no thrust) to the time `to`, by average-G steps of [`CYCLE`] and a last shorter
+/// one; a time before the state's epoch leaves it unchanged. The ignition algorithm uses it as
+/// IGNALG's integration of the state forward [SRC-01 `THE_LUNAR_LANDING.agc`].
+pub fn coast(state: StateVector, to: Duration) -> StateVector {
+    let mut s = state;
+    let mut g = lunar_gravity(s.position);
+    while s.epoch < to {
+        let step = (to - s.epoch).min(CYCLE);
+        let (position, velocity, g1) = average_g(&s, [0.0; 3], g, step.as_secs_f64());
+        s = StateVector {
+            position,
+            velocity,
+            epoch: s.epoch + step,
+        };
+        g = g1;
+    }
+    s
+}
+
 impl Navigation {
     /// Replaces the state vector, as an uplink does; pulses summed so far are dropped.
     pub fn load(&mut self, state: StateVector) {
@@ -141,6 +172,20 @@ impl Navigation {
     /// The magnitude of the last cycle's velocity change from the accelerometers, m/s.
     pub fn delta_v(&self) -> f64 {
         self.delta_v
+    }
+
+    /// How many navigation cycles have run since the computer started.
+    pub fn cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    /// Moves the state vector's position by `delta`, m (the landing radar's position update);
+    /// nothing without a state vector.
+    pub fn correct_position(&mut self, delta: [f64; 3]) {
+        if let Some(state) = &mut self.state {
+            state.position = add(state.position, delta);
+            self.gravity = lunar_gravity(state.position);
+        }
     }
 
     /// The body-to-stable-member matrix of the latest gimbal angles.
@@ -173,12 +218,9 @@ impl Navigation {
         // MASSMON: the mass the engine burned for this velocity change.
         self.delta_v = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
         self.mass -= self.mass * self.delta_v / DPS_EXHAUST_VELOCITY;
-        let g0 = self.gravity;
-        let half = scale(add(dv, scale(g0, dt)), 0.5);
-        let position = add(state.position, scale(add(state.velocity, half), dt));
-        let g1 = lunar_gravity(position);
-        let velocity = add(add(state.velocity, dv), scale(add(g0, g1), 0.5 * dt));
+        let (position, velocity, g1) = average_g(&state, dv, self.gravity, dt);
         self.gravity = g1;
+        self.cycles += 1;
         StateVector {
             position,
             velocity,
@@ -280,6 +322,36 @@ mod tests {
         // FR-007: no state vector, no navigation.
         assert_eq!(nav.state_vector(), None);
         assert_eq!(nav.pulses, [0; 3]);
+    }
+
+    #[test]
+    fn coasting_is_the_cycle_without_pulses() {
+        let s = orbit();
+        let mut nav = Navigation::default();
+        nav.load(s);
+        fly(&mut nav, 0, 300, [0; 3]);
+        assert_eq!(nav.cycles(), 3);
+        assert_eq!(
+            coast(s, Duration::from_secs(6)),
+            nav.state_vector().unwrap()
+        );
+        // A last shorter step, and no step backwards.
+        let c = coast(s, Duration::from_millis(2_500));
+        assert_eq!(c.epoch, Duration::from_millis(2_500));
+        close(coast(coast(s, CYCLE), Duration::from_millis(2_500)), c);
+        assert_eq!(coast(c, Duration::from_secs(1)), c);
+    }
+
+    #[test]
+    fn the_position_can_be_corrected() {
+        let mut nav = Navigation::default();
+        nav.correct_position([1.0, 0.0, 0.0]);
+        assert_eq!(nav.state_vector(), None);
+        nav.load(orbit());
+        nav.correct_position([0.0, 0.0, -5.0]);
+        let p = nav.state_vector().unwrap().position;
+        assert_eq!(p, [orbit().position[0], 0.0, -5.0]);
+        assert_eq!(nav.gravity, lunar_gravity(p));
     }
 
     fn orbit() -> StateVector {

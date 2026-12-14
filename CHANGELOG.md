@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- P63, the braking phase, in the simplified computer (APS-34): ignition algorithm (IGNALG),
+  BURNBABY countdown with ullage and V99 "please enable engine", quadratic guidance towards the
+  Apollo 11 high-gate targets, throttle at the FTP until the commanded thrust is throttleable,
+  landing radar altitude updates after V57, nouns 61 and 62, and the switch to P64 at high gate.
+  From the pre-PDI orbit, throttle-down comes 380 s after ignition and P64 at 508 s
+  (Apollo 11: 386 s and about 507 s).
+
 - Digital autopilot in the simplified computer (APS-110): attitude hold (ATT HOLD, AUTO) and
   automatic maneuvers of the thrust axis at the selected rate, firing the flight software's P, U
   and V jet groups every 100 ms; descent engine trim from the offset acceleration (TIMEGMBL);

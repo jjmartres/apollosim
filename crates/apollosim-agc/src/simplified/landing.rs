@@ -1,0 +1,618 @@
+//! Lunar landing guidance: the ignition algorithm and the braking and approach phases of P63 and
+//! P64 [SRC-01 `LUNAR_LANDING_GUIDANCE_EQUATIONS.agc`, `THE_LUNAR_LANDING.agc`,
+//! `THROTTLE_CONTROL_ROUTINES.agc`], with the Apollo 11 targets and constants [SRC-26].
+//!
+//! Every 2 s, after the navigation cycle, a guidance pass:
+//!
+//! - expresses the state in the guidance frame CG (X up through the landing site, Z downrange,
+//!   Y across): RG = CG (R − LAND), VG = CG V (CALCRGVG; the Moon does not rotate here);
+//! - solves the time to go TTF (negative) from the phase's cubic
+//!   J*·t³ + A*·t² + (V* + 6 VGz)·t + 24 (RDGz − RGz) = 0 (TTF/8CL, ROOTPSRS), from the last value
+//!   advanced by the elapsed time (TTFINCR);
+//! - computes the commanded acceleration with the lead-time compensation of QUADGUID: with
+//!   q = (TTF + 2.2 s)/TTF,
+//!   ACG = (6q² − 6q + 1) ADG + 6 ((4q² − 3q) VDG + (2q² − q) VG)/TTF + 12 (3q² − 2q)(RDG − RG)/TTF²,
+//!   which is the published quadratic guidance for q = 1;
+//! - removes gravity, AFC = ACG − g, and keeps the deceleration downrange within what the engine
+//!   can give, AFCz ≥ −√((HIGHESTF/m)² − AFCx² − AFCy²) (AFCCALC);
+//! - erects the frame for the next pass, unless TTF is within the phase's TCGF of its end
+//!   (CGCALC), and switches phase when TTF passes −TEND (EXTLOGIC).
+//!
+//! The throttle stays at the fixed throttle position (FTP) until the needed thrust m·|AFC| falls
+//! below LOWCRIT, then follows it, and returns to the FTP above HIGHCRIT.
+//!
+//! Simplifications: the frame leaves out CGCALC's GAINBRAK term (a velocity term that only turns
+//! the frame toward the predicted crossrange; its scaling is ambiguous and our trajectories are
+//! in-plane), the throttle lag compensation (THROTLAG) is not modelled, and the ignition
+//! algorithm starts from a fixed guess instead of TLAND − GUIDDURN.
+
+use std::time::Duration;
+
+use super::navigation::{Matrix, StateVector, coast, lunar_gravity};
+
+/// One foot, m.
+const FT: f64 = 0.3048;
+/// One pound-force, N.
+const LBF: f64 = 4.448_221_615_260_5;
+
+/// The landing site, stable-member axes: RLS, the site on the simulation's +X axis [SRC-26].
+pub const LANDING_SITE: [f64; 3] = [1_735_016.737_308_750_6, 0.0, 0.0];
+/// The descent engine's rated thrust, N (10,500 lbf), the throttle command's unit.
+pub const RATED_THRUST: f64 = 10_500.0 * LBF;
+/// The largest thrust guidance counts on, N: HIGHESTF, 4.34546769 B-12 [SRC-01].
+pub const HIGHESTF: f64 = 43_454.676_9;
+/// Below this needed thrust the throttle leaves the FTP, N (LOWCRIT, 5,985 lbf) [SRC-26].
+pub const LOWCRIT: f64 = 5_985.0 * LBF;
+/// Above this needed thrust the throttle returns to the FTP, N (HIGHCRIT, 6,615 lbf) [SRC-26].
+pub const HIGHCRIT: f64 = 6_615.0 * LBF;
+/// The minimum throttle command, a fraction of rated thrust.
+pub const MIN_THROTTLE: f64 = 0.1;
+/// The throttle command at the FTP: full, the engine's stop holds it at the FTP.
+pub const FTP_COMMAND: f64 = 1.0;
+/// LEADTIME, s: how far guidance is projected forward (−220 cs) [SRC-26].
+pub const LEADTIME: f64 = -2.2;
+/// ZOOMTIME, s: throttle-up after the nominal ignition, and the ignition algorithm's evaluation
+/// point after TIG [SRC-26].
+pub const ZOOMTIME: Duration = Duration::from_secs(26);
+
+/// The ignition criterion of the Apollo 11 load [SRC-26]: RIGNX, RIGNZ (m), KIGNX, KIGNY (1/m),
+/// KIGNV (s), VIGN (m/s).
+const RIGNX: f64 = -39_782.453_328;
+const RIGNZ: f64 = -436_655.657;
+const KIGNX: f64 = -0.617_631;
+const KIGNY: f64 = -2.477_034_120_7e-6;
+const KIGNV: f64 = -410.0;
+const VIGN: f64 = 16.902_562_08 * 100.0;
+/// DDUMCRIT, s: the ignition algorithm's convergence criterion (8 cs).
+const DDUMCRIT: f64 = 0.08;
+/// The ignition algorithm's first guess of TIG + ZOOMTIME, from the state vector's epoch.
+const FIRST_GUESS: f64 = 600.0;
+/// The first guess of the braking phase's time to go, s.
+const FIRST_TTF: f64 = -600.0;
+
+/// A 3-vector.
+type Vector = [f64; 3];
+
+/// The targets of a landing phase, guidance frame [SRC-26].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Targets {
+    /// RDG, m.
+    pub position: Vector,
+    /// VDG, m/s.
+    pub velocity: Vector,
+    /// ADG, m/s².
+    pub acceleration: Vector,
+    /// The time-to-go cubic's coefficients J*, A*, V* (JDG2TTF, ADG2TTF, VDG2TTF).
+    pub cubic: [f64; 3],
+    /// TEND, s: the phase ends when TTF passes −TEND.
+    pub end: f64,
+    /// TCGF, s: the frame is no longer erected once TTF passes −TCGF.
+    pub frame_freeze: f64,
+}
+
+/// The braking phase (P63): RBRFG, VBRFG, ABRFG, JBRFG*, ABRFG*, VBRFG*, TENDBRAK, TCGFBRAK.
+pub const BRAKING: Targets = Targets {
+    position: [171.835 * FT, 0.0, -10_678.596 * FT],
+    velocity: [-105.876 * FT, 0.0, -1.040 * FT],
+    acceleration: [0.6241 * FT, 0.0, -9.1044 * FT],
+    cubic: [-0.018_826_77 * FT, -54.6264 * FT, -18.72 * FT],
+    end: 62.0,
+    frame_freeze: 30.0,
+};
+
+/// The approach phase (P64): RAPFG, VAPFG, AAPFG, JAPFG*, AAPFG*, VAPFG*, TENDAPPR, TCGFAPPR.
+pub const APPROACH: Targets = Targets {
+    position: [111.085 * FT, 0.0, -26.794 * FT],
+    velocity: [-4.993 * FT, 0.0, 0.248 * FT],
+    acceleration: [-0.2624 * FT, 0.0, -0.5120 * FT],
+    cubic: [0.001_807_72 * FT, -3.072 * FT, 4.464 * FT],
+    end: 12.0,
+    frame_freeze: 30.0,
+};
+
+/// The landing phase guidance is flying.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+    /// P63, towards high gate.
+    #[default]
+    Braking,
+    /// P64, towards low gate.
+    Approach,
+}
+
+impl Phase {
+    /// The phase's targets.
+    pub fn targets(self) -> &'static Targets {
+        match self {
+            Phase::Braking => &BRAKING,
+            Phase::Approach => &APPROACH,
+        }
+    }
+}
+
+fn dot(a: Vector, b: Vector) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vector, b: Vector) -> Vector {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn sub(a: Vector, b: Vector) -> Vector {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn norm(a: Vector) -> f64 {
+    dot(a, a).sqrt()
+}
+
+fn unit(a: Vector) -> Option<Vector> {
+    let n = norm(a);
+    (n > 0.0).then(|| a.map(|c| c / n))
+}
+
+/// `m` times `v`.
+fn apply(m: &Matrix, v: Vector) -> Vector {
+    [dot(m[0], v), dot(m[1], v), dot(m[2], v)]
+}
+
+/// The transpose of `m` times `v`: back from the guidance frame.
+fn apply_t(m: &Matrix, v: Vector) -> Vector {
+    std::array::from_fn(|i| m[0][i] * v[0] + m[1][i] * v[1] + m[2][i] * v[2])
+}
+
+/// The guidance frame for the LM at `position`, by rows: X up through the landing site, Y normal
+/// to the site and the LM, Z = X × Y downrange (CGCALC without its velocity term); `None` when
+/// the LM is right above the site.
+pub fn frame(position: Vector) -> Option<Matrix> {
+    let x = unit(LANDING_SITE)?;
+    let y = unit(cross(sub(LANDING_SITE, position), LANDING_SITE))?;
+    Some([x, y, cross(x, y)])
+}
+
+/// The time to go of `targets` for the guidance-frame state `rg`, `vg`, from `guess`: Newton's
+/// method on the phase's cubic (ROOTPSRS).
+pub fn time_to_go(targets: &Targets, guess: f64, rg: Vector, vg: Vector) -> f64 {
+    let [j, a, v] = targets.cubic;
+    let b = v + 6.0 * vg[2];
+    let c = 24.0 * (targets.position[2] - rg[2]);
+    let mut t = guess;
+    for _ in 0..20 {
+        let f = ((j * t + a) * t + b) * t + c;
+        let d = (3.0 * j * t + 2.0 * a) * t + b;
+        if d == 0.0 {
+            break;
+        }
+        let step = f / d;
+        t -= step;
+        if step.abs() < 1e-6 {
+            break;
+        }
+    }
+    t
+}
+
+/// The commanded acceleration ACG of quadratic guidance with QUADGUID's lead-time compensation,
+/// guidance frame, for the time to go `ttf` (negative) and the guidance-frame state `rg`, `vg`.
+pub fn acceleration(targets: &Targets, ttf: f64, rg: Vector, vg: Vector) -> Vector {
+    // "SAFEGUARD THE COMPUTATIONS ... BY FORCING -TTF*LEADTIME > OR = ZERO".
+    let q = if ttf < 0.0 {
+        ((ttf - LEADTIME) / ttf).max(0.0)
+    } else {
+        0.0
+    };
+    let c_vg = 2.0 * q * q - q;
+    let c_r = 3.0 * q * q - 2.0 * q;
+    let c_vdg = 4.0 * q * q - 3.0 * q;
+    let c_adg = 6.0 * q * q - 6.0 * q + 1.0;
+    std::array::from_fn(|i| {
+        let v = 6.0 * (c_vdg * targets.velocity[i] + c_vg * vg[i]) / ttf;
+        let r = 12.0 * c_r * (targets.position[i] - rg[i]) / (ttf * ttf);
+        c_adg * targets.acceleration[i] + if ttf < 0.0 { v + r } else { 0.0 }
+    })
+}
+
+/// The commanded thrust acceleration AFC, guidance frame, from ACG and the gravity `g` (guidance
+/// frame), the downrange deceleration limited to what HIGHESTF gives the mass `mass` (AFCCALC).
+/// Also returns |AFC| before the limit, which the throttle uses.
+pub fn thrust_acceleration(acg: Vector, g: Vector, mass: f64) -> (Vector, f64) {
+    let mut afc = sub(acg, g);
+    let magnitude = norm(afc);
+    let total = HIGHESTF / mass;
+    let h2 = total * total - afc[0] * afc[0] - afc[1] * afc[1];
+    let horizontal = if h2 > 0.0 { h2.sqrt() } else { 0.0 };
+    if afc[2] + horizontal < 0.0 {
+        afc[2] = -horizontal;
+    }
+    (afc, magnitude)
+}
+
+/// The throttle: at the FTP or following the needed thrust (THROTTLE_CONTROL_ROUTINES).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Throttle {
+    /// Whether the throttle is held at the FTP.
+    pub ftp: bool,
+}
+
+impl Default for Throttle {
+    fn default() -> Self {
+        Throttle { ftp: true }
+    }
+}
+
+impl Throttle {
+    /// The thrust command, a fraction of rated thrust, for the needed thrust `fcomp` (N).
+    pub fn command(&mut self, fcomp: f64) -> f64 {
+        if self.ftp && fcomp < LOWCRIT {
+            self.ftp = false;
+        } else if !self.ftp && fcomp > HIGHCRIT {
+            self.ftp = true;
+        }
+        if self.ftp {
+            FTP_COMMAND
+        } else {
+            (fcomp / RATED_THRUST).max(MIN_THROTTLE)
+        }
+    }
+}
+
+/// The landing guidance state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    /// The phase being flown.
+    pub phase: Phase,
+    /// The time to go of the phase, s (negative); `None` before the first pass of a phase.
+    pub ttf: Option<f64>,
+    /// The guidance frame, by rows.
+    pub frame: Option<Matrix>,
+    /// The commanded thrust acceleration, stable-member axes, m/s².
+    pub afc: Vector,
+    /// The needed thrust m·|AFC|, N.
+    pub fcomp: f64,
+    /// The throttle.
+    pub throttle: Throttle,
+    /// The epoch of the last pass.
+    pub epoch: Option<Duration>,
+}
+
+impl Default for Landing {
+    fn default() -> Self {
+        Landing {
+            phase: Phase::Braking,
+            ttf: None,
+            frame: None,
+            afc: [0.0; 3],
+            fcomp: 0.0,
+            throttle: Throttle::default(),
+            epoch: None,
+        }
+    }
+}
+
+impl Landing {
+    /// One guidance pass on the navigated `state` for the LM `mass`; returns whether the phase
+    /// switched.
+    pub fn pass(&mut self, state: &StateVector, mass: f64) -> bool {
+        let targets = self.phase.targets();
+        let elapsed = self
+            .epoch
+            .map_or(0.0, |e| state.epoch.saturating_sub(e).as_secs_f64());
+        self.epoch = Some(state.epoch);
+        let guess = self.ttf.map_or(FIRST_TTF, |t| t + elapsed);
+        let Some(cg) = self.frame.or_else(|| frame(state.position)) else {
+            return false;
+        };
+        let rg = apply(&cg, sub(state.position, LANDING_SITE));
+        let vg = apply(&cg, state.velocity);
+        let ttf = time_to_go(targets, guess, rg, vg);
+        let acg = acceleration(targets, ttf, rg, vg);
+        let g = apply(&cg, lunar_gravity(state.position));
+        let (afc, magnitude) = thrust_acceleration(acg, g, mass);
+        self.afc = apply_t(&cg, afc);
+        self.fcomp = mass * magnitude;
+        self.ttf = Some(ttf);
+        self.frame = if ttf < -targets.frame_freeze {
+            frame(state.position).or(Some(cg))
+        } else {
+            Some(cg)
+        };
+        if self.phase == Phase::Braking && ttf > -targets.end {
+            self.phase = Phase::Approach;
+            // The approach's time to go starts from the braking phase's end.
+            self.ttf = Some(-targets.end);
+            return true;
+        }
+        false
+    }
+}
+
+/// LRWH: the landing radar altitude weight [SRC-26].
+pub const LRWH: f64 = 0.35;
+/// LRHMAX: no altitude update above this altitude, m (50,000 ft) [SRC-26].
+pub const LRHMAX: f64 = 50_000.0 * FT;
+/// The altimeter beam in antenna position 1, body axes (HBEAMANT turned by LRALPHA 0.0163371759
+/// and LRBETA1 0.0665287037 rev [SRC-26]); the same vector as the simulation's radar.
+pub const BEAM_POSITION_1: Vector = [
+    -0.715_322_881_441_634_6,
+    -0.071_604_962_252_077_74,
+    -0.695_115_751_375_318_8,
+];
+/// The altimeter beam in antenna position 2 (LRALPHA2 0.0161680555, LRBETA2 0.0001361111 rev).
+pub const BEAM_POSITION_2: Vector = [
+    -0.937_105_442_512_419_1,
+    -0.035_397_581_696_052_234,
+    -0.347_246_891_946_973_3,
+];
+
+/// The landing radar altitude update (POSUPDAT): the altitude from the slant range `slant` along
+/// the body-axes `beam`, with the body-to-stable `attitude`, at the navigated `position`. Returns
+/// ΔH (radar minus computed altitude, m) and the position correction (m, stable-member axes),
+/// zero above [`LRHMAX`]: ΔH·LRWH·(1 − H/HMAX) along the local vertical.
+pub fn altitude_update(
+    slant: f64,
+    beam: Vector,
+    attitude: &Matrix,
+    position: Vector,
+) -> (f64, Vector) {
+    let Some(up) = unit(position) else {
+        return (0.0, [0.0; 3]);
+    };
+    let beam_sm = apply(attitude, beam);
+    let measured = -slant * dot(beam_sm, up);
+    let computed = norm(position) - norm(LANDING_SITE);
+    let delta_h = measured - computed;
+    if computed >= LRHMAX {
+        return (delta_h, [0.0; 3]);
+    }
+    let k = delta_h * LRWH * (1.0 - computed / LRHMAX);
+    (delta_h, up.map(|c| c * k))
+}
+
+/// The result of the ignition algorithm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ignition {
+    /// The time of ignition.
+    pub tig: Duration,
+    /// The thrust direction at TIG + ZOOMTIME, stable-member axes, unit (R60VSAVE).
+    pub direction: Vector,
+    /// The landing site's distance out of the LM's orbital plane at ignition, m (OUTOFPLN): + to
+    /// the right (north).
+    pub crossrange: f64,
+    /// The guidance frame at the evaluation point, the first pass's frame.
+    pub frame: Matrix,
+    /// The braking phase's time to go at the evaluation point, s (N61 before ignition).
+    pub ttf: Option<f64>,
+}
+
+/// The ignition algorithm (IGNALG): the time of ignition such that the coasting state at
+/// TIG + ZOOMTIME meets the Apollo 11 ignition criterion in the guidance frame, by Newton steps
+/// DDUM, each after three guidance passes (?GUIDSUB); `None` if the frame cannot be erected.
+pub fn ignition(state: StateVector, mass: f64) -> Option<Ignition> {
+    let mut tdec = state.epoch.as_secs_f64() + FIRST_GUESS;
+    let mut result = None;
+    for _ in 0..8 {
+        let at = coast(state, Duration::from_secs_f64(tdec.max(0.0)));
+        let mut landing = Landing::default();
+        let mut cg = frame(at.position)?;
+        let (mut rg, mut vg) = ([0.0; 3], [0.0; 3]);
+        for _ in 0..3 {
+            landing.frame = Some(cg);
+            rg = apply(&cg, sub(at.position, LANDING_SITE));
+            vg = apply(&cg, at.velocity);
+            landing.epoch = None;
+            landing.pass(&at, mass);
+            cg = landing.frame.unwrap_or(cg);
+        }
+        let numerator = (RIGNZ - rg[2])
+            + KIGNY * rg[1] * rg[1]
+            + (rg[0] - RIGNX) * KIGNX
+            + (norm(vg) - VIGN) * KIGNV;
+        let ddum = numerator / (vg[2] - vg[0] * KIGNX);
+        let normal = unit(cross(at.velocity, at.position)).unwrap_or([0.0; 3]);
+        result = Some(Ignition {
+            tig: Duration::from_secs_f64((tdec - ZOOMTIME.as_secs_f64()).max(0.0)),
+            direction: unit(landing.afc).unwrap_or([1.0, 0.0, 0.0]),
+            crossrange: dot(normal, LANDING_SITE),
+            frame: cg,
+            ttf: landing.ttf,
+        });
+        tdec += ddum;
+        if ddum.abs() < DDUMCRIT {
+            break;
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::simplified::navigation::MU_MOON;
+
+    fn close(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= tol
+    }
+
+    /// The LM on a 15 × 110 km orbit, `before` seconds of coasting before perilune, perilune
+    /// `downrange` metres before the site.
+    pub(crate) fn pre_pdi(downrange: f64, before: u32) -> StateVector {
+        let rp = LANDING_SITE[0] + 15_000.0;
+        let ra = LANDING_SITE[0] + 110_000.0;
+        let a = (rp + ra) / 2.0;
+        let vp = (MU_MOON * (2.0 / rp - 1.0 / a)).sqrt();
+        let th = -downrange / LANDING_SITE[0];
+        let (s, c) = (crate::trig::sin(th), crate::trig::cos(th));
+        // Fly backwards by reversing the velocity, then reverse it again.
+        let back = coast(
+            StateVector {
+                position: [rp * c, 0.0, rp * s],
+                velocity: [vp * s, 0.0, -vp * c],
+                epoch: Duration::ZERO,
+            },
+            Duration::from_secs(u64::from(before)),
+        );
+        StateVector {
+            position: back.position,
+            velocity: back.velocity.map(|v| -v),
+            epoch: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn the_frame_is_up_across_and_downrange() {
+        // The LM before the site on −Z, moving +Z.
+        let cg = frame([LANDING_SITE[0] + 10_000.0, 0.0, -400_000.0]).unwrap();
+        assert_eq!(cg, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        assert_eq!(frame(LANDING_SITE.map(|c| c * 1.01)), None);
+    }
+
+    #[test]
+    fn time_to_go_solves_the_cubic() {
+        let rg = [10_000.0, 0.0, -300_000.0];
+        let vg = [-20.0, 0.0, 1_200.0];
+        let t = time_to_go(&BRAKING, FIRST_TTF, rg, vg);
+        let [j, a, v] = BRAKING.cubic;
+        let f = j * t * t * t
+            + a * t * t
+            + (v + 6.0 * vg[2]) * t
+            + 24.0 * (BRAKING.position[2] - rg[2]);
+        assert!(t < 0.0 && f.abs() < 1e-3, "{t} {f}");
+        // At the target with the target velocity, the time to go is (nearly) zero: the other
+        // root of t(A*·t + 24 VDGz) is at −0.46 s.
+        let t0 = time_to_go(&BRAKING, -10.0, BRAKING.position, BRAKING.velocity);
+        assert!(t0.abs() < 0.5, "{t0}");
+    }
+
+    #[test]
+    fn without_lead_the_published_equation_is_recovered() {
+        // Far from the end, q → 1: ACG ≈ ADG + 6(VDG + VG)/TTF + 12(RDG − RG)/TTF².
+        let rg = [5_000.0, 100.0, -100_000.0];
+        let vg = [-30.0, 2.0, 600.0];
+        let ttf = -1.0e9;
+        let acg = acceleration(&BRAKING, ttf, rg, vg);
+        for i in 0..3 {
+            let published = BRAKING.acceleration[i]
+                + 6.0 * (BRAKING.velocity[i] + vg[i]) / ttf
+                + 12.0 * (BRAKING.position[i] - rg[i]) / (ttf * ttf);
+            assert!(close(acg[i], published, 1e-7), "{i}");
+        }
+        // The lead lowers the gains: q = (TTF + 2.2)/TTF.
+        let ttf = -100.0;
+        let q: f64 = 0.978;
+        let acg = acceleration(&BRAKING, ttf, rg, vg);
+        let expected = (6.0 * q * q - 6.0 * q + 1.0) * BRAKING.acceleration[2]
+            + 6.0 * ((4.0 * q * q - 3.0 * q) * BRAKING.velocity[2] + (2.0 * q * q - q) * vg[2])
+                / ttf
+            + 12.0 * (3.0 * q * q - 2.0 * q) * (BRAKING.position[2] - rg[2]) / (ttf * ttf);
+        assert!(close(acg[2], expected, 1e-9), "{} {expected}", acg[2]);
+        // Within the lead time, only the target acceleration is left.
+        assert_eq!(acceleration(&BRAKING, -1.0, rg, vg), BRAKING.acceleration);
+        assert_eq!(acceleration(&BRAKING, 1.0, rg, vg), BRAKING.acceleration);
+    }
+
+    #[test]
+    fn the_downrange_deceleration_is_limited() {
+        let m = 10_000.0;
+        let total = HIGHESTF / m;
+        // Within the limit: unchanged.
+        let (afc, mag) = thrust_acceleration([1.0, 0.0, -2.0], [-1.0, 0.0, 0.0], m);
+        assert_eq!(afc, [2.0, 0.0, -2.0]);
+        assert!(close(mag, 8.0_f64.sqrt(), 1e-12));
+        // Beyond: the downrange part is cut, the vertical kept, |AFC| reported before the cut.
+        let (afc, mag) = thrust_acceleration([1.0, 0.0, -10.0], [-1.0, 0.0, 0.0], m);
+        assert_eq!(afc[0], 2.0);
+        assert!(close(norm(afc), total, 1e-12));
+        assert!(close(mag, 104.0_f64.sqrt(), 1e-12));
+        // Positive downrange acceleration is not limited.
+        let (afc, _) = thrust_acceleration([0.0, 0.0, 10.0], [0.0; 3], m);
+        assert_eq!(afc, [0.0, 0.0, 10.0]);
+        // A vertical need beyond the limit leaves no deceleration.
+        let (afc, _) = thrust_acceleration([10.0, 0.0, -1.0], [0.0; 3], m);
+        assert_eq!(afc, [10.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_throttle_has_hysteresis() {
+        let mut t = Throttle::default();
+        assert_eq!(t.command(9_000.0 * LBF), FTP_COMMAND);
+        assert_eq!(t.command(6_000.0 * LBF), FTP_COMMAND);
+        let c = t.command(5_900.0 * LBF);
+        assert!(!t.ftp && close(c, 5_900.0 / 10_500.0, 1e-12));
+        assert!(close(t.command(6_600.0 * LBF), 6_600.0 / 10_500.0, 1e-12));
+        assert_eq!(t.command(100.0), MIN_THROTTLE);
+        assert_eq!(t.command(6_700.0 * LBF), FTP_COMMAND);
+        assert!(t.ftp);
+    }
+
+    #[test]
+    fn the_phase_switches_at_tend() {
+        let mut landing = Landing::default();
+        // 50 s from the high-gate point: within TENDBRAK.
+        let state = StateVector {
+            position: [
+                LANDING_SITE[0] + BRAKING.position[0] + 50.0 * 32.0,
+                0.0,
+                BRAKING.position[2] - 50.0 * 60.0,
+            ],
+            velocity: [-32.0, 0.0, 60.0],
+            epoch: Duration::from_secs(100),
+        };
+        landing.ttf = Some(-50.0);
+        assert!(landing.pass(&state, 10_000.0));
+        assert_eq!(landing.phase, Phase::Approach);
+        assert_eq!(landing.ttf, Some(-62.0));
+        assert!(!landing.pass(&state, 10_000.0));
+        assert_eq!(Phase::Approach.targets(), &APPROACH);
+    }
+
+    #[test]
+    fn the_radar_altitude_pulls_the_position() {
+        // Straight down beam (body −X with identity attitude would be up: use −X body = down when
+        // the LM's +X is up).
+        let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let h = 3_000.0;
+        let p = [LANDING_SITE[0] + h, 0.0, 0.0];
+        let (dh, c) = altitude_update(h - 100.0, [-1.0, 0.0, 0.0], &id, p);
+        assert!(close(dh, -100.0, 1e-9));
+        let k = -100.0 * LRWH * (1.0 - h / LRHMAX);
+        assert!(close(c[0], k, 1e-9) && c[1] == 0.0 && c[2] == 0.0, "{c:?}");
+        // A slanted beam reads a longer range for the same altitude.
+        let b = BEAM_POSITION_1;
+        let (dh, _) = altitude_update(h / -b[0], b, &id, p);
+        assert!(close(dh, 0.0, 1e-9), "{dh}");
+        // Above HMAX: ΔH, but no correction.
+        let high = [LANDING_SITE[0] + 20_000.0, 0.0, 0.0];
+        let (dh, c) = altitude_update(19_000.0, [-1.0, 0.0, 0.0], &id, high);
+        assert!(close(dh, -1_000.0, 1e-9) && c == [0.0; 3]);
+        assert_eq!(altitude_update(1.0, b, &id, [0.0; 3]), (0.0, [0.0; 3]));
+        assert!(close(norm(BEAM_POSITION_2), 1.0, 1e-8));
+    }
+
+    #[test]
+    fn the_ignition_algorithm_converges_on_the_criterion() {
+        let s = pre_pdi(480_000.0, 600);
+        let ign = ignition(s, 15_100.0).unwrap();
+        let tig = ign.tig.as_secs_f64();
+        assert!((550.0..650.0).contains(&tig), "{tig}");
+        // At TIG + ZOOMTIME the coasting state meets the criterion.
+        let at = coast(s, ign.tig + ZOOMTIME);
+        let cg = ign.frame;
+        let rg = apply(&cg, sub(at.position, LANDING_SITE));
+        let vg = apply(&cg, at.velocity);
+        let wanted =
+            RIGNZ + KIGNY * rg[1] * rg[1] + KIGNX * (rg[0] - RIGNX) + KIGNV * (norm(vg) - VIGN);
+        assert!(close(rg[2], wanted, 200.0), "{} {wanted}", rg[2]);
+        // The burn direction is mostly against the velocity, a little up.
+        let v = unit(at.velocity).unwrap();
+        assert!(dot(ign.direction, v) < -0.9, "{:?}", ign.direction);
+        assert!(close(norm(ign.direction), 1.0, 1e-12));
+        assert!(close(ign.crossrange, 0.0, 1e-6));
+        // Moving the perilune moves TIG by the same coasting time.
+        let later = ignition(pre_pdi(490_000.0, 600), 15_100.0).unwrap();
+        assert!(later.tig > ign.tig);
+    }
+}

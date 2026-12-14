@@ -52,6 +52,28 @@ pub(crate) const NOUNS: &[Noun] = &[
     },
     // 63: VEL3, VEL3, COMP ALT.
     Noun {
+        number: 61,
+        name: "TIME TO GO, TIME FROM IGN, CROSSRANGE",
+        components: [
+            c("TIME TO GO IN BRAKING PHASE", MinSec),
+            c("TIME FROM IGNITION", MinSec),
+            c("CROSSRANGE DISTANCE", Pos7),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    Noun {
+        number: 62,
+        name: "VELOCITY, TIME FROM IGNITION, DELTA V",
+        components: [
+            c("ABSOLUTE VALUE OF VELOCITY", Vel3),
+            c("TIME FROM IGNITION", MinSec),
+            c("ACCUMULATED DELTA V", Vel3),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    Noun {
         number: 63,
         name: "SPEED, ALTITUDE RATE, ALTITUDE",
         components: [
@@ -132,6 +154,16 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
             vel3(g.horizontal_velocity),
             vel3(g.altitude_rate),
             feet(g.altitude),
+        ],
+        61 => [
+            round(g.time_to_go),
+            round(g.time_from_ignition),
+            pos7(g.crossrange),
+        ],
+        62 => [
+            vel3(g.speed),
+            round(g.time_from_ignition),
+            vel3(g.delta_v_total),
         ],
         63 => [vel3(g.speed), vel3(g.altitude_rate), feet(g.altitude)],
         64 => [
@@ -282,7 +314,7 @@ mod tests {
             n36.components.map(|c| c.format),
             [Format::Hours, Format::Minutes, Format::Centiseconds]
         );
-        for n in [60, 63, 64, 68] {
+        for n in [60, 61, 62, 63, 64, 68] {
             let d = noun(n).unwrap();
             assert_eq!(d.base, Base::Decimal, "N{n}");
             assert!(!d.loadable, "N{n}");
@@ -299,8 +331,16 @@ mod tests {
             noun(68).unwrap().components.map(|c| c.format),
             [Format::Pos7, Format::MinSec, Format::CompAlt]
         );
+        assert_eq!(
+            noun(61).unwrap().components.map(|c| c.format),
+            [Format::MinSec, Format::MinSec, Format::Pos7]
+        );
+        assert_eq!(
+            noun(62).unwrap().components.map(|c| c.format),
+            [Format::Vel3, Format::MinSec, Format::Vel3]
+        );
         // N69 is SPARE in Luminary099; anything else is outside the subset.
-        for n in [0, 1, 10, 61, 69, 99] {
+        for n in [0, 1, 10, 65, 69, 99] {
             assert!(noun(n).is_none(), "N{n}");
         }
     }

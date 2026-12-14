@@ -533,6 +533,182 @@ mod tests {
         assert!(end < 0.3, "{start}° → {end}°");
     }
 
+    /// Presses `keys` on `lgc`: V N E P digits, as on the DSKY.
+    fn press(lgc: &mut apollosim_agc::simplified::Lgc, keys: &str) {
+        use apollosim_agc::dsky::Key;
+        for c in keys.chars() {
+            let key = match c {
+                'V' => Key::Verb,
+                'N' => Key::Noun,
+                'E' => Key::Entr,
+                'P' => Key::Pro,
+                ' ' => continue,
+                d => Key::Digit(d.to_digit(10).unwrap() as u8),
+            };
+            lgc.key(key.input());
+        }
+    }
+
+    /// The Apollo 11 LM of `lm_run` on a 15 × 110 km orbit, 600 s of coasting before its perilune
+    /// 480 km before the landing site, with its computer knowing its mass and state vector and
+    /// the autopilot in AUTO, the stand-in trim off.
+    fn pre_pdi() -> (Simulation<Lm>, Pilot) {
+        use apollosim_agc::simplified::{Lgc, MU_MOON, StateVector, coast};
+        use apollosim_agc::trig::{cos, sin};
+        let rp = LANDING_SITE_RADIUS + 15_000.0;
+        let a = rp + 47_500.0;
+        let vp = (MU_MOON * (2.0 / rp - 1.0 / a)).sqrt();
+        let th = -480_000.0 / LANDING_SITE_RADIUS;
+        // Coast backwards: reverse the velocity, coast, reverse again.
+        let back = coast(
+            StateVector {
+                position: [rp * cos(th), 0.0, rp * sin(th)],
+                velocity: [vp * sin(th), 0.0, -vp * cos(th)],
+                epoch: Duration::ZERO,
+            },
+            Duration::from_secs(600),
+        );
+        let (lm, _) = lm_run(0);
+        let start = State {
+            position: Vec3::new(back.position[0], back.position[1], back.position[2]),
+            velocity: -Vec3::new(back.velocity[0], back.velocity[1], back.velocity[2]),
+            ..*lm.state()
+        };
+        let mut sim = Simulation::new(start, Lm::default(), DEFAULT_SEED);
+        sim.model_mut()
+            .inner_mut()
+            .inner_mut()
+            .0
+            .set_auto_trim(false);
+        let mut lgc = Lgc::new();
+        lgc.navigation.set_mass(start.masses.total());
+        lgc.navigation.load(StateVector {
+            position: [start.position.x, start.position.y, start.position.z],
+            velocity: [start.velocity.x, start.velocity.y, start.velocity.z],
+            epoch: Duration::ZERO,
+        });
+        let pilot = Pilot {
+            lgc,
+            mode: apollosim_agc::io::ModeControl::Auto,
+            burn: false,
+            jets: 0,
+        };
+        (sim, pilot)
+    }
+
+    #[test]
+    fn p63_flies_the_braking_phase_to_high_gate() {
+        // APS-34 SC-001 to SC-004, SC-006: only PRO at V99.
+        let (mut sim, mut pilot) = pre_pdi();
+        press(&mut pilot.lgc, "V37E63E");
+        assert_eq!(pilot.lgc.program, 63);
+        let tig = pilot.lgc.burn.unwrap().ignition.tig;
+        let mut down = None;
+        let mut zoomed = false;
+        loop {
+            sim.step(&mut pilot);
+            let lgc = &pilot.lgc;
+            if lgc.display().verb.text() == "99" && lgc.display().flashing {
+                press(&mut pilot.lgc, "P");
+            }
+            let t = pilot.lgc.clock;
+            let thrust = sim.commands().thrust;
+            // SC-004: never between the throttleable limit and the FTP.
+            assert!(!(thrust > 0.65 && thrust < 1.0), "{thrust} at {t:?}");
+            if thrust == 1.0 {
+                zoomed = true;
+            }
+            if zoomed && down.is_none() && thrust < 0.65 {
+                down = Some(t - tig);
+            }
+            if pilot.lgc.program == 64 || t > tig + Duration::from_secs(700) {
+                break;
+            }
+        }
+        let lit = pilot.lgc.burn.unwrap().lit.unwrap();
+        // SC-001: ignition at the computed TIG.
+        assert!(lit >= tig && lit - tig <= STEP, "{tig:?} {lit:?}");
+        // SC-002: throttle-down between 360 and 410 s (Apollo 11: 386 s).
+        let down = down.expect("no throttle-down").as_secs_f64();
+        assert!((360.0..410.0).contains(&down), "{down}");
+        // SC-003: P64 between 480 and 560 s, 2.0–2.7 km high, slower than 200 m/s, 7–9.5 km from
+        // the site.
+        assert_eq!(pilot.lgc.program, 64);
+        let s = *sim.state();
+        let hg = (pilot.lgc.clock - tig).as_secs_f64();
+        let site = Vec3::new(LANDING_SITE_RADIUS, 0.0, 0.0);
+        let altitude = s.position.norm() - LANDING_SITE_RADIUS;
+        let range = (s.position - site).norm();
+        let speed = s.velocity.norm();
+        assert!((480.0..560.0).contains(&hg), "{hg}");
+        assert!((2_000.0..2_700.0).contains(&altitude), "{altitude}");
+        assert!(speed < 200.0, "{speed}");
+        assert!((7_000.0..9_500.0).contains(&range), "{range}");
+        // SC-006: pinned.
+        assert_eq!(
+            [s.position.x, s.position.z, s.velocity.x, s.velocity.z].map(f64::to_bits),
+            P63_HIGH_GATE,
+            "{:x?}",
+            [s.position.x, s.position.z, s.velocity.x, s.velocity.z].map(f64::to_bits)
+        );
+    }
+
+    #[test]
+    fn the_landing_radar_corrects_the_altitude_after_v57() {
+        // APS-34 SC-005: the state vector loaded 100 m too high; with V57 the error falls below
+        // 30 m within 60 s of good radar range data.
+        use apollosim_agc::simplified::StateVector;
+        let (mut sim, mut pilot) = pre_pdi();
+        let s = pilot.lgc.navigation.state_vector().unwrap();
+        let r = s.position[0].hypot(s.position[2]);
+        pilot.lgc.navigation.load(StateVector {
+            position: s.position.map(|c| c * (r + 100.0) / r),
+            ..s
+        });
+        press(&mut pilot.lgc, "V57E V37E63E");
+        assert!(pilot.lgc.lr_updates);
+        // The radial error, compared when the navigation epoch is the clock (just after a cycle).
+        let error = |sim: &Simulation<Lm>, pilot: &Pilot| {
+            let s = pilot.lgc.navigation.state_vector().unwrap();
+            (s.epoch == pilot.lgc.clock).then(|| {
+                let nav = s.position;
+                (nav[0] * nav[0] + nav[1] * nav[1] + nav[2] * nav[2]).sqrt()
+                    - sim.state().position.norm()
+            })
+        };
+        let mut good_since = None;
+        loop {
+            sim.step(&mut pilot);
+            if pilot.lgc.display().verb.text() == "99" && pilot.lgc.display().flashing {
+                press(&mut pilot.lgc, "P");
+            }
+            let t = pilot.lgc.clock;
+            let e = error(&sim, &pilot);
+            if good_since.is_none()
+                && sim.sensors().radar.range_good
+                && let Some(e) = e
+            {
+                good_since = Some(t);
+                assert!(e > 90.0, "{e}");
+            }
+            if let (Some(g), Some(e)) = (good_since, e)
+                && t >= g + Duration::from_secs(60)
+            {
+                assert!(e.abs() < 30.0, "{e}");
+                break;
+            }
+            assert!(t < Duration::from_secs(1_300), "no radar data");
+        }
+    }
+
+    /// The state at the switch to P64 of the braking-phase run.
+    const P63_HIGH_GATE: [u64; 4] = [
+        0x413a_82c5_0ee6_8848,
+        0xc0bf_a609_f749_05c4,
+        0xc046_0178_6b2c_810f,
+        0x4063_dc7c_f432_626c,
+    ];
+
     #[test]
     fn autopilot_off_fires_nothing() {
         // APS-110 SC-004.
