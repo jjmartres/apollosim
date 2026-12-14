@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Half-block rendering engine (APS-51): `Pixels`, a reusable raster at 2×2 samples per displayed
+  pixel, drawn as half-block cells with a rounded average; a criterion benchmark of the 100×36
+  window (1.4 ms with `HalfBlocks`, 1.6 ms with `Pixels`, against an 8 ms budget).
+
 - Touchdown detection and landing assessment (APS-45): four footpads and three 5.6 ft probes
   (TN D-6850); LUNAR CONTACT when a probe reaches the ground; at the first footpad the LM rests and
   the landing is judged against the landing gear's design (10-7-4 velocity envelope, 12° slope,

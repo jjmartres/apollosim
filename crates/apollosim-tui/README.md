@@ -19,10 +19,16 @@ in the four flavors:
 | `Pill` | Rounded label |
 | `StatusLight` | DSKY indicator: unlit (dim), lit (bold), lit as a warning |
 | `Register` | Seven-segment digits with faint unlit segments |
-| `HalfBlocks` | Canvas of two square pixels per cell (`canvas` also has `bitmap`, `overlay`, `under`) |
+| `HalfBlocks` | Canvas of two square pixels per cell from a pixel function, four samples a pixel (`canvas` also has `bitmap`, `overlay`, `under`) |
+| `Pixels` | Raster a view draws into at 2×4 samples a cell, drawn as half-block pixels by a rounded 2×2 average; reused frame after frame without allocating |
 | `Gauge` | Labelled bar with a percentage |
 | `Tape` | Scrolling scale with the current value highlighted |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
+
+Rendering budget: `cargo bench -p apollosim-tui --bench half_blocks` renders the 100×36-cell
+window with a procedural image through `HalfBlocks` and through `Pixels`; the budget is 8 ms a
+frame in release builds (APS-51). Measured on an Intel Core i7-8565U (1.8 GHz, 2018 laptop):
+1.44 ms (`HalfBlocks`) and 1.58 ms (`Pixels`, fill and draw).
 
 DSKY (`widgets`):
 - `Dsky` draws an `apollosim_agc::dsky::Display`:

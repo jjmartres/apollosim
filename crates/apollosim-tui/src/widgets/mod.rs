@@ -10,6 +10,7 @@
 //! | [`StatusLight`] | DSKY indicator: unlit, lit, lit as a warning |
 //! | [`Register`] | Seven-segment digits with faint unlit segments |
 //! | [`HalfBlocks`] | Canvas of two square pixels per cell |
+//! | [`Pixels`] | Raster drawn as half-block pixels, 2×2 samples a pixel |
 //! | [`Gauge`] | Labelled bar with a percentage |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
@@ -59,7 +60,7 @@ mod register;
 mod tape;
 mod timeline;
 
-pub use canvas::HalfBlocks;
+pub use canvas::{HalfBlocks, Pixels};
 pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};
 pub use gauge::Gauge;
 pub use help::{HelpOverlay, Section};
