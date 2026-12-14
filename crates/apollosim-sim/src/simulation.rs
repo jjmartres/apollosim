@@ -1026,11 +1026,12 @@ mod tests {
         );
     }
 
-    /// The state at P68 of the P66 run: at rest since touchdown (APS-45), hence the zero velocity.
+    /// The state at P68 of the P66 run: at rest since touchdown (APS-45), hence the zero velocity;
+    /// the radar flying over West crater (APS-52) moved it.
     const P68_LANDED: [u64; 4] = [
-        0x413a_7970_9b69_cef5,
-        0x4038_9804_3f8e_55da,
-        0xc086_7683_7eb7_3aa6,
+        0x413a_7974_0786_32f2,
+        0x3fd9_138b_d6ea_1a6e,
+        0xc086_5be9_af2f_ec75,
         0,
     ];
 

@@ -179,6 +179,19 @@ impl Pixels {
         }
     }
 
+    /// Sets the four samples of displayed pixel (`px`, `py`) (x right, y down, `cols` × `2 rows`
+    /// of them); nothing outside.
+    pub fn set_pixel(&mut self, px: usize, py: usize, rgb: [u8; 3]) {
+        let (x, y) = (2 * px, 2 * py);
+        if x < self.width() && y < self.height() {
+            let w = self.width();
+            self.samples[y * w + x] = rgb;
+            self.samples[y * w + x + 1] = rgb;
+            self.samples[(y + 1) * w + x] = rgb;
+            self.samples[(y + 1) * w + x + 1] = rgb;
+        }
+    }
+
     /// Sets every sample from `f`, given the sample's centre in displayed pixels (x right, y down,
     /// one unit per displayed pixel, two per cell row).
     pub fn fill(&mut self, f: impl Fn(f64, f64) -> [u8; 3]) {
@@ -360,6 +373,22 @@ mod tests {
         overlay(&mut buf, 1, 0, "LPD", Color::Rgb(200, 0, 0), false);
         assert_eq!(buf[(2, 0)].symbol(), "P");
         assert_eq!(buf[(2, 0)].bg, Color::Rgb(6, 2, 0));
+    }
+
+    #[test]
+    fn set_pixel_fills_its_four_samples_only() {
+        let mut p = Pixels::new();
+        p.resize(2, 1);
+        p.set_pixel(1, 1, [9, 8, 7]);
+        for (x, y) in [(2, 2), (3, 2), (2, 3), (3, 3)] {
+            assert_eq!(p.get(x, y), Some([9, 8, 7]));
+        }
+        assert_eq!(p.get(1, 2), Some([0, 0, 0]));
+        assert_eq!(p.get(2, 1), Some([0, 0, 0]));
+        // Outside: nothing.
+        p.set_pixel(2, 0, [1, 1, 1]);
+        p.set_pixel(0, 2, [1, 1, 1]);
+        assert!((0..4).all(|x| (0..4).all(|y| p.get(x, y) != Some([1, 1, 1]))));
     }
 
     #[test]

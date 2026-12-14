@@ -43,12 +43,17 @@ It holds:
   acceleration fits. `simulation::Lm` is the LM in flight: `RigidBody<Gravity<(Dps, Rcs)>>`.
 - **The Moon** (`moon`): the frame (Moon-centred, non-rotating, X through the landing site, Z
   downrange, Y cross-range), the flight software's gravitational parameter, the landing-site radius
-  loaded in LM-5's computer, and `Gravity<M>`, which adds central gravity to any force model.
+  loaded in LM-5's computer, `Gravity<M>`, which adds central gravity to any force model, and the
+  Sun's direction at touchdown: 11.1° high in the east (derived from the mission report).
 - **Terrain** (`terrain`): a seeded crater field above the landing-site sphere, in tangent-plane
   coordinates around the site, with a flat disc of 200 m at the site. Heights are a pure function
   of the point and the seed, for the radar now and the window view later. Boulders 0.2 to 1.5 m
   high (at most one per 25 m cell, none reaching the flat disc) are felt by the footpads and probes
-  only: the radar and the terrain height leave them out.
+  only: the radar and the terrain height leave them out. West crater, 180 m across, lies 400 m
+  uprange of the site with a field of boulders up to 2.5 m from its rim to 200 m beyond (the radar
+  sees the crater, the footpads the boulders). `Terrain::surface` gives the height and slope as
+  seen at a resolution: craters and boulders smaller than the footprint are left out, for the
+  window view; `Sampler` reads it several times faster across neighbouring points, bit for bit.
 - **Touchdown** (`touchdown`): four footpads 167.57 in from the X axis, 5.6 ft probes below all
   but the forward one (LM-5) [SRC-28]. A probe at the ground lights LUNAR CONTACT; the first
   footpad at the ground is touchdown: the vehicle rests there and the landing is assessed against
