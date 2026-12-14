@@ -38,7 +38,10 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: landing programs P63/P64/P66 (`THE_LUNAR_LANDING.agc`,
   `LUNAR_LANDING_GUIDANCE_EQUATIONS.agc`), throttle (`THROTTLE_CONTROL_ROUTINES.agc`), radar read-in
   (`RADAR_LEADIN_ROUTINES.agc`), cross-pointer and tape displays (`LANDING_ANALOG_DISPLAYS.agc`),
-  ignition (`BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`), alarms, executive behaviour.
+  ignition (`BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`), alarms, executive behaviour; the Sun and
+  Moon ephemeris (`LUNAR_AND_SOLAR_EPHEMERIDES_SUBROUTINES.agc`, LSPOS), the Moon-fixed frame
+  (`PLANETARY_INERTIAL_ORIENTATION.agc`, MOONMX), and from `CONTROLLED_CONSTANTS.agc` their 1969–1970
+  constants, the 37 navigation stars, REMDIST and RSUBE.
 - **Epics**: APS-20, APS-30, APS-50, APS-60, APS-70, APS-80.
 
 #### SRC-02 · Comanche055 source code (CM, Apollo 11)
@@ -249,8 +252,9 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Rights**: U.S. government work; scan hosted by the Virtual AGC project.
 - **Usage**: landing site RLS (addresses 2022–2027), landing radar antenna rotations LRALPHA,
   LRBETA1, LRALPHA2, LRBETA2 (2522–2525), radar weighting constants LRVMAX, LRVF, LRWVZ–LRWVFF
-  (2526–2536), LRHMAX, LRWH, ZOOMTIME (3420–3422), and later any pad-loaded guidance target.
-- **Epics**: APS-30, APS-40, APS-70.
+  (2526–2536), LRHMAX, LRWH, ZOOMTIME (3420–3422), the ephemeris epoch TEPHEM (1706–1710, launch
+  on 16 July 1969 at 13:32 GMT), and later any pad-loaded guidance target.
+- **Epics**: APS-30, APS-40, APS-50, APS-70.
 
 #### SRC-27 · Apollo 11 Mission Report, Supplement 5: Lunar Module Reaction Control System Performance
 
@@ -374,7 +378,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-20 DSKY | SRC-05, SRC-01, SRC-04, SRC-10, SRC-11, SRC-23 | Verbs/nouns/programs from SRC-05 first. |
 | APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-26, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
 | APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-27, SRC-28, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
-| APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-29, SRC-06, SRC-08, SRC-10, SRC-01 | LPD reticle geometry from SRC-18. |
+| APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-29, SRC-06, SRC-08, SRC-10, SRC-01, SRC-26 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |
 | APS-80 AGC emulation (Luminary099) | SRC-01, SRC-03, SRC-04, SRC-05 | Core-rope image provenance decided in APS-81. |
@@ -391,7 +395,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | State vector and initial conditions at PDI (position, velocity, attitude) | Start of the descent scenario | APS-70 | SRC-08, SRC-21, SRC-22 |
 | Descent telemetry time histories (altitude, velocity, throttle, attitude) | Calibration and golden tests of the descent | APS-30, APS-40, APS-70 | SRC-08 and SRC-21 plots; `a11/A11TrajectoryAnalysis.pdf` on the ALSJ, not yet reviewed |
 | Descent engine nozzle exit below the gimbal pivot | Footpad and probe heights, hence the LUNAR CONTACT altitude | APS-40 | 1.5 m placeholder plus the 19 in skirt clearance of SRC-28 |
-| Sun azimuth and ephemeris at the landing site | Exact lighting of the window view | APS-50 | Elevation derived from SRC-08 §11; due east assumed |
+| Moon's physical libration (pad-loaded 504LM) | Sky directions to a few hundredths of a degree | APS-50 | Left out; the Sun, Earth and stars come from SRC-01 LSPOS and MOONMX |
 | LPD reticle etching (graduation spacing, labels, the second reticle) | Exact LPD overlay | APS-50 | SRC-18 (two reticles 2.5 cm apart, 65° lower edge); window outline from SRC-29; 5° graduations a placeholder |
 | CSM documentation (handbooks, Colossus GSOP) | Command module phases | APS-100 | Out of scope for v1.0; inventory when APS-100 is planned |
 

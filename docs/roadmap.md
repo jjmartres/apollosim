@@ -1002,6 +1002,10 @@ when the LM is windows-up, so that the yaw-around is meaningful.
 - The Earth position and phase are computed for the mission date and site.
 - Stars are shown only when the surface is out of view.
 
+**Notes:** the Sun, the Earth and the stars come from the flown computer's ephemeris (LSPOS), lunar
+orientation (MOONMX) and star catalogue (SRC-01) at the mission time, from the pad-loaded epoch
+TEPHEM (SRC-26). The Moon's physical libration is left out.
+
 ### APS-55 · [Story] Low-altitude effects
 
 | Field | Value |
