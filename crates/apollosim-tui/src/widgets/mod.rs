@@ -11,6 +11,7 @@
 //! | [`Register`] | Seven-segment digits with faint unlit segments |
 //! | [`HalfBlocks`] | Canvas of two square pixels per cell |
 //! | [`Pixels`] | Raster drawn as half-block pixels, 2×2 samples a pixel |
+//! | [`TerrainView`] | The lunar surface seen from the LM, into a [`Pixels`] raster |
 //! | [`Gauge`] | Labelled bar with a percentage |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
@@ -58,6 +59,7 @@ mod pill;
 mod reference;
 mod register;
 mod tape;
+mod terrain_view;
 mod timeline;
 
 pub use canvas::{HalfBlocks, Pixels};
@@ -71,6 +73,7 @@ pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use reference::ReferencePanel;
 pub use register::Register;
 pub use tape::Tape;
+pub use terrain_view::{FIELD_OF_VIEW, TerrainView};
 pub use timeline::{Entry, Timeline};
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};

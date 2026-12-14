@@ -1,12 +1,18 @@
 //! The out-the-window view's budget: a 100×36-cell window rendered with half-block pixels in less
 //! than 8 ms (APS-51), through the function painter ([`HalfBlocks`]) and through the raster
-//! ([`Pixels`]), with the same procedural image.
+//! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
+//! APS-52) at the P64 approach and low over West crater.
 
 use std::hint::black_box;
 
+use apollosim_sim::{
+    math::{Quat, Vec3},
+    moon::{LANDING_SITE_RADIUS, sun},
+    terrain::Terrain,
+};
 use apollosim_tui::{
     theme::Theme,
-    widgets::{HalfBlocks, Pixels},
+    widgets::{HalfBlocks, Pixels, TerrainView},
 };
 use criterion::{Criterion, criterion_group, criterion_main};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
@@ -52,5 +58,36 @@ fn window(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, window);
+/// The nose pitched `angle` radians up (negative: down) about the body +Y axis.
+fn pitch(angle: f64) -> Quat {
+    let h = angle / 2.0;
+    Quat::new(h.cos(), 0.0, h.sin(), 0.0)
+}
+
+fn terrain(c: &mut Criterion) {
+    let theme = Theme::default();
+    let terrain = Terrain::new(0x0A11_0011);
+    let mut buf = Buffer::empty(WINDOW);
+    let mut pixels = Pixels::new();
+    let cases = [
+        // P64: 2 km up, 7 km uprange, pitched 45° down toward the site.
+        ("terrain_approach_100x36", 2_000.0, -7_000.0, -0.785),
+        // 150 m up, 900 m uprange: West crater ahead.
+        ("terrain_150m_100x36", 150.0, -900.0, -0.3),
+    ];
+    for (name, altitude, down, nose) in cases {
+        let position = Vec3::new(LANDING_SITE_RADIUS + altitude, 0.0, down);
+        let view = TerrainView::new(&theme, &terrain, position, pitch(nose), sun());
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                pixels.resize(WINDOW.width, WINDOW.height);
+                view.paint(&mut pixels);
+                pixels.draw(&mut buf, 0, 0);
+                black_box(&buf);
+            });
+        });
+    }
+}
+
+criterion_group!(benches, window, terrain);
 criterion_main!(benches);

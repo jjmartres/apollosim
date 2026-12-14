@@ -21,6 +21,7 @@ in the four flavors:
 | `Register` | Seven-segment digits with faint unlit segments |
 | `HalfBlocks` | Canvas of two square pixels per cell from a pixel function, four samples a pixel (`canvas` also has `bitmap`, `overlay`, `under`) |
 | `Pixels` | Raster a view draws into at 2×4 samples a cell, drawn as half-block pixels by a rounded 2×2 average; reused frame after frame without allocating |
+| `TerrainView` | The lunar surface seen from the LM into a `Pixels` raster: horizon dip from altitude, craters lit by the Sun, prefiltered by pixel footprint |
 | `Gauge` | Labelled bar with a percentage |
 | `Tape` | Scrolling scale with the current value highlighted |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
@@ -28,7 +29,8 @@ in the four flavors:
 Rendering budget: `cargo bench -p apollosim-tui --bench half_blocks` renders the 100×36-cell
 window with a procedural image through `HalfBlocks` and through `Pixels`; the budget is 8 ms a
 frame in release builds (APS-51). Measured on an Intel Core i7-8565U (1.8 GHz, 2018 laptop):
-1.44 ms (`HalfBlocks`) and 1.58 ms (`Pixels`, fill and draw).
+1.44 ms (`HalfBlocks`) and 1.58 ms (`Pixels`, fill and draw). The lunar surface (`TerrainView`,
+APS-52) takes 2.05 ms at the P64 approach (2 km, pitched 45°) and 1.29 ms at 150 m.
 
 DSKY (`widgets`):
 - `Dsky` draws an `apollosim_agc::dsky::Display`:

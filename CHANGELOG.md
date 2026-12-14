@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Procedural lunar terrain in perspective (APS-52): `TerrainView` renders the surface seen from
+  the LM into the half-block raster, one ray per pixel against the landing-site sphere (the horizon
+  dips with altitude), craters lit by the Sun 11.1° high in the east, small craters and boulders
+  left out below the pixel footprint (no aliasing); 2.1 ms at the approach. The terrain gains
+  West crater (180 m across, 400 m uprange of the site) and its boulder field; the radar sees the
+  crater, which moves the P66 landing point slightly.
+
 - Half-block rendering engine (APS-51): `Pixels`, a reusable raster at 2×2 samples per displayed
   pixel, drawn as half-block cells with a rounded average; a criterion benchmark of the 100×36
   window (1.4 ms with `HalfBlocks`, 1.6 ms with `Pixels`, against an 8 ms budget).

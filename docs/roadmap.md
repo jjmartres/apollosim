@@ -958,6 +958,9 @@ as I descend, so that I can pick a landing site visually.
   controlled according to the pixel footprint.
 - A "West crater"-like boulder field exists near the nominal landing site.
 
+**Notes:** the view is a widget (`TerrainView`), not yet in the cockpit: it joins it with the
+descent scenario (APS-72). Field of view 70° until APS-53.
+
 ### APS-53 · [Story] LPD reticle and window geometry
 
 | Field | Value |

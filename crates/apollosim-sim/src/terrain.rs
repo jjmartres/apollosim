@@ -66,6 +66,32 @@ const BOULDER_MAX: f64 = 1.5;
 /// Stream constant of the boulder population.
 const BOULDER_STREAM: u64 = 0xb01d;
 
+/// West crater: 180 m across and 30 m deep [SRC-08 §11.1], 400 m uprange (east) of the landing
+/// site on the ground track, as it lay from Apollo 11's landing point, the LM approaching westward
+/// [SRC-06, landing commentary]. Its shape is the crater profile shared by the whole field
+/// (36 m from rim to floor at this size).
+pub const WEST_CRATER: (f64, f64) = (-400.0, 0.0);
+/// West crater's radius, in metres.
+pub const WEST_RADIUS: f64 = 90.0;
+/// Its boulder field reaches this far beyond the rim, in metres: blocks up to 5 m across, 100 to
+/// 200 m from the rim [SRC-08 §11.1].
+const WEST_FIELD: f64 = 200.0;
+/// The field's boulders: one per 10 m cell in two, 0.3 to 2.5 m high.
+const WEST_CELL: f64 = 10.0;
+const WEST_SPARSE: u64 = 2;
+const WEST_BOULDER_MIN: f64 = 0.3;
+const WEST_BOULDER_MAX: f64 = 2.5;
+const WEST_STREAM: u64 = 0x3e57;
+
+/// The ground at a point, at some resolution: [`Terrain::surface`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Surface {
+    /// Height above the landing-site sphere, in metres.
+    pub height: f64,
+    /// Slope: the height's rate of change downrange and cross-range.
+    pub slope: (f64, f64),
+}
+
 /// Rim-to-floor depth over radius (depth/diameter 0.2), and rim height over radius.
 const DEPTH: f64 = 0.4;
 const RIM: f64 = 0.08;
@@ -118,7 +144,25 @@ impl Terrain {
         if !self.craters || down * down + cross * cross < CLEAR_RADIUS * CLEAR_RADIUS {
             return 0.0;
         }
-        self.layer(&LARGE, down, cross) + self.layer(&SMALL, down, cross)
+        let h = self.layer(&LARGE, down, cross) + self.layer(&SMALL, down, cross);
+        let (dx, dy) = (down - WEST_CRATER.0, cross - WEST_CRATER.1);
+        let dist2 = dx * dx + dy * dy;
+        let reach = REACH * WEST_RADIUS;
+        if dist2 < reach * reach {
+            h + profile(dist2.sqrt() / WEST_RADIUS, WEST_RADIUS)
+        } else {
+            h
+        }
+    }
+
+    /// The height and slope of the ground, boulders included, as seen at a resolution of
+    /// `footprint` metres: craters and boulders smaller than the footprint are left out (they would
+    /// only alias), so far ground keeps its large shapes. At zero footprint the height is
+    /// [`Terrain::height`] plus [`Terrain::boulder`].
+    pub fn surface(&self, down: f64, cross: f64, footprint: f64) -> Surface {
+        self.surface_from(down, cross, footprint, &mut |population, jx, jy, visit| {
+            self.block(population, jx, jy, visit)
+        })
     }
 
     /// The height of `p` above the surface directly below it, in metres. On the far hemisphere the
@@ -135,35 +179,34 @@ impl Terrain {
     /// Boulders are felt by the footpads and the probes only: they are not part of
     /// [`Terrain::height`], so the landing radar, whose beam averages them out, does not see them.
     pub fn boulder(&self, down: f64, cross: f64) -> f64 {
-        if !self.craters {
-            return 0.0;
-        }
-        let (ix, iy) = (
-            cell_index(down, BOULDER_CELL),
-            cell_index(cross, BOULDER_CELL),
-        );
         let mut h: f64 = 0.0;
-        for jx in ix - 1..=ix + 1 {
-            for jy in iy - 1..=iy + 1 {
-                let mut rng = Rng::seeded(cell_seed(self.seed, BOULDER_STREAM, jx, jy));
-                if !rng.next_u64().is_multiple_of(BOULDER_SPARSE) {
-                    continue;
-                }
-                let cx = (jx as f64 + rng.next_f64()) * BOULDER_CELL;
-                let cy = (jy as f64 + rng.next_f64()) * BOULDER_CELL;
-                let u = rng.next_f64();
-                let r = BOULDER_MIN + (BOULDER_MAX - BOULDER_MIN) * u * u;
-                if (cx * cx + cy * cy).sqrt() < CLEAR_RADIUS + r {
-                    continue;
-                }
-                let (dx, dy) = (down - cx, cross - cy);
-                let d2 = dx * dx + dy * dy;
-                if d2 < r * r {
-                    h = h.max((r * r - d2).sqrt());
+        self.boulders_near(down, cross, |cx, cy, r| {
+            let (dx, dy) = (down - cx, cross - cy);
+            let d2 = dx * dx + dy * dy;
+            if d2 < r * r {
+                h = h.max((r * r - d2).sqrt());
+            }
+        });
+        h
+    }
+
+    /// Calls `visit` with the centre and radius (its height) of every boulder that may cover the
+    /// point, in a fixed order: the scattered population, then West crater's field.
+    fn boulders_near(&self, down: f64, cross: f64, mut visit: impl FnMut(f64, f64, f64)) {
+        if !self.craters {
+            return;
+        }
+        for (_, field) in &FIELDS {
+            if field.around_west && !near_west(down, cross) {
+                continue;
+            }
+            let (ix, iy) = (cell_index(down, field.cell), cell_index(cross, field.cell));
+            for jx in ix - 1..=ix + 1 {
+                for jy in iy - 1..=iy + 1 {
+                    self.boulder_cell(field, jx, jy, &mut visit);
                 }
             }
         }
-        h
     }
 
     /// The height of the ground below `p` above the landing-site sphere, boulders included, in
@@ -174,42 +217,278 @@ impl Terrain {
 
     /// The contribution of one crater population at a point.
     fn layer(&self, layer: &Layer, down: f64, cross: f64) -> f64 {
-        let (ix, iy) = (cell_index(down, layer.cell), cell_index(cross, layer.cell));
         let mut h = 0.0;
+        self.craters_near(layer, down, cross, |cx, cy, r| {
+            let reach = REACH * r;
+            let (dx, dy) = (down - cx, cross - cy);
+            let dist2 = dx * dx + dy * dy;
+            if dist2 < reach * reach {
+                h += profile(dist2.sqrt() / r, r);
+            }
+        });
+        h
+    }
+
+    /// Calls `visit` with the centre and radius of every crater of `layer` that may reach the point
+    /// (those of the 3×3 cells around it), in a fixed order; craters touching the clear disc are
+    /// not there.
+    fn craters_near(
+        &self,
+        layer: &Layer,
+        down: f64,
+        cross: f64,
+        mut visit: impl FnMut(f64, f64, f64),
+    ) {
+        let (ix, iy) = (cell_index(down, layer.cell), cell_index(cross, layer.cell));
         for jx in ix - 1..=ix + 1 {
             for jy in iy - 1..=iy + 1 {
-                let mut rng = Rng::seeded(cell_seed(self.seed, layer.stream, jx, jy));
-                let n = if layer.sparse > 1 {
-                    if rng.next_u64().is_multiple_of(layer.sparse) {
-                        1 + rng.next_u64() % layer.max
-                    } else {
-                        0
-                    }
-                } else {
-                    rng.next_u64() % (layer.max + 1)
-                };
-                for _ in 0..n {
-                    let cx = (jx as f64 + rng.next_f64()) * layer.cell;
-                    let cy = (jy as f64 + rng.next_f64()) * layer.cell;
-                    // Small radii favoured, without powers.
-                    let u = rng.next_f64();
-                    let r = layer.r_min + (layer.r_max - layer.r_min) * u * u;
-                    let reach = REACH * r;
-                    // A crater touching the clear disc is not there.
-                    let to_site = (cx * cx + cy * cy).sqrt();
-                    if to_site < CLEAR_RADIUS + reach {
-                        continue;
-                    }
-                    let (dx, dy) = (down - cx, cross - cy);
-                    let dist2 = dx * dx + dy * dy;
-                    if dist2 < reach * reach {
-                        h += profile(dist2.sqrt() / r, r);
-                    }
+                self.crater_cell(layer, jx, jy, &mut visit);
+            }
+        }
+    }
+
+    /// Calls `visit` with the craters of one cell of `layer`, in their drawing order.
+    fn crater_cell(&self, layer: &Layer, jx: i64, jy: i64, visit: &mut impl FnMut(f64, f64, f64)) {
+        let mut rng = Rng::seeded(cell_seed(self.seed, layer.stream, jx, jy));
+        let n = if layer.sparse > 1 {
+            if rng.next_u64().is_multiple_of(layer.sparse) {
+                1 + rng.next_u64() % layer.max
+            } else {
+                0
+            }
+        } else {
+            rng.next_u64() % (layer.max + 1)
+        };
+        for _ in 0..n {
+            let cx = (jx as f64 + rng.next_f64()) * layer.cell;
+            let cy = (jy as f64 + rng.next_f64()) * layer.cell;
+            // Small radii favoured, without powers.
+            let u = rng.next_f64();
+            let r = layer.r_min + (layer.r_max - layer.r_min) * u * u;
+            let reach = REACH * r;
+            // A crater touching the clear disc is not there.
+            let to_site = (cx * cx + cy * cy).sqrt();
+            if to_site < CLEAR_RADIUS + reach {
+                continue;
+            }
+            visit(cx, cy, r);
+        }
+    }
+
+    /// Calls `visit` with the boulder of one cell of `field`, if it has one.
+    fn boulder_cell(&self, field: &Field, jx: i64, jy: i64, visit: &mut impl FnMut(f64, f64, f64)) {
+        let mut rng = Rng::seeded(cell_seed(self.seed, field.stream, jx, jy));
+        if !rng.next_u64().is_multiple_of(field.sparse) {
+            return;
+        }
+        let cx = (jx as f64 + rng.next_f64()) * field.cell;
+        let cy = (jy as f64 + rng.next_f64()) * field.cell;
+        let u = rng.next_f64();
+        let r = field.min + (field.max - field.min) * u * u;
+        if (cx * cx + cy * cy).sqrt() < CLEAR_RADIUS + r {
+            return;
+        }
+        if field.around_west {
+            // West crater's field: from its rim to 200 m beyond.
+            let (wx, wy) = (cx - WEST_CRATER.0, cy - WEST_CRATER.1);
+            let from_west = (wx * wx + wy * wy).sqrt();
+            if !(WEST_RADIUS..=WEST_RADIUS + WEST_FIELD).contains(&from_west) {
+                return;
+            }
+        }
+        visit(cx, cy, r);
+    }
+
+    /// The craters and boulders a point may see, read through `block`, which calls its visitor with
+    /// the contents of the 3×3 cells of a population around cell (`ix`, `iy`), in drawing order.
+    fn surface_from(
+        &self,
+        down: f64,
+        cross: f64,
+        footprint: f64,
+        block: &mut impl FnMut(Population, i64, i64, &mut dyn FnMut(f64, f64, f64)),
+    ) -> Surface {
+        let mut s = Surface::default();
+        let mut near = |population: Population, cell: f64, visit: &mut dyn FnMut(f64, f64, f64)| {
+            block(
+                population,
+                cell_index(down, cell),
+                cell_index(cross, cell),
+                visit,
+            );
+        };
+        if self.craters && down * down + cross * cross >= CLEAR_RADIUS * CLEAR_RADIUS {
+            let mut add = |cx: f64, cy: f64, r: f64| {
+                if r < footprint {
+                    return;
+                }
+                let (dx, dy) = (down - cx, cross - cy);
+                let dist2 = dx * dx + dy * dy;
+                let reach = REACH * r;
+                if dist2 < reach * reach {
+                    let dist = dist2.sqrt();
+                    s.height += profile(dist / r, r);
+                    let k = slope(dist, r);
+                    s.slope.0 += k * dx;
+                    s.slope.1 += k * dy;
+                }
+            };
+            near(Population::Large, LARGE.cell, &mut add);
+            // Whole populations finer than the footprint are not even visited.
+            if footprint <= SMALL.r_max {
+                near(Population::Small, SMALL.cell, &mut add);
+            }
+            add(WEST_CRATER.0, WEST_CRATER.1, WEST_RADIUS);
+        }
+        if !self.craters || footprint > WEST_BOULDER_MAX {
+            return s;
+        }
+        // The highest boulder at the point, its dome's slope.
+        let mut top: f64 = 0.0;
+        let mut grad = (0.0, 0.0);
+        let mut dome = |cx: f64, cy: f64, r: f64| {
+            if r < footprint {
+                return;
+            }
+            let (dx, dy) = (down - cx, cross - cy);
+            let d2 = dx * dx + dy * dy;
+            if d2 < r * r {
+                let h = (r * r - d2).sqrt();
+                if h > top {
+                    top = h;
+                    // Steep at the foot: kept finite.
+                    let k = -1.0 / h.max(0.05 * r);
+                    grad = (k * dx, k * dy);
+                }
+            }
+        };
+        for (population, field) in FIELDS {
+            if field.around_west && !near_west(down, cross) {
+                continue;
+            }
+            near(population, field.cell, &mut dome);
+        }
+        s.height += top;
+        s.slope.0 += grad.0;
+        s.slope.1 += grad.1;
+        s
+    }
+
+    /// The contents of the 3×3 cells of `population` around cell (`ix`, `iy`), in drawing order.
+    fn block(
+        &self,
+        population: Population,
+        ix: i64,
+        iy: i64,
+        visit: &mut dyn FnMut(f64, f64, f64),
+    ) {
+        let mut visit = |x, y, r| visit(x, y, r);
+        for jx in ix - 1..=ix + 1 {
+            for jy in iy - 1..=iy + 1 {
+                match population {
+                    Population::Large => self.crater_cell(&LARGE, jx, jy, &mut visit),
+                    Population::Small => self.crater_cell(&SMALL, jx, jy, &mut visit),
+                    Population::Boulders => self.boulder_cell(&FIELDS[0].1, jx, jy, &mut visit),
+                    Population::West => self.boulder_cell(&FIELDS[1].1, jx, jy, &mut visit),
                 }
             }
         }
-        h
     }
+}
+
+/// A reader of [`Terrain::surface`] that remembers, for each population, the craters or boulders
+/// of the last 3×3 cells it read: neighbouring points almost always share them, so rendering a
+/// view through one is several times faster, with bit-identical results. Its memory is reused, so
+/// it allocates only while its blocks grow.
+#[derive(Debug)]
+pub struct Sampler<'a> {
+    terrain: &'a Terrain,
+    /// Per population: the block held.
+    blocks: [Block; 4],
+}
+
+/// The centre cell of a block of 3×3 cells, if one is held, and the centres and radii of what lies
+/// in it.
+type Block = (Option<(i64, i64)>, Vec<[f64; 3]>);
+
+impl<'a> Sampler<'a> {
+    /// A sampler of `terrain`, remembering nothing yet.
+    pub fn new(terrain: &'a Terrain) -> Self {
+        Sampler {
+            terrain,
+            blocks: Default::default(),
+        }
+    }
+
+    /// [`Terrain::surface`], bit for bit.
+    pub fn surface(&mut self, down: f64, cross: f64, footprint: f64) -> Surface {
+        let terrain = self.terrain;
+        let blocks = &mut self.blocks;
+        terrain.surface_from(down, cross, footprint, &mut |population, ix, iy, visit| {
+            let (held, contents) = &mut blocks[population as usize];
+            if *held != Some((ix, iy)) {
+                contents.clear();
+                terrain.block(population, ix, iy, &mut |x, y, r| contents.push([x, y, r]));
+                *held = Some((ix, iy));
+            }
+            for &[x, y, r] in contents.iter() {
+                visit(x, y, r);
+            }
+        })
+    }
+}
+
+/// The populations of the terrain, cell by cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Population {
+    Large,
+    Small,
+    Boulders,
+    West,
+}
+
+/// A boulder population: at most one boulder per cell.
+struct Field {
+    cell: f64,
+    sparse: u64,
+    min: f64,
+    max: f64,
+    stream: u64,
+    /// Only around West crater.
+    around_west: bool,
+}
+
+/// The boulder populations, in drawing order: the scattered one, then West crater's field.
+const FIELDS: [(Population, Field); 2] = [
+    (
+        Population::Boulders,
+        Field {
+            cell: BOULDER_CELL,
+            sparse: BOULDER_SPARSE,
+            min: BOULDER_MIN,
+            max: BOULDER_MAX,
+            stream: BOULDER_STREAM,
+            around_west: false,
+        },
+    ),
+    (
+        Population::West,
+        Field {
+            cell: WEST_CELL,
+            sparse: WEST_SPARSE,
+            min: WEST_BOULDER_MIN,
+            max: WEST_BOULDER_MAX,
+            stream: WEST_STREAM,
+            around_west: true,
+        },
+    ),
+];
+
+/// Whether a point may lie on a boulder of West crater's field (its 3×3 cells may hold one).
+fn near_west(down: f64, cross: f64) -> bool {
+    let (dx, dy) = (down - WEST_CRATER.0, cross - WEST_CRATER.1);
+    let reach = WEST_RADIUS + WEST_FIELD + 2.0 * WEST_CELL;
+    dx * dx + dy * dy < reach * reach
 }
 
 /// The cell holding coordinate `x` for a cell side `cell`.
@@ -236,6 +515,17 @@ fn profile(d: f64, r: f64) -> f64 {
     } else {
         let t = (d - 1.0) / (REACH - 1.0);
         rim * (1.0 - t) * (1.0 - t)
+    }
+}
+
+/// The radial slope of a crater of radius `r` at `dist` metres from its centre, divided by that
+/// distance (so the gradient is this times the offset from the centre).
+fn slope(dist: f64, r: f64) -> f64 {
+    if dist < r {
+        2.0 * DEPTH / r
+    } else {
+        let t = (dist / r - 1.0) / (REACH - 1.0);
+        -2.0 * RIM * (1.0 - t) / ((REACH - 1.0) * dist)
     }
 }
 
@@ -305,7 +595,7 @@ mod tests {
             }
         }
         assert!(rocks > 200, "{rocks}");
-        assert!(highest > 0.5 && highest <= BOULDER_MAX, "{highest}");
+        assert!(highest > 0.5 && highest <= WEST_BOULDER_MAX, "{highest}");
         // Pure function of seed and place; none on the flat terrain; not in the height.
         assert_eq!(
             t.boulder(321.0, -456.0).to_bits(),
@@ -316,6 +606,91 @@ mod tests {
         let (d, c) = Terrain::coordinates(p).unwrap();
         assert_eq!(t.ground(p), t.height(d, c) + t.boulder(d, c));
         assert_eq!(t.ground(Vec3::new(-1.0, 0.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn west_crater_lies_uprange_with_its_boulder_field() {
+        let t = Terrain::new(0x0A11_0011);
+        let flat = Terrain::flat();
+        // Its floor is the profile's: 0.4 × 90 m below its rim.
+        let floor = t.height(WEST_CRATER.0, WEST_CRATER.1);
+        assert!(floor < -25.0, "{floor}");
+        // Boulders between the rim and 200 m beyond, the tallest up to 2.5 m; none farther.
+        let (mut near, mut far, mut tallest) = (0, 0, 0.0_f64);
+        for i in -60..=60 {
+            for j in -60..=60 {
+                let (d, c) = (WEST_CRATER.0 + f64::from(i) * 5.0, f64::from(j) * 5.0);
+                let from = ((d - WEST_CRATER.0).powi(2) + c * c).sqrt();
+                let b = t.boulder(d, c);
+                if d * d + c * c < CLEAR_RADIUS * CLEAR_RADIUS {
+                    assert_eq!(b, 0.0);
+                }
+                tallest = tallest.max(b);
+                if b > BOULDER_MAX {
+                    if from > WEST_RADIUS - 3.0 && from < WEST_RADIUS + WEST_FIELD + 3.0 {
+                        near += 1;
+                    } else {
+                        far += 1;
+                    }
+                }
+            }
+        }
+        assert!(near > 20 && far == 0, "{near} {far}");
+        assert!(tallest > 2.0 && tallest <= WEST_BOULDER_MAX, "{tallest}");
+        assert_eq!(flat.height(WEST_CRATER.0, WEST_CRATER.1), 0.0);
+    }
+
+    #[test]
+    fn the_surface_is_the_ground_prefiltered_by_the_footprint() {
+        let t = Terrain::new(0x0A11_0011);
+        let mut checked = 0;
+        for i in 0..400 {
+            let (d, c) = (
+                -30_000.0 + f64::from(i) * 157.3,
+                900.0 - f64::from(i) * 41.7,
+            );
+            let full = t.surface(d, c, 0.0);
+            assert!((full.height - (t.height(d, c) + t.boulder(d, c))).abs() < 1e-9);
+            // Wider than every small crater: only the large ones remain.
+            let coarse = t.surface(d, c, 300.0);
+            let large = t.layer(&LARGE, d, c);
+            if d * d + c * c >= CLEAR_RADIUS * CLEAR_RADIUS {
+                assert!((coarse.height - large).abs() < 1e-9, "{d} {c}");
+                checked += 1;
+            }
+            // The slope is the height's: a centred difference agrees.
+            let e = 0.01;
+            let fd =
+                (t.surface(d + e, c, 0.0).height - t.surface(d - e, c, 0.0).height) / (2.0 * e);
+            let fc =
+                (t.surface(d, c + e, 0.0).height - t.surface(d, c - e, 0.0).height) / (2.0 * e);
+            if t.boulder(d, c) == 0.0 {
+                assert!((full.slope.0 - fd).abs() < 1e-4 && (full.slope.1 - fc).abs() < 1e-4);
+            }
+        }
+        assert!(checked > 300);
+        // A sampler gives the same, bit for bit, at every footprint, West crater's field included.
+        let mut sampler = Sampler::new(&t);
+        for i in 0..3_000 {
+            let (d, c) = (-700.0 + f64::from(i) * 0.37, 150.0 - f64::from(i) * 0.11);
+            for footprint in [0.0, 1.0, 20.0, 400.0] {
+                assert_eq!(sampler.surface(d, c, footprint), t.surface(d, c, footprint));
+            }
+        }
+        // A boulder's dome: its slope points away from the top.
+        let (d, c) = (WEST_CRATER.0 + 120.0, 0.0);
+        let rock = (0..2_000)
+            .map(|k| (d + f64::from(k) * 0.05, c))
+            .find(|&(x, y)| t.boulder(x, y) > 1.0)
+            .unwrap();
+        let s = t.surface(rock.0, rock.1, 0.0);
+        assert!(s.height > 1.0 && s.slope.0.is_finite());
+        // In the clear disc, flat.
+        assert_eq!(t.surface(10.0, -20.0, 0.0), Surface::default());
+        assert_eq!(
+            Terrain::flat().surface(5_000.0, 0.0, 0.0),
+            Surface::default()
+        );
     }
 
     #[test]
