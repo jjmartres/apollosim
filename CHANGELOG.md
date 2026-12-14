@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Reaction control system and attitude dynamics in `apollosim-sim` (APS-43):
+  - the sixteen LM RCS jets in four quads, numbered, named and wired to channels 5 and 6 as in
+    the flight software, 100 lbf each (89.6 lbf for the down-firing jets above the descent stage),
+    fired by the computer's jet command each step;
+  - systems A and B each drain their own propellant from the Apollo 11 load, a dry system cannot
+    fire, and each system's quantity is exposed for the RCS A and B gauges;
+  - rigid-body attitude dynamics (Euler equations, gyroscopic coupling) with an inertia following
+    the vehicle mass through the flight software's own one-jet acceleration fits; the descent
+    engine's torque now turns the vehicle too;
+  - force models report their torque and can be added together: `Lm` flies the descent engine and
+    the jets around the Moon as one model.
+
 - Lunar environment and landing radar in `apollosim-sim` (APS-44):
   - central lunar gravity with the flight software's constant, addable to any force model, in a
     Moon-centred frame anchored on the Apollo 11 landing site as loaded in LM-5's computer;

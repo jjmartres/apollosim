@@ -252,6 +252,18 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   (2526–2536), LRHMAX, LRWH, ZOOMTIME (3420–3422), and later any pad-loaded guidance target.
 - **Epics**: APS-30, APS-40, APS-70.
 
+#### SRC-27 · Apollo 11 Mission Report, Supplement 5: Lunar Module Reaction Control System Performance
+
+- **What**: NASA MSC, analysis of the LM-5 RCS in flight: configuration, thrust, plume impingement,
+  propellant loads and consumption (tables VIII to X).
+- **Version**: Apollo 11 (LM-5): exactly the flown vehicle.
+- **Link**: NTRS <https://ntrs.nasa.gov/citations/19720018196>
+- **Rights**: public use permitted (U.S. government work), per NTRS.
+- **Usage**: jet thrust (100 lbf nominal, 103 lbf flown), 10.4 lbf plume impingement loss on the
+  down-firing jets before staging, loads of 108 lb fuel and 209 lb oxidizer per system, mixture
+  ratio 1.94 (table IX).
+- **Epics**: APS-40.
+
 ### Guidance, trajectory and landing point designator
 
 #### SRC-18 · Apollo Lunar-Descent Guidance (R-695)
@@ -335,7 +347,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-10 TUI shell & design system | SRC-10, SRC-16 | Visual references only (panel layout, instrument styling); the shell itself is not historical. |
 | APS-20 DSKY | SRC-05, SRC-01, SRC-04, SRC-10, SRC-11, SRC-23 | Verbs/nouns/programs from SRC-05 first. |
 | APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-26, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
-| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
+| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-27, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
 | APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-06, SRC-10, SRC-01 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |

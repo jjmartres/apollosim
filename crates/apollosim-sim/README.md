@@ -18,10 +18,11 @@ It holds:
   250 ms cap on the real time counted for one frame. The application loop feeds it real time; the
   crate never reads the clock itself.
 - **Vehicle state** (`state`): position and velocity in a Moon-centred inertial frame, attitude as a
-  unit quaternion (body → inertial), body angular rates and masses (dry, descent, ascent and RCS
-  propellant), all in SI units.
+  unit quaternion (body → inertial), body angular rates and masses (dry, descent, ascent, and RCS
+  propellant for systems A and B), all in SI units, and where each part's mass sits.
 - **Force models and integrator** (`dynamics`): a `Model` gives the acceleration, angular
-  acceleration and propellant flow for a time and a state; `rk4` advances the state over one step
+  acceleration, torque about the centre of gravity and propellant flow for a time and a state; two
+  models side by side, `(A, B)`, add up; `rk4` advances the state over one step
   with the classic fourth-order Runge–Kutta method, renormalises the attitude and stops propellants
   at zero. `Coast` is the model with no force.
 - **Descent engine** (`dps`): the DPS as a force model. It reads the computer's commands once per
@@ -30,6 +31,13 @@ It holds:
   and exposes fuel and oxidizer, the four tank gauges, the low-level light (5.6%), the centre of
   gravity and the engine torque. Every figure is cited to `docs/sources.md` in the code; the
   centre-of-gravity positions are placeholders until the LM-5 mass properties are checked.
+- **Reaction control system** (`rcs`): the sixteen jets in four quads, as numbered, named and wired
+  to channels 5 and 6 by the flight software, 100 lbf each (down-firing jets lose 10.4 lbf to the
+  descent stage), firing the computer's jet command for the whole step; systems A and B drain their
+  own propellant from the Apollo 11 load and expose their quantities for the gauges.
+- **Attitude** (`attitude`): `RigidBody<M>` turns a model's torque into angular acceleration with
+  Euler's equations; the inertia follows the mass through the flight software's own one-jet
+  acceleration fits. `simulation::Lm` is the LM in flight: `RigidBody<Gravity<(Dps, Rcs)>>`.
 - **The Moon** (`moon`): the frame (Moon-centred, non-rotating, X through the landing site, Z
   downrange, Y cross-range), the flight software's gravitational parameter, the landing-site radius
   loaded in LM-5's computer, and `Gravity<M>`, which adds central gravity to any force model.
@@ -55,4 +63,4 @@ IEEE-754 rounds exactly (`+`, `-`, `*`, `/`, `sqrt`), never `mul_add` nor librar
 `sin`, `cos`, `exp` or `powf`, whose last bit differs between platforms. Random numbers are drawn
 once per step, outside the integrator, never inside a model, each subsystem from its own stream. The test
 `reference_run_bits_are_pinned` pins the exact bits of a 60 s reference run; the CI runs it on the
-three platforms.
+three platforms, and `lm_run_bits_are_pinned` those of an LM rolling on its jets.
