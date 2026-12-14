@@ -11,20 +11,33 @@
 //! - PRO at V99: ignition at TIG, or at once if TIG has passed; V34 instead ends in P00;
 //! - ignition: ENGINE ON at minimum thrust; ullage off 0.5 s after; V06N63 from each guidance
 //!   pass (P63DISPS);
-//! - TIG + ZOOMTIME (nominal TIG): throttle up to the FTP and landing guidance starts (P63ZOOM).
+//! - TIG + ZOOMTIME (nominal TIG): throttle up to the FTP and landing guidance starts (P63ZOOM);
+//!   the autopilot turns the thrust axis along AFC and the window toward the guidance's window
+//!   vector (FINDCDUW).
+//!
+//! About 6 s before high gate (braking time to go above −68 s) the landing radar antenna is
+//! commanded to position 2 and its data ignored until it gets there (HIGATASK). At high gate, P64
+//! (STARTP64): V06N64 flashes until PRO, which permits redesignation (P64CEED, REDFLAG); then it
+//! is shown each pass, steady. While TREDES is not zero, hand-controller clicks in AUTO add to the
+//! azimuth (roll, 2° each) and elevation (pitch, forward is up, 0.5° each) increments (PITFALL,
+//! REDESMON), which move the site at the next pass (REDESIG). At the end of the approach phase,
+//! P65 and V06N60 (P65START, VERTDISP).
 //!
 //! Simplifications: the burn attitude maneuver needs no crew V50N18 (the autopilot does it in
-//! AUTO); the landing radar antenna position-1 check (alarm 500) is left out.
+//! AUTO); the landing radar antenna position-1 check (alarm 500) is left out; the ENTER recycle
+//! and V34 at V06N64 are not modelled; the clicks are counted per step, not by RUPT10; the crew's
+//! P66 selection (attitude hold, rate-of-descent switch) is APS-36.
 
 use std::time::Duration;
 
 use super::Lgc;
 use super::dap::POWERED_DEADBAND;
 use super::landing::{
-    FTP_COMMAND, Ignition, LANDING_SITE, Landing, MIN_THROTTLE, Phase, ZOOMTIME, ignition,
+    AZEACH, BRAKING, ELEACH, FTP_COMMAND, HIGATE_LEAD, Ignition, Landing, MIN_THROTTLE, Phase,
+    ZOOMTIME, ignition, lpd_angle, tredes,
 };
 use crate::dsky::{Pair, Register};
-use crate::io::{Engine, Jets};
+use crate::io::{Clicks, Engine, Jets};
 
 /// The four +X jets the ullage fires [SRC-01 TYPEPOLY].
 pub const ULLAGE_JETS: Jets = Jets(1 << 1 | 1 << 5 | 1 << 9 | 1 << 13);
@@ -70,6 +83,12 @@ pub struct Burn {
     pub zoomed: bool,
     /// The thrust command, a fraction of rated thrust.
     pub thrust: f64,
+    /// REDFLAG: redesignation permitted (PRO at V06N64).
+    pub redesignation: bool,
+    /// The azimuth and elevation increments waiting for the next pass, rad (AZINCR1, ELINCR1).
+    pub increments: (f64, f64),
+    /// Whether the landing radar antenna was commanded to position 2.
+    pub position2: bool,
     blanked: bool,
     next_display: Duration,
 }
@@ -87,6 +106,9 @@ impl Burn {
             lit: None,
             zoomed: false,
             thrust: MIN_THROTTLE,
+            redesignation: false,
+            increments: (0.0, 0.0),
+            position2: false,
             blanked: false,
             next_display: Duration::ZERO,
         }
@@ -99,6 +121,7 @@ pub(crate) struct BurnCommands {
     pub engine: Engine,
     pub thrust: f64,
     pub ullage: bool,
+    pub position2: bool,
 }
 
 fn norm(a: [f64; 3]) -> f64 {
@@ -141,8 +164,11 @@ impl Lgc {
         true
     }
 
-    /// PRO: the go-ahead at V99; `false` if not at V99.
+    /// PRO: the go-ahead at V99, or redesignation permitted at the flashing V06N64 (P64CEED);
+    /// `false` otherwise.
     pub(crate) fn burn_proceed(&mut self) -> bool {
+        let program = self.program;
+        let flashing = self.display.flashing;
         match &mut self.burn {
             Some(burn) if burn.stage == Stage::Enable && !burn.go => {
                 burn.go = true;
@@ -150,7 +176,28 @@ impl Lgc {
                 self.display.verb = Pair::number(6).unwrap_or(Pair::BLANK);
                 true
             }
+            Some(burn) if program == 64 && flashing && !burn.redesignation => {
+                burn.redesignation = true;
+                burn.increments = (0.0, 0.0);
+                self.display.flashing = false;
+                true
+            }
             _ => false,
+        }
+    }
+
+    /// The hand-controller clicks of a step: in P64, AUTO, with redesignation permitted and time
+    /// left, +roll is +azimuth and −pitch +elevation (PITFALL, REDESMON).
+    pub(crate) fn redesignation_clicks(&mut self, clicks: Clicks, auto: bool) {
+        let time_left = self.guidance.lpd_time > 0.0;
+        if let Some(burn) = &mut self.burn
+            && self.program == 64
+            && auto
+            && burn.redesignation
+            && time_left
+        {
+            burn.increments.0 += f64::from(clicks.roll) * AZEACH;
+            burn.increments.1 -= f64::from(clicks.pitch) * ELEACH;
         }
     }
 
@@ -182,8 +229,9 @@ impl Lgc {
             engine: Engine::NoCommand,
             thrust: 0.0,
             ullage: false,
+            position2: false,
         };
-        if self.burn.is_some() && !matches!(self.program, 63 | 64) {
+        if self.burn.is_some() && !matches!(self.program, 63..=65) {
             self.end_burn();
         }
         let Some(mut burn) = self.burn else {
@@ -216,6 +264,7 @@ impl Lgc {
                 engine: Engine::On,
                 thrust: burn.thrust,
                 ullage: now < lit + ULLAGE_OFF,
+                position2: burn.position2,
             };
         }
         self.burn = Some(burn);
@@ -262,32 +311,75 @@ impl Lgc {
         let Some(state) = self.navigation.state_vector() else {
             return;
         };
+        let attitude = self.navigation.body_to_stable();
+        let xnb = [attitude[0][0], attitude[1][0], attitude[2][0]];
+        let ynb = [attitude[0][1], attitude[1][1], attitude[2][1]];
         if burn.zoomed {
             let mass = self.navigation.mass();
-            if burn.landing.pass(&state, mass) && burn.landing.phase == Phase::Approach {
-                self.program = 64;
-                self.display.prog = Pair::number(64).unwrap_or(Pair::BLANK);
+            let landing = &mut burn.landing;
+            if landing.phase == Phase::Approach
+                && burn.redesignation
+                && self.guidance.lpd_time > 0.0
+            {
+                let (az, el) = std::mem::take(&mut burn.increments);
+                if az != 0.0 || el != 0.0 {
+                    landing.redesignate(state.position, ynb, az, el);
+                }
             }
-            burn.thrust = burn.landing.throttle.command(burn.landing.fcomp);
-            self.dap.point(burn.landing.afc);
-            self.guidance.time_to_go = burn.landing.ttf.unwrap_or(0.0);
+            if landing.pass(&state, mass) {
+                let program = match landing.phase {
+                    Phase::Approach => 64,
+                    _ => 65,
+                };
+                self.program = program;
+                self.display.prog = Pair::number(program).unwrap_or(Pair::BLANK);
+            }
+            let ttf = landing.ttf.unwrap_or(0.0);
+            if landing.phase == Phase::Braking && ttf > -(BRAKING.end + HIGATE_LEAD) {
+                burn.position2 = true;
+            }
+            burn.thrust = landing.throttle.command(landing.fcomp);
+            self.dap.point(landing.afc);
+            if let Some(window) = landing.window(state.position, xnb) {
+                self.dap.turn_window(window);
+            }
+            self.guidance.time_to_go = ttf;
+            self.guidance.lpd_angle = lpd_angle(landing.site, state.position, xnb).round();
+            self.guidance.lpd_time = if landing.phase == Phase::Approach {
+                tredes(ttf).floor()
+            } else {
+                0.0
+            };
         }
+        let site = burn.landing.site;
         let r = state.position;
         let v = state.velocity;
         let rn = norm(r);
         let hdot = (r[0] * v[0] + r[1] * v[1] + r[2] * v[2]) / rn;
         let speed = norm(v);
         let g = &mut self.guidance;
-        g.altitude = rn - norm(LANDING_SITE);
+        g.altitude = rn - norm(site);
         g.altitude_rate = hdot;
         g.speed = speed;
         g.horizontal_velocity = (speed * speed - hdot * hdot).max(0.0).sqrt();
-        g.slant_range = norm([
-            r[0] - LANDING_SITE[0],
-            r[1] - LANDING_SITE[1],
-            r[2] - LANDING_SITE[2],
-        ]);
-        self.request_display(6, 63);
+        g.slant_range = norm([r[0] - site[0], r[1] - site[1], r[2] - site[2]]);
+        match self.program {
+            64 => self.p64_displays(burn),
+            65 => self.request_display(6, 60),
+            _ => self.request_display(6, 63),
+        }
+    }
+
+    /// P64DISPS: V06N64 flashing until PRO permits redesignation, then steady; when TREDES is
+    /// zero redesignation ends and the display is steady.
+    fn p64_displays(&mut self, burn: &mut Burn) {
+        if self.guidance.lpd_time <= 0.0 {
+            burn.redesignation = false;
+        }
+        self.request_display(6, 64);
+        if self.display.noun.text() == "64" {
+            self.display.flashing = !burn.redesignation && self.guidance.lpd_time > 0.0;
+        }
     }
 }
 
@@ -341,6 +433,47 @@ mod tests {
         let mut lgc = ready();
         keys(&mut lgc, "V37E64E");
         assert!(lgc.display().light(Light::OprErr) && lgc.program == 0);
+    }
+
+    #[test]
+    fn clicks_count_after_pro_at_v06n64_in_auto_with_time_left() {
+        let mut lgc = ready();
+        keys(&mut lgc, "V37E63E");
+        let roll = Clicks {
+            roll: 2,
+            pitch: 1,
+            ..Clicks::default()
+        };
+        let increments = |lgc: &Lgc| lgc.burn.unwrap().increments;
+        // P63: nothing; PRO is not the V06N64 go-ahead.
+        lgc.guidance.lpd_time = 50.0;
+        lgc.redesignation_clicks(roll, true);
+        assert_eq!(increments(&lgc), (0.0, 0.0));
+        // P64 before PRO: nothing.
+        lgc.program = 64;
+        lgc.request_display(6, 64);
+        lgc.display.flashing = true;
+        lgc.redesignation_clicks(roll, true);
+        assert_eq!(increments(&lgc), (0.0, 0.0));
+        keys(&mut lgc, "P");
+        assert!(lgc.burn.unwrap().redesignation && !lgc.display().flashing);
+        assert!(!lgc.burn_proceed());
+        // ATT HOLD: nothing; AUTO: +roll is +azimuth, +pitch −elevation.
+        lgc.redesignation_clicks(roll, false);
+        assert_eq!(increments(&lgc), (0.0, 0.0));
+        lgc.redesignation_clicks(roll, true);
+        assert_eq!(increments(&lgc), (2.0 * AZEACH, -ELEACH));
+        // No time left: nothing more, and the display is steady.
+        lgc.guidance.lpd_time = 0.0;
+        lgc.redesignation_clicks(roll, true);
+        assert_eq!(increments(&lgc), (2.0 * AZEACH, -ELEACH));
+        let mut burn = lgc.burn.unwrap();
+        lgc.p64_displays(&mut burn);
+        assert!(!burn.redesignation && !lgc.display().flashing);
+        // P65 keeps the burn; another program ends it.
+        lgc.program = 65;
+        lgc.step(STEP, &Sensors::default());
+        assert!(lgc.burn.is_some());
     }
 
     #[test]

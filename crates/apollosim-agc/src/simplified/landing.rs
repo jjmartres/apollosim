@@ -16,7 +16,13 @@
 //! - removes gravity, AFC = ACG − g, and keeps the deceleration downrange within what the engine
 //!   can give, AFCz ≥ −√((HIGHESTF/m)² − AFCx² − AFCy²) (AFCCALC);
 //! - erects the frame for the next pass, unless TTF is within the phase's TCGF of its end
-//!   (CGCALC), and switches phase when TTF passes −TEND (EXTLOGIC).
+//!   (CGCALC), and switches phase when TTF passes −TEND (EXTLOGIC): the approach starts with TTF
+//!   moved by DELTTFAP (STARTP64), and after it P65 nulls the velocity toward V2FG with the time
+//!   constant TAUVERT in the frozen frame (VERTGUID).
+//!
+//! The site LAND moves with redesignation (REDESIG); the LPD angle (LOOKANGL) and the time left to
+//! redesignate (TREDES, TDISPSET) are given for the displays, and the window vector for the
+//! autopilot (EXBRAK, EXNORM).
 //!
 //! The throttle stays at the fixed throttle position (FTP) until the needed thrust m·|AFC| falls
 //! below LOWCRIT, then follows it, and returns to the FTP above HIGHCRIT.
@@ -29,6 +35,10 @@
 use std::time::Duration;
 
 use super::navigation::{Matrix, StateVector, coast, lunar_gravity};
+use crate::trig::asin;
+
+/// One degree, rad.
+const DEG: f64 = std::f64::consts::PI / 180.0;
 
 /// One foot, m.
 const FT: f64 = 0.3048;
@@ -69,6 +79,29 @@ const DDUMCRIT: f64 = 0.08;
 const FIRST_GUESS: f64 = 600.0;
 /// The first guess of the braking phase's time to go, s.
 const FIRST_TTF: f64 = -600.0;
+/// DELTTFAP: added to the time to go when the approach phase starts, s [SRC-26: −110 s].
+pub const DELTTFAP: f64 = -110.0;
+/// How long before the braking phase's end the antenna goes to position 2 (HIGATASK,
+/// "APPROXIMATELY 6 SECS PRIOR TO HIGATE"), s.
+pub const HIGATE_LEAD: f64 = 6.0;
+/// V2FG: the velocity P65 nulls toward, guidance frame, m/s (−3 ft/s up) [SRC-26].
+pub const V2FG: Vector = [-3.0 * FT, 0.0, 0.0];
+/// TAUVERT: P65's velocity-nulling time constant, s [SRC-26].
+pub const TAUVERT: f64 = 10.0;
+/// AZEACH: the azimuth step of one hand-controller click, rad (2°) [SRC-01].
+pub const AZEACH: f64 = 0.034_91;
+/// ELEACH: the elevation step of one hand-controller click, rad (0.5°) [SRC-01].
+pub const ELEACH: f64 = 0.008_73;
+/// DEPRCRIT: the least depression of a redesignated line of sight [SRC-01].
+const DEPRCRIT: f64 = -0.02;
+/// PROJMAX: sin 25° [SRC-01].
+const PROJMAX: f64 = 0.422_62;
+/// PROJMIN: sin 15° [SRC-01].
+const PROJMIN: f64 = 0.258_82;
+/// TCGFAPPR + 4 s: TREDES is zero two passes before the approach frame freezes [SRC-01 TDISPSET].
+const TREDES_END: f64 = 34.0;
+/// DELQFIX: the altitude data reasonableness limit after high gate, m (200 ft) [SRC-26].
+pub const DELQFIX: f64 = 200.0 * FT;
 
 /// A 3-vector.
 type Vector = [f64; 3];
@@ -118,6 +151,8 @@ pub enum Phase {
     Braking,
     /// P64, towards low gate.
     Approach,
+    /// P65, velocity nulling.
+    Vertical,
 }
 
 impl Phase {
@@ -125,7 +160,7 @@ impl Phase {
     pub fn targets(self) -> &'static Targets {
         match self {
             Phase::Braking => &BRAKING,
-            Phase::Approach => &APPROACH,
+            Phase::Approach | Phase::Vertical => &APPROACH,
         }
     }
 }
@@ -165,12 +200,12 @@ fn apply_t(m: &Matrix, v: Vector) -> Vector {
     std::array::from_fn(|i| m[0][i] * v[0] + m[1][i] * v[1] + m[2][i] * v[2])
 }
 
-/// The guidance frame for the LM at `position`, by rows: X up through the landing site, Y normal
-/// to the site and the LM, Z = X × Y downrange (CGCALC without its velocity term); `None` when
-/// the LM is right above the site.
-pub fn frame(position: Vector) -> Option<Matrix> {
-    let x = unit(LANDING_SITE)?;
-    let y = unit(cross(sub(LANDING_SITE, position), LANDING_SITE))?;
+/// The guidance frame for the LM at `position` and the landing `site`, by rows: X up through the
+/// site, Y normal to the site and the LM, Z = X × Y downrange (CGCALC without its velocity term);
+/// `None` when the LM is right above the site.
+pub fn frame(site: Vector, position: Vector) -> Option<Matrix> {
+    let x = unit(site)?;
+    let y = unit(cross(sub(site, position), site))?;
     Some([x, y, cross(x, y)])
 }
 
@@ -277,6 +312,8 @@ pub struct Landing {
     pub throttle: Throttle,
     /// The epoch of the last pass.
     pub epoch: Option<Duration>,
+    /// The landing site LAND, stable-member axes, m; moved by redesignation.
+    pub site: Vector,
 }
 
 impl Default for Landing {
@@ -289,45 +326,108 @@ impl Default for Landing {
             fcomp: 0.0,
             throttle: Throttle::default(),
             epoch: None,
+            site: LANDING_SITE,
         }
     }
 }
 
 impl Landing {
     /// One guidance pass on the navigated `state` for the LM `mass`; returns whether the phase
-    /// switched.
+    /// switched. The approach starts with the time to go moved by DELTTFAP (STARTP64); P65 follows
+    /// the approach and nulls the velocity toward V2FG in the frozen frame (VERTGUID).
     pub fn pass(&mut self, state: &StateVector, mass: f64) -> bool {
         let targets = self.phase.targets();
         let elapsed = self
             .epoch
             .map_or(0.0, |e| state.epoch.saturating_sub(e).as_secs_f64());
         self.epoch = Some(state.epoch);
-        let guess = self.ttf.map_or(FIRST_TTF, |t| t + elapsed);
-        let Some(cg) = self.frame.or_else(|| frame(state.position)) else {
+        let Some(cg) = self.frame.or_else(|| frame(self.site, state.position)) else {
             return false;
         };
-        let rg = apply(&cg, sub(state.position, LANDING_SITE));
+        let rg = apply(&cg, sub(state.position, self.site));
         let vg = apply(&cg, state.velocity);
+        let g = apply(&cg, lunar_gravity(state.position));
+        if self.phase == Phase::Vertical {
+            let acg: Vector = std::array::from_fn(|i| (V2FG[i] - vg[i]) / TAUVERT);
+            let (afc, magnitude) = thrust_acceleration(acg, g, mass);
+            self.afc = apply_t(&cg, afc);
+            self.fcomp = mass * magnitude;
+            return false;
+        }
+        let guess = self.ttf.map_or(FIRST_TTF, |t| t + elapsed);
         let ttf = time_to_go(targets, guess, rg, vg);
         let acg = acceleration(targets, ttf, rg, vg);
-        let g = apply(&cg, lunar_gravity(state.position));
         let (afc, magnitude) = thrust_acceleration(acg, g, mass);
         self.afc = apply_t(&cg, afc);
         self.fcomp = mass * magnitude;
         self.ttf = Some(ttf);
         self.frame = if ttf < -targets.frame_freeze {
-            frame(state.position).or(Some(cg))
+            frame(self.site, state.position).or(Some(cg))
         } else {
             Some(cg)
         };
-        if self.phase == Phase::Braking && ttf > -targets.end {
-            self.phase = Phase::Approach;
-            // The approach's time to go starts from the braking phase's end.
-            self.ttf = Some(-targets.end);
+        if ttf > -targets.end {
+            match self.phase {
+                Phase::Braking => {
+                    self.phase = Phase::Approach;
+                    self.ttf = Some(ttf + DELTTFAP);
+                }
+                _ => self.phase = Phase::Vertical,
+            }
             return true;
         }
         false
     }
+
+    /// The window direction for the autopilot, stable-member axes, for the LM at `position` with
+    /// its thrust axis along `xnb`: up in the braking phase (EXBRAK); in the approach, downrange
+    /// blended with the line of sight to the site by PROJ = (UNIT(LAND − R) × XNB)·CGY (EXNORM);
+    /// `None` in P65, where the last one stays.
+    pub fn window(&self, position: Vector, xnb: Vector) -> Option<Vector> {
+        match self.phase {
+            Phase::Braking => unit(position),
+            Phase::Approach => {
+                let cg = self.frame?;
+                let u = unit(sub(self.site, position))?;
+                let proj = dot(cross(u, xnb), cg[1]);
+                let a = (PROJMAX - proj).max(0.0);
+                let b = (proj - PROJMIN).max(0.0);
+                Some(std::array::from_fn(|i| a * cg[2][i] + b * u[i]))
+            }
+            Phase::Vertical => None,
+        }
+    }
+
+    /// Moves the site by the azimuth `az` and elevation `el` increments (rad) seen from the LM at
+    /// `position` with its Y axis along `ynb` (REDESIG): the line of sight
+    /// d = UNIT(LAND − R) + AZ·YNB − EL·(UNIT(LAND − R) × YNB), kept DEPRCRIT below the horizontal,
+    /// meets the site's level; the site keeps its radius.
+    pub fn redesignate(&mut self, position: Vector, ynb: Vector, az: f64, el: f64) {
+        let Some(u) = unit(sub(self.site, position)) else {
+            return;
+        };
+        let uy = cross(u, ynb);
+        let mut d: Vector = std::array::from_fn(|i| u[i] + az * ynb[i] - el * uy[i]);
+        if d[0] - DEPRCRIT >= 0.0 {
+            d[0] = DEPRCRIT;
+        }
+        let k = (self.site[0] - position[0]) / d[0];
+        if let Some(n) = unit(std::array::from_fn(|i| position[i] + k * d[i])) {
+            let radius = norm(self.site);
+            self.site = n.map(|c| c * radius);
+        }
+    }
+}
+
+/// The LPD angle (LOOKANGL), degrees: the depression of the line of sight to the `site` from the
+/// LM at `position` below the plane normal to the thrust axis `xnb`, arcsin(UNIT(R − LAND)·XNB).
+pub fn lpd_angle(site: Vector, position: Vector, xnb: Vector) -> f64 {
+    unit(sub(position, site)).map_or(0.0, |u| asin(dot(u, xnb).clamp(-1.0, 1.0)) / DEG)
+}
+
+/// The time left to redesignate (TREDES), s: −TTF − 34 s within 0 and 99 (TDISPSET).
+pub fn tredes(ttf: f64) -> f64 {
+    (-ttf - TREDES_END).clamp(0.0, 99.0)
 }
 
 /// LRWH: the landing radar altitude weight [SRC-26].
@@ -372,6 +472,12 @@ pub fn altitude_update(
     (delta_h, up.map(|c| c * k))
 }
 
+/// The altitude data reasonableness test after high gate (POSUPDAT): ΔH within DELQFIX plus an
+/// eighth of the computed altitude at `position`.
+pub fn reasonable(delta_h: f64, position: Vector) -> bool {
+    delta_h.abs() <= DELQFIX + (norm(position) - norm(LANDING_SITE)) / 8.0
+}
+
 /// The result of the ignition algorithm.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ignition {
@@ -397,7 +503,7 @@ pub fn ignition(state: StateVector, mass: f64) -> Option<Ignition> {
     for _ in 0..8 {
         let at = coast(state, Duration::from_secs_f64(tdec.max(0.0)));
         let mut landing = Landing::default();
-        let mut cg = frame(at.position)?;
+        let mut cg = frame(LANDING_SITE, at.position)?;
         let (mut rg, mut vg) = ([0.0; 3], [0.0; 3]);
         for _ in 0..3 {
             landing.frame = Some(cg);
@@ -465,9 +571,9 @@ pub(crate) mod tests {
     #[test]
     fn the_frame_is_up_across_and_downrange() {
         // The LM before the site on −Z, moving +Z.
-        let cg = frame([LANDING_SITE[0] + 10_000.0, 0.0, -400_000.0]).unwrap();
+        let cg = frame(LANDING_SITE, [LANDING_SITE[0] + 10_000.0, 0.0, -400_000.0]).unwrap();
         assert_eq!(cg, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
-        assert_eq!(frame(LANDING_SITE.map(|c| c * 1.01)), None);
+        assert_eq!(frame(LANDING_SITE, LANDING_SITE.map(|c| c * 1.01)), None);
     }
 
     #[test]
@@ -564,9 +670,144 @@ pub(crate) mod tests {
         landing.ttf = Some(-50.0);
         assert!(landing.pass(&state, 10_000.0));
         assert_eq!(landing.phase, Phase::Approach);
-        assert_eq!(landing.ttf, Some(-62.0));
+        // STARTP64: the braking time to go moved by DELTTFAP.
+        let ttf = landing.ttf.unwrap();
+        assert!((-62.0 + DELTTFAP..-50.0 + DELTTFAP).contains(&ttf), "{ttf}");
         assert!(!landing.pass(&state, 10_000.0));
         assert_eq!(Phase::Approach.targets(), &APPROACH);
+        // At TENDAPPR the approach gives way to P65.
+        landing.ttf = Some(-5.0);
+        landing.epoch = None;
+        let low = StateVector {
+            position: [
+                LANDING_SITE[0] + APPROACH.position[0],
+                0.0,
+                APPROACH.position[2],
+            ],
+            velocity: APPROACH.velocity,
+            epoch: Duration::from_secs(300),
+        };
+        assert!(landing.pass(&low, 10_000.0));
+        assert_eq!(landing.phase, Phase::Vertical);
+        assert_eq!(Phase::Vertical.targets(), &APPROACH);
+    }
+
+    #[test]
+    fn p65_nulls_the_velocity_toward_v2fg() {
+        let mut landing = Landing {
+            phase: Phase::Vertical,
+            frame: Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+            ttf: Some(-10.0),
+            ..Landing::default()
+        };
+        let state = StateVector {
+            position: [LANDING_SITE[0] + 30.0, 0.0, 0.0],
+            velocity: [-2.0, 0.0, 3.0],
+            epoch: Duration::from_secs(10),
+        };
+        assert!(!landing.pass(&state, 10_000.0));
+        let g = lunar_gravity(state.position);
+        let want = [
+            (V2FG[0] + 2.0) / TAUVERT - g[0],
+            -g[1],
+            -3.0 / TAUVERT - g[2],
+        ];
+        for i in 0..3 {
+            assert!(close(landing.afc[i], want[i], 1e-12), "{:?}", landing.afc);
+        }
+        assert_eq!(landing.ttf, Some(-10.0));
+        assert!(close(landing.fcomp, 10_000.0 * norm(want), 1e-6));
+        assert_eq!(landing.window(state.position, [1.0, 0.0, 0.0]), None);
+    }
+
+    /// A LM 2 km up and 6 km uprange of the site, its thrust axis tilted 40° back from the
+    /// vertical, windows forward, and its approach frame.
+    fn approach_lm() -> (Landing, Vector, Vector, Vector) {
+        let position = [LANDING_SITE[0] + 2_000.0, 0.0, -6_000.0];
+        let (s, c) = (crate::trig::sin(40.0 * DEG), crate::trig::cos(40.0 * DEG));
+        let xnb = [c, 0.0, -s];
+        let ynb = [0.0, 1.0, 0.0];
+        let landing = Landing {
+            phase: Phase::Approach,
+            frame: frame(LANDING_SITE, position),
+            ..Landing::default()
+        };
+        (landing, position, xnb, ynb)
+    }
+
+    #[test]
+    fn the_window_is_up_then_toward_the_site() {
+        let (mut landing, position, xnb, _) = approach_lm();
+        // The site 18° below the horizon, 58° below the plane normal to the thrust axis: the
+        // window vector is the line of sight.
+        let w = unit(landing.window(position, xnb).unwrap()).unwrap();
+        let u = unit(sub(LANDING_SITE, position)).unwrap();
+        assert!(close(dot(w, u), 1.0, 1e-12), "{w:?}");
+        // Thrust axis nearly along the line of sight: downrange.
+        let along = unit(sub(position, LANDING_SITE)).unwrap();
+        let w = unit(landing.window(position, along).unwrap()).unwrap();
+        assert!(close(dot(w, [0.0, 0.0, 1.0]), 1.0, 1e-9), "{w:?}");
+        // Braking: up.
+        landing.phase = Phase::Braking;
+        let w = landing.window(position, xnb).unwrap();
+        assert!(close(dot(w, unit(position).unwrap()), 1.0, 1e-12));
+        landing.phase = Phase::Approach;
+        landing.frame = None;
+        assert_eq!(landing.window(position, xnb), None);
+    }
+
+    #[test]
+    fn the_lpd_angle_and_the_redesignation_time() {
+        let (_, position, xnb, _) = approach_lm();
+        let depression = atan2_deg(2_000.0, 6_000.0);
+        let a = lpd_angle(LANDING_SITE, position, xnb);
+        assert!(close(a, 40.0 + depression - 0.0, 0.1), "{a} {depression}");
+        assert_eq!(lpd_angle(position, position, xnb), 0.0);
+        assert_eq!(tredes(-170.0), 99.0);
+        assert_eq!(tredes(-100.0), 66.0);
+        assert_eq!(tredes(-34.0), 0.0);
+        assert_eq!(tredes(-20.0), 0.0);
+    }
+
+    fn atan2_deg(y: f64, x: f64) -> f64 {
+        crate::trig::atan2(y, x) / DEG
+    }
+
+    #[test]
+    fn clicks_move_the_site_along_the_line_of_sight() {
+        let (mut landing, position, _, ynb) = approach_lm();
+        let u0 = unit(sub(landing.site, position)).unwrap();
+        // Five azimuth clicks right: the line of sight turns atan(5 AZEACH) ≈ 10° to the right.
+        landing.redesignate(position, ynb, 5.0 * AZEACH, 0.0);
+        let u1 = unit(sub(landing.site, position)).unwrap();
+        let turn = crate::trig::atan2(norm(cross(u0, u1)), dot(u0, u1)) / DEG;
+        assert!(close(turn, 10.0, 0.2), "{turn}");
+        assert!(landing.site[1] > 0.0);
+        assert!(close(norm(landing.site), norm(LANDING_SITE), 1e-6));
+        // One elevation click up: farther downrange, 0.5° higher.
+        let (mut landing, ..) = approach_lm();
+        landing.redesignate(position, ynb, 0.0, ELEACH);
+        let u2 = unit(sub(landing.site, position)).unwrap();
+        assert!(
+            landing.site[2] > LANDING_SITE[2] + 100.0,
+            "{:?}",
+            landing.site
+        );
+        let up = crate::trig::asin(u2[0]) - crate::trig::asin(u0[0]);
+        assert!(close(up / DEG, 0.5, 0.01), "{}", up / DEG);
+        // Not above the horizon: held DEPRCRIT below.
+        let (mut landing, ..) = approach_lm();
+        landing.redesignate(position, ynb, 0.0, 1.0);
+        let d = unit(sub(landing.site, position)).unwrap();
+        assert!(
+            d[0] < 0.0 && landing.site[2] > 50_000.0,
+            "{:?}",
+            landing.site
+        );
+        // Above the site, nothing to redesignate.
+        let mut over = Landing::default();
+        over.redesignate(LANDING_SITE, ynb, 1.0, 0.0);
+        assert_eq!(over.site, LANDING_SITE);
     }
 
     #[test]
@@ -590,6 +831,10 @@ pub(crate) mod tests {
         assert!(close(dh, -1_000.0, 1e-9) && c == [0.0; 3]);
         assert_eq!(altitude_update(1.0, b, &id, [0.0; 3]), (0.0, [0.0; 3]));
         assert!(close(norm(BEAM_POSITION_2), 1.0, 1e-8));
+        // After high gate: 200 ft + H/8.
+        let at = [LANDING_SITE[0] + 800.0, 0.0, 0.0];
+        assert!(reasonable(DELQFIX + 99.0, at) && reasonable(-DELQFIX - 99.0, at));
+        assert!(!reasonable(DELQFIX + 101.0, at));
     }
 
     #[test]

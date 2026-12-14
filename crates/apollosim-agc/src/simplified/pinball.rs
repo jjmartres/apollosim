@@ -60,6 +60,10 @@ pub(crate) const PROGRAMS: &[Program] = &[
         number: 64,
         name: "APPROACH PHASE",
     },
+    Program {
+        number: 65,
+        name: "VELOCITY NULLING",
+    },
 ];
 
 /// A verb numbered `number`, named `name`.
@@ -504,10 +508,10 @@ impl Lgc {
 
     fn enter_program(&mut self) {
         match number_of(&self.pinball.typed) {
-            // P64 comes only from P63 at high gate; P63 needs a state vector and a mass.
+            // P64 and P65 come only from the guidance; P63 needs a state vector and a mass.
             Some(program)
                 if PROGRAMS.iter().any(|p| p.number == program)
-                    && program != 64
+                    && !matches!(program, 64 | 65)
                     && (program != 63 || self.start_p63()) =>
             {
                 self.program = program;
@@ -1045,8 +1049,9 @@ pub(crate) mod tests {
     #[test]
     fn a_program_is_selected_exactly_when_the_reference_lists_it() {
         let reference = Lgc::new().reference();
-        // P63 needs a state vector and a mass (see the burn tests); P64 comes only from P63.
-        for program in (0..100u8).filter(|p| !matches!(p, 63 | 64)) {
+        // P63 needs a state vector and a mass (see the burn tests); P64 and P65 come only from
+        // the guidance.
+        for program in (0..100u8).filter(|p| !matches!(p, 63..=65)) {
             let listed = reference.programs.iter().any(|p| p.number == program);
             assert_eq!(
                 accepted(&format!("V37E{program:02}E")),

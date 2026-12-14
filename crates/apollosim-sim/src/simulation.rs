@@ -392,6 +392,8 @@ mod tests {
         mode: apollosim_agc::io::ModeControl,
         burn: bool,
         jets: u32,
+        /// Hand-controller clicks for the next step only.
+        clicks: apollosim_agc::io::Clicks,
     }
 
     impl Agc for Pilot {
@@ -404,6 +406,7 @@ mod tests {
         fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
             let mut s = *sensors;
             s.crew.mode_control = self.mode;
+            s.crew.rhc_clicks = std::mem::take(&mut self.clicks);
             let mut c = self.lgc.step(dt, &s);
             if self.burn {
                 c.engine = Engine::On;
@@ -435,6 +438,7 @@ mod tests {
             mode,
             burn: false,
             jets: 0,
+            clicks: apollosim_agc::io::Clicks::default(),
         };
         (sim, pilot)
     }
@@ -592,6 +596,7 @@ mod tests {
             mode: apollosim_agc::io::ModeControl::Auto,
             burn: false,
             jets: 0,
+            clicks: apollosim_agc::io::Clicks::default(),
         };
         (sim, pilot)
     }
@@ -701,12 +706,155 @@ mod tests {
         }
     }
 
+    #[test]
+    fn p64_redesignates_and_p65_nulls_the_velocity() {
+        // APS-35 SC-001 to SC-005: PRO at V99 and at the flashing V06N64, five clicks right 60 s
+        // into P64, five more after TREDES is zero.
+        use apollosim_agc::io::{Clicks, RadarPosition};
+        let (mut sim, mut pilot) = pre_pdi();
+        press(&mut pilot.lgc, "V57E V37E63E");
+        let (mut commanded, mut reached) = (None, None);
+        let mut p64: Option<Duration> = None;
+        let mut p65: Option<Duration> = None;
+        let mut redesignated: Option<Duration> = None;
+        let mut lpd_time = 99.0;
+        let mut late_clicks = false;
+        loop {
+            let site = pilot.lgc.burn.unwrap().landing.site;
+            sim.step(&mut pilot);
+            let t = pilot.lgc.clock;
+            let lgc = &pilot.lgc;
+            let d = *lgc.display();
+            let burn = lgc.burn.unwrap();
+            let g = lgc.guidance;
+            // SC-001: position 2 commanded in the braking phase, reached within 22 s.
+            if commanded.is_none() && sim.commands().radar_position2 {
+                assert_eq!(lgc.program, 63);
+                commanded = Some(t);
+            }
+            if reached.is_none() && sim.sensors().radar.position == RadarPosition::Two {
+                reached = Some(t);
+            }
+            if p64.is_none() && lgc.program == 64 {
+                // SC-002: TTF moved by DELTTFAP; V06N64 flashing until PRO.
+                p64 = Some(t);
+                assert!((-174.0..-170.0).contains(&g.time_to_go), "{}", g.time_to_go);
+                assert_eq!((d.verb.text(), d.noun.text()), ("06".into(), "64".into()));
+                assert!(d.flashing && g.lpd_time == 99.0);
+            }
+            if d.flashing {
+                press(&mut pilot.lgc, "P");
+            }
+            let lgc = &pilot.lgc;
+            if let Some(start) = p64
+                && lgc.program == 64
+            {
+                // SC-002: TREDES counts down to 0; the LPD angle is readable and the site lies
+                // in the LPD plane (body X–Z).
+                // TTF is solved anew each pass: TREDES may gain a second.
+                assert!(g.lpd_time <= lpd_time + 1.0, "{} {lpd_time}", g.lpd_time);
+                lpd_time = g.lpd_time;
+                let settled = t > start + Duration::from_secs(12)
+                    && redesignated.is_none_or(|r| t > r + Duration::from_secs(12));
+                if g.lpd_time > 0.0 && settled {
+                    assert!((25.0..=65.0).contains(&g.lpd_angle), "{}", g.lpd_angle);
+                    let s = *sim.state();
+                    let los = Vec3::new(site[0], site[1], site[2]) - s.position;
+                    let ynb = s.attitude.rotate(Vec3::new(0.0, 1.0, 0.0));
+                    let off = (los.dot(ynb) / los.norm()).asin().to_degrees();
+                    assert!(off.abs() < 2.0, "{off} at {t:?}");
+                }
+                // SC-003: five clicks right 60 s in; the site turns 10° as seen from the LM.
+                if t >= start + Duration::from_secs(60) && redesignated.is_none() {
+                    if burn.landing.site != site {
+                        let r = lgc.navigation.state_vector().unwrap().position;
+                        let before = Vec3::new(site[0] - r[0], site[1] - r[1], site[2] - r[2]);
+                        let s2 = burn.landing.site;
+                        let after = Vec3::new(s2[0] - r[0], s2[1] - r[1], s2[2] - r[2]);
+                        let turn = before.cross(after).norm().atan2(before.dot(after));
+                        assert!(
+                            (turn.to_degrees() - 10.0).abs() < 0.2,
+                            "{}",
+                            turn.to_degrees()
+                        );
+                        assert!(s2[1] > site[1]);
+                        redesignated = Some(t);
+                    } else if pilot.clicks == Clicks::default() && !late_clicks {
+                        pilot.clicks = Clicks {
+                            roll: 5,
+                            ..Clicks::default()
+                        };
+                        late_clicks = true;
+                    }
+                }
+                // Once TREDES is zero, clicks move nothing.
+                if g.lpd_time == 0.0 {
+                    assert_eq!(burn.landing.site, site);
+                    pilot.clicks = Clicks {
+                        roll: 5,
+                        pitch: -3,
+                        ..Clicks::default()
+                    };
+                }
+            }
+            if p65.is_none() && pilot.lgc.program == 65 {
+                p65 = Some(t);
+                // SC-004: low gate.
+                let (Some(p64), Some(_)) = (p64, redesignated) else {
+                    panic!("no P64 or no redesignation");
+                };
+                let s = *sim.state();
+                let site = pilot.lgc.burn.unwrap().landing.site;
+                let up = s.position * (1.0 / s.position.norm());
+                let altitude = s.position.norm() - LANDING_SITE_RADIUS;
+                let ground = (s.velocity - up * s.velocity.dot(up)).norm();
+                let range = (s.position - Vec3::new(site[0], site[1], site[2])).norm();
+                let after = (t - p64).as_secs_f64();
+                assert!((140.0..190.0).contains(&after), "{after}");
+                assert!((20.0..120.0).contains(&altitude), "{altitude}");
+                assert!(ground < 10.0 && range < 300.0, "{ground} {range}");
+                let d = *pilot.lgc.display();
+                assert_eq!((d.verb.text(), d.noun.text()), ("06".into(), "60".into()));
+                assert_eq!(
+                    [s.position.x, s.position.y, s.position.z, s.velocity.x].map(f64::to_bits),
+                    P65_LOW_GATE,
+                    "{:x?}",
+                    [s.position.x, s.position.y, s.position.z, s.velocity.x].map(f64::to_bits)
+                );
+            }
+            if let Some(low) = p65
+                && t >= low + Duration::from_secs(20)
+            {
+                // SC-004: 20 s into P65, 3 ft/s down.
+                let s = *sim.state();
+                let up = s.position * (1.0 / s.position.norm());
+                let error = (s.velocity + up * 0.9144).norm();
+                assert!(error < 0.5, "{error}");
+                break;
+            }
+            assert!(t < Duration::from_secs(1_400), "no P65");
+        }
+        let (Some(c), Some(r)) = (commanded, reached) else {
+            panic!("antenna never commanded or never in position 2");
+        };
+        assert!(r > c && r - c <= Duration::from_secs(22), "{c:?} {r:?}");
+        assert_eq!(lpd_time, 0.0);
+    }
+
     /// The state at the switch to P64 of the braking-phase run.
     const P63_HIGH_GATE: [u64; 4] = [
-        0x413a_82c5_0ee6_8848,
-        0xc0bf_a609_f749_05c4,
-        0xc046_0178_6b2c_810f,
-        0x4063_dc7c_f432_626c,
+        0x413a_82bc_a23c_770e,
+        0xc0bf_b04e_bae3_62e5,
+        0xc046_06f2_19f2_b3f8,
+        0x4063_d558_c32d_9ba0,
+    ];
+
+    /// The state at the switch to P65 of the approach run.
+    const P65_LOW_GATE: [u64; 4] = [
+        0x413a_7999_1ab5_c968,
+        0x4075_84ea_db77_a659,
+        0xc03a_dab2_130a_75db,
+        0xbfeb_f174_6129_d6f4,
     ];
 
     #[test]
