@@ -158,6 +158,9 @@ pub enum Trim {
 }
 
 /// The descent engine gimbal trim drive (channel 12 bits 9–12: −pitch, +pitch, −roll, +roll).
+///
+/// A positive drive turns the bell positively about its axis, lowering the angular acceleration
+/// about that axis (pitch about Y, Q; roll about Z, R) [SRC-01 `AOSTASK_AND_AOSJOB.agc`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrimDrive {
     /// Pitch trim (bits 9 and 10).

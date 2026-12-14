@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Digital autopilot in the simplified computer (APS-110): attitude hold (ATT HOLD, AUTO) and
+  automatic maneuvers of the thrust axis at the selected rate, firing the flight software's P, U
+  and V jet groups every 100 ms; descent engine trim from the offset acceleration (TIMEGMBL);
+  the LM mass kept by SERVICER (MASSMON).
+
 - LGC navigation in the simplified computer (APS-109):
   - the body-to-stable-member matrix from the CDU angles every step;
   - a loadable state vector, brought forward every 2 s from the accelerometer pulses by SERVICER's
@@ -182,6 +187,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A positive pitch trim drive tilts the descent engine thrust toward −Z, the flight software's
+  convention (it tilted toward +Z) (APS-110).
 - RSET also clears the alarm codes that N09 shows, as the flight software's ERROR routine does
   (APS-32).
 - No state is shown by colour alone: unlit DSKY lights are dim and not bold, and a focused

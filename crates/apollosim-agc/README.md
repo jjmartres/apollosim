@@ -68,8 +68,21 @@ Simplified Lunar Guidance Computer (`simplified`):
   - once a state vector (position, velocity, epoch) is loaded, as by an uplink, the accelerometer
     pulses are summed and every 2 s the average-G step of CALCRVG brings it forward with the
     Moon's central gravity (μ = 4.902778 × 10¹² m³/s²); earlier epochs catch up, later ones wait;
+  - the LM mass (set as N47) drops by m·|Δv|/VE each cycle (MASSMON, VE 2,955.89 m/s);
   - simplifications: REFSMMAT is the identity; coasting also uses average-G (no conic
     integration).
+- Digital autopilot (`Dap`, Luminary099 `P-AXIS_RCS_AUTOPILOT`, `Q_R-AXIS_RCS_AUTOPILOT`,
+  `TRIM_GIMBAL_CONTROL_SYSTEM`, `AOSTASK_AND_AOSJOB`):
+  - runs every 100 ms with the mode control switch at ATT HOLD (holds the attitude at engagement)
+    or AUTO (holds, or turns the thrust axis to a commanded direction at 0.5, 2, 5 or 10°/s,
+    default 2°/s), once the LM mass is known (N47); at OFF it commands nothing;
+  - deadbands 0.3°, 1° (powered flight) or 5°; roll by two-jet P couples (+P 7 15, −P 3 11), pitch
+    and yaw about the U and V axes (+U 5 14, −U 6 13, +V 1 10, −V 2 9), on-times in 20 ms steps;
+  - jet accelerations and the pivot-to-centre-of-gravity distance from the mass by the flight
+    software's curve fits; with thrust, the engine trim is driven every 2 s for |offset
+    acceleration / ACCDOT|, at most 2 s;
+  - simplifications: a three-state estimator per axis, a single switching curve, the trim
+    drive-time law only, no translation jets, no hand-controller rate command (APS-36).
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);

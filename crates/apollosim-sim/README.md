@@ -27,7 +27,10 @@ It holds:
   at zero. `Coast` is the model with no force.
 - **Descent engine** (`dps`): the DPS as a force model. It reads the computer's commands once per
   step (`Model::advance`): ENGINE ON/OFF, the thrust request (10–65% of rated, or the fixed
-  throttle point at 92.5%), the gimbal trim drives. It gives the thrust and the propellant flow,
+  throttle point at 92.5%), the gimbal trim drives (a positive drive turns the bell positively:
+  +pitch tilts the thrust toward −Z, +roll toward +Y, as the flight software assumes; a stand-in
+  trim loop serves runs without a computer and is turned off when the computer's autopilot trims).
+  It gives the thrust and the propellant flow,
   and exposes fuel and oxidizer, the four tank gauges, the low-level light (5.6%), the centre of
   gravity and the engine torque. Every figure is cited to `docs/sources.md` in the code; the
   centre-of-gravity positions are placeholders until the LM-5 mass properties are checked.

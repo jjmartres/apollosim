@@ -13,6 +13,10 @@
 //! - r₁ = r₀ + Δt (v₀ + (Δv + g₀ Δt) / 2),
 //! - v₁ = v₀ + Δv + Δt (g₀ + g₁) / 2, with g₁ the gravity at r₁.
 //!
+//! The same cycle lowers the LM mass, entered by the crew (N47), by the propellant the velocity
+//! change took: m·|Δv|/VE, VE the descent engine's exhaust velocity [SRC-01 `SERVICER.agc`
+//! MASSMON, `CONTROLLED_CONSTANTS.agc` DPSVEX].
+//!
 //! The gravity is the Moon's central field: CALCGRAV leaves out the oblateness term in lunar orbit,
 //! and μ = 4.902778 × 10¹² m³/s² [SRC-01 `CONTROLLED_CONSTANTS.agc`: −MUDT1 = μ × 2 s, in
 //! centiseconds].
@@ -33,6 +37,9 @@ pub const MU_MOON: f64 = 4.902_778e12;
 pub const CYCLE: Duration = Duration::from_secs(2);
 /// One accelerometer pulse, m/s [SRC-01 `SERVICER.agc`, KPIP1].
 pub const PULSE: f64 = 0.01;
+/// The descent engine exhaust velocity the computer assumes, m/s [SRC-01
+/// `CONTROLLED_CONSTANTS.agc`, DPSVEX].
+pub const DPS_EXHAUST_VELOCITY: f64 = 2_955.888_68;
 
 /// A 3-vector, stable-member axes.
 type Vector = [f64; 3];
@@ -59,6 +66,8 @@ pub struct Navigation {
     gravity: Vector,
     pulses: [i64; 3],
     attitude: Matrix,
+    mass: f64,
+    delta_v: f64,
 }
 
 impl Default for Navigation {
@@ -68,6 +77,8 @@ impl Default for Navigation {
             gravity: [0.0; 3],
             pulses: [0; 3],
             attitude: IDENTITY,
+            mass: 0.0,
+            delta_v: 0.0,
         }
     }
 }
@@ -117,6 +128,21 @@ impl Navigation {
         self.state
     }
 
+    /// Sets the LM mass, kg, as the crew does with V48 and N47; zero means unknown.
+    pub fn set_mass(&mut self, mass: f64) {
+        self.mass = mass.max(0.0);
+    }
+
+    /// The LM mass the computer knows, kg; zero when unknown.
+    pub fn mass(&self) -> f64 {
+        self.mass
+    }
+
+    /// The magnitude of the last cycle's velocity change from the accelerometers, m/s.
+    pub fn delta_v(&self) -> f64 {
+        self.delta_v
+    }
+
     /// The body-to-stable-member matrix of the latest gimbal angles.
     pub fn body_to_stable(&self) -> Matrix {
         self.attitude
@@ -144,6 +170,9 @@ impl Navigation {
         let dt = CYCLE.as_secs_f64();
         let dv = self.pulses.map(|p| p as f64 * PULSE);
         self.pulses = [0; 3];
+        // MASSMON: the mass the engine burned for this velocity change.
+        self.delta_v = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+        self.mass -= self.mass * self.delta_v / DPS_EXHAUST_VELOCITY;
         let g0 = self.gravity;
         let half = scale(add(dv, scale(g0, dt)), 0.5);
         let position = add(state.position, scale(add(state.velocity, half), dt));
@@ -348,6 +377,25 @@ mod tests {
         fly(&mut nav, 599, 600, [0; 3]);
         let sv = nav.state_vector().unwrap();
         assert_eq!(sv.epoch, Duration::from_secs(12));
+    }
+
+    #[test]
+    fn the_mass_drops_with_the_velocity_gained() {
+        // APS-110 US3 scenario 3 (MASSMON).
+        let mut nav = Navigation::default();
+        assert_eq!(nav.mass(), 0.0);
+        nav.set_mass(-5.0);
+        assert_eq!(nav.mass(), 0.0);
+        nav.set_mass(15_000.0);
+        nav.load(orbit());
+        fly(&mut nav, 0, 100, [3, 4, 0]);
+        // |Δv| = 5 m/s over the cycle.
+        assert!((nav.delta_v() - 5.0).abs() < 1e-12);
+        let expected = 15_000.0 * (1.0 - 5.0 / DPS_EXHAUST_VELOCITY);
+        assert!((nav.mass() - expected).abs() < 1e-9, "{}", nav.mass());
+        fly(&mut nav, 100, 200, [0; 3]);
+        assert_eq!(nav.delta_v(), 0.0);
+        assert!((nav.mass() - expected).abs() < 1e-9);
     }
 
     #[test]

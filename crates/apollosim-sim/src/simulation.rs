@@ -385,6 +385,169 @@ mod tests {
         );
     }
 
+    /// The simplified computer flying the LM with the mode control switch at `mode`, the descent
+    /// engine forced to 40% when `burn`.
+    struct Pilot {
+        lgc: apollosim_agc::simplified::Lgc,
+        mode: apollosim_agc::io::ModeControl,
+        burn: bool,
+        jets: u32,
+    }
+
+    impl Agc for Pilot {
+        fn key(&mut self, input: Input) {
+            self.lgc.key(input);
+        }
+        fn display(&self) -> &Display {
+            self.lgc.display()
+        }
+        fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
+            let mut s = *sensors;
+            s.crew.mode_control = self.mode;
+            let mut c = self.lgc.step(dt, &s);
+            if self.burn {
+                c.engine = Engine::On;
+                c.thrust = 0.4;
+            }
+            self.jets += c.jets.count();
+            c
+        }
+    }
+
+    /// The LM of `lm_run` turning at `rates`, its computer knowing its mass and state vector.
+    fn autopilot(rates: Vec3, mode: apollosim_agc::io::ModeControl) -> (Simulation<Lm>, Pilot) {
+        use apollosim_agc::simplified::{Lgc, StateVector};
+        let (lm, _) = lm_run(0);
+        let start = State {
+            rates,
+            ..*lm.state()
+        };
+        let sim = Simulation::new(start, Lm::default(), DEFAULT_SEED);
+        let mut lgc = Lgc::new();
+        lgc.navigation.set_mass(start.masses.total());
+        lgc.navigation.load(StateVector {
+            position: [start.position.x, start.position.y, start.position.z],
+            velocity: [start.velocity.x, start.velocity.y, start.velocity.z],
+            epoch: Duration::ZERO,
+        });
+        let pilot = Pilot {
+            lgc,
+            mode,
+            burn: false,
+            jets: 0,
+        };
+        (sim, pilot)
+    }
+
+    /// The small rotation, body axes, from `from` to `to`.
+    fn rotation_between(from: Quat, to: Quat) -> Vec3 {
+        let d = from.conjugate() * to;
+        let s = if d.w < 0.0 { -2.0 } else { 2.0 };
+        Vec3::new(d.x * s, d.y * s, d.z * s)
+    }
+
+    #[test]
+    fn autopilot_holds_a_tumbling_lm() {
+        // APS-110 SC-001: from 1°/s on each axis, 20 s of ATT HOLD.
+        use apollosim_agc::io::ModeControl;
+        let one = 1_f64.to_radians();
+        let (mut sim, mut pilot) = autopilot(Vec3::new(one, one, one), ModeControl::AttitudeHold);
+        let held = sim.state().attitude;
+        for _ in 0..1_000 {
+            sim.step(&mut pilot);
+        }
+        let s = sim.state();
+        let limit = pilot.lgc.dap.deadband() + 0.2_f64.to_radians();
+        let e = rotation_between(held, s.attitude);
+        for (rate, error) in [(s.rates.x, e.x), (s.rates.y, e.y), (s.rates.z, e.z)] {
+            assert!(rate.abs().to_degrees() < 0.2, "{:?}", s.rates * 57.3);
+            assert!(error.abs() < limit, "{:?}", e * 57.3);
+        }
+        assert!(pilot.jets > 0);
+    }
+
+    #[test]
+    fn autopilot_turns_the_thrust_axis() {
+        // APS-110 SC-002: 30° at 2°/s within 25 s, never faster than 2.5°/s.
+        use apollosim_agc::io::ModeControl;
+        let (mut sim, mut pilot) = autopilot(Vec3::ZERO, ModeControl::Auto);
+        let thirty = 30_f64.to_radians();
+        let goal = Vec3::new(thirty.cos(), 0.0, thirty.sin());
+        pilot.lgc.dap.point([goal.x, goal.y, goal.z]);
+        let mut peak: f64 = 0.0;
+        for _ in 0..1_250 {
+            sim.step(&mut pilot);
+            peak = peak.max(sim.state().rates.norm());
+        }
+        let x = sim.state().attitude.rotate(Vec3::new(1.0, 0.0, 0.0));
+        let off = x.dot(goal).min(1.0).acos().to_degrees();
+        let limit = pilot.lgc.dap.deadband().to_degrees() + 0.2;
+        assert!(off < limit, "{off}°");
+        assert!(peak.to_degrees() <= 2.5, "{}°/s", peak.to_degrees());
+        assert!(sim.state().rates.norm().to_degrees() < 0.2);
+        // The attitude and the RCS propellant left, bit for bit.
+        let b = bits(sim.state());
+        let pinned = [b[6], b[7], b[8], b[9], b[16], b[17]];
+        assert_eq!(
+            pinned,
+            [
+                0x3fee_e4bd_45c1_8a92,
+                0x3ef9_61ef_ba01_03d7,
+                0xbfd0_af29_3e57_c9e4,
+                0xbf24_602c_2feb_d16c,
+                0x4061_ec6d_843a_4525,
+                0x4061_ec6d_843a_4525,
+            ],
+            "{pinned:x?}"
+        );
+    }
+
+    #[test]
+    fn autopilot_trims_the_descent_engine() {
+        // APS-110 SC-003: 60 s at 40% with the stand-in trim off.
+        use apollosim_agc::io::ModeControl;
+        let (mut sim, mut pilot) = autopilot(Vec3::ZERO, ModeControl::AttitudeHold);
+        sim.model_mut()
+            .inner_mut()
+            .inner_mut()
+            .0
+            .set_auto_trim(false);
+        pilot.burn = true;
+        let angle = |sim: &Simulation<Lm>| {
+            let dps = &sim.model().inner().inner().0;
+            let f = dps.thrust_vector();
+            let c = dps.centre_of_gravity(sim.state());
+            (f.dot(c) / (f.norm() * c.norm()))
+                .min(1.0)
+                .acos()
+                .to_degrees()
+        };
+        // The engine starts centred, along +X.
+        let c = sim.model().inner().inner().0.centre_of_gravity(sim.state());
+        let start = (c.x / c.norm()).min(1.0).acos().to_degrees();
+        for _ in 0..3_000 {
+            sim.step(&mut pilot);
+        }
+        let end = angle(&sim);
+        assert!(start > 0.3, "{start}°");
+        assert!(end < 0.3, "{start}° → {end}°");
+    }
+
+    #[test]
+    fn autopilot_off_fires_nothing() {
+        // APS-110 SC-004.
+        use apollosim_agc::io::ModeControl;
+        let one = 1_f64.to_radians();
+        let (mut sim, mut pilot) = autopilot(Vec3::new(one, 0.0, 0.0), ModeControl::Off);
+        pilot.burn = true;
+        for _ in 0..500 {
+            sim.step(&mut pilot);
+            assert_eq!(sim.commands().jets, Jets::NONE);
+            assert_eq!(sim.commands().trim, apollosim_agc::io::TrimDrive::default());
+        }
+        assert_eq!(pilot.jets, 0);
+    }
+
     #[test]
     fn the_computer_counts_the_descent_engine_thrust() {
         // APS-108 US3 scenario 1: 20 s of burn in orbit; pulses sum to the thrust's velocity gain.
