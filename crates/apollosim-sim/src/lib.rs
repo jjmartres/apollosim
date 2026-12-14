@@ -1,7 +1,7 @@
 //! Flight dynamics, environment and scenarios of apollosim.
 //!
 //! This crate holds the deterministic physical model of the spacecraft
-//! (fixed time step, seedable randomness); the lunar environment and the
+//! (fixed time step, seedable randomness) and the lunar environment; the
 //! mission scenarios will join it. It performs no I/O and never depends on the terminal
 //! front-end: `scripts/check-layering.sh` enforces it in CI.
 //!
@@ -10,6 +10,9 @@
 //! - [`state`]: the vehicle state, in SI units;
 //! - [`dynamics`]: force models and the fixed-step fourth-order Runge–Kutta integrator;
 //! - [`dps`]: the descent engine, its propellant and its gimbal, as a force model;
+//! - [`moon`]: the frame and the Moon's central gravity, added to any force model;
+//! - [`terrain`]: the seeded crater field around the landing site;
+//! - [`radar`]: the landing radar, its antenna and its readings;
 //! - [`rng`]: the seedable random generator;
 //! - [`simulation`]: the mission elapsed time, the state, the generator and the model, advanced
 //!   together, and the guidance computer stepped by the same clock;
@@ -19,9 +22,12 @@
 pub mod dps;
 pub mod dynamics;
 pub mod math;
+pub mod moon;
+pub mod radar;
 pub mod rng;
 pub mod simulation;
 pub mod state;
+pub mod terrain;
 pub mod time;
 
 /// Name of this crate, as published in the workspace.

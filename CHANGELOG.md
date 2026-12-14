@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Lunar environment and landing radar in `apollosim-sim` (APS-44):
+  - central lunar gravity with the flight software's constant, addable to any force model, in a
+    Moon-centred frame anchored on the Apollo 11 landing site as loaded in LM-5's computer;
+  - a seeded, platform-identical crater terrain around the landing site, flat at the site;
+  - the landing radar: slant range and velocity with noise, antenna positions 1 and 2 with the
+    loaded tilt angles and 5 s of travel, data-good flags at the Apollo 11 acquisition ranges,
+    zero-Doppler dropouts and the low-scale bit;
+  - the computer interface gains the LR position 2 command and the antenna position and low-scale
+    bits; the simulation hands the computer the radar reading every step.
+
 - Descent propulsion system model in `apollosim-sim` (APS-42):
   - the descent engine throttles from 10% to 65% of its rated 10,500 lbf or sits at the fixed
     throttle point (92.5%), after a 0.2 s lag and at the throttle rate of the flight software;

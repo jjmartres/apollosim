@@ -1,0 +1,289 @@
+//! The lunar surface around the landing site: a sphere through the site, roughened by craters.
+//!
+//! Heights are given above the landing-site sphere (radius
+//! [`LANDING_SITE_RADIUS`](crate::moon::LANDING_SITE_RADIUS)) as a function of tangent-plane
+//! coordinates around the site: `down = R·z/x` downrange and `cross = R·y/x` cross-range, for a
+//! point `(x, y, z)` of the simulation frame. Distances are distorted by a few percent at the range
+//! of powered descent initiation, which does not matter as every part of the simulator uses the
+//! same function.
+//!
+//! Two crater populations are generated, each from a generator seeded by the terrain seed, the
+//! population and the cell indices: small craters (radius 10–250 m, up to ten per 1 km cell) and
+//! rare large ones (radius 0.5–3 km, one 10 km cell in four). Small radii are favoured: the radius
+//! is r_min + (r_max − r_min)·u² for a uniform u. The height is a pure function of the
+//! point and the seed, built from exactly rounded operations only, so it is bit-identical on every
+//! platform and can be shared with the window renderer.
+//!
+//! Simplification: the terrain is procedural, not the real Apollo 11 site; the LROC terrain model
+//! [SRC-24] is the later fidelity upgrade.
+
+use crate::{math::Vec3, moon::LANDING_SITE_RADIUS, rng::Rng};
+
+/// The radius of the disc around the landing site kept exactly flat, in metres, so a nominal
+/// landing stays possible.
+pub const CLEAR_RADIUS: f64 = 200.0;
+
+/// A crater population: generated per square cell.
+struct Layer {
+    /// Stream constant mixed into the cell seed.
+    stream: u64,
+    /// Cell side, in metres.
+    cell: f64,
+    /// The chance that a cell has craters is one in `sparse`; then 1 to `max` of them. With
+    /// `sparse` 1, 0 to `max`.
+    sparse: u64,
+    max: u64,
+    /// Radius range, in metres. The rim reaches 1.5 × `r_max`, which must stay below `cell`.
+    r_min: f64,
+    r_max: f64,
+}
+
+const SMALL: Layer = Layer {
+    stream: 0x5a11,
+    cell: 1_000.0,
+    sparse: 1,
+    max: 10,
+    r_min: 10.0,
+    r_max: 250.0,
+};
+
+const LARGE: Layer = Layer {
+    stream: 0x1a26e,
+    cell: 10_000.0,
+    sparse: 4,
+    max: 1,
+    r_min: 500.0,
+    r_max: 3_000.0,
+};
+
+/// Rim-to-floor depth over radius (depth/diameter 0.2), and rim height over radius.
+const DEPTH: f64 = 0.4;
+const RIM: f64 = 0.08;
+/// The rim reaches this many radii from the centre.
+const REACH: f64 = 1.5;
+
+/// The terrain of one run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Terrain {
+    seed: u64,
+    craters: bool,
+}
+
+impl Terrain {
+    /// The terrain drawn from `seed`.
+    pub fn new(seed: u64) -> Self {
+        Terrain {
+            seed,
+            craters: true,
+        }
+    }
+
+    /// A smooth sphere through the landing site, without craters: for tests and calibration.
+    pub fn flat() -> Self {
+        Terrain {
+            seed: 0,
+            craters: false,
+        }
+    }
+
+    /// Its seed.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// The tangent-plane coordinates (downrange, cross-range) of the point below `p`, in metres;
+    /// `None` on the far hemisphere (x ≤ 0).
+    pub fn coordinates(p: Vec3) -> Option<(f64, f64)> {
+        if p.x > 0.0 {
+            let k = LANDING_SITE_RADIUS / p.x;
+            Some((p.z * k, p.y * k))
+        } else {
+            None
+        }
+    }
+
+    /// The height of the surface above the landing-site sphere, in metres, at the given
+    /// tangent-plane coordinates. Exactly zero within [`CLEAR_RADIUS`] of the site.
+    pub fn height(&self, down: f64, cross: f64) -> f64 {
+        if !self.craters || down * down + cross * cross < CLEAR_RADIUS * CLEAR_RADIUS {
+            return 0.0;
+        }
+        self.layer(&LARGE, down, cross) + self.layer(&SMALL, down, cross)
+    }
+
+    /// The height of `p` above the surface directly below it, in metres. On the far hemisphere the
+    /// surface is the landing-site sphere.
+    pub fn altitude(&self, p: Vec3) -> f64 {
+        let ground = Terrain::coordinates(p).map_or(0.0, |(d, c)| self.height(d, c));
+        p.norm() - (LANDING_SITE_RADIUS + ground)
+    }
+
+    /// The contribution of one crater population at a point.
+    fn layer(&self, layer: &Layer, down: f64, cross: f64) -> f64 {
+        let (ix, iy) = (cell_index(down, layer.cell), cell_index(cross, layer.cell));
+        let mut h = 0.0;
+        for jx in ix - 1..=ix + 1 {
+            for jy in iy - 1..=iy + 1 {
+                let mut rng = Rng::seeded(cell_seed(self.seed, layer.stream, jx, jy));
+                let n = if layer.sparse > 1 {
+                    if rng.next_u64().is_multiple_of(layer.sparse) {
+                        1 + rng.next_u64() % layer.max
+                    } else {
+                        0
+                    }
+                } else {
+                    rng.next_u64() % (layer.max + 1)
+                };
+                for _ in 0..n {
+                    let cx = (jx as f64 + rng.next_f64()) * layer.cell;
+                    let cy = (jy as f64 + rng.next_f64()) * layer.cell;
+                    // Small radii favoured, without powers.
+                    let u = rng.next_f64();
+                    let r = layer.r_min + (layer.r_max - layer.r_min) * u * u;
+                    let reach = REACH * r;
+                    // A crater touching the clear disc is not there.
+                    let to_site = (cx * cx + cy * cy).sqrt();
+                    if to_site < CLEAR_RADIUS + reach {
+                        continue;
+                    }
+                    let (dx, dy) = (down - cx, cross - cy);
+                    let dist2 = dx * dx + dy * dy;
+                    if dist2 < reach * reach {
+                        h += profile(dist2.sqrt() / r, r);
+                    }
+                }
+            }
+        }
+        h
+    }
+}
+
+/// The cell holding coordinate `x` for a cell side `cell`.
+fn cell_index(x: f64, cell: f64) -> i64 {
+    // `as` saturates far away, where the terrain no longer matters.
+    (x / cell).floor() as i64
+}
+
+/// The seed of one cell of one population.
+fn cell_seed(seed: u64, stream: u64, ix: i64, iy: i64) -> u64 {
+    seed ^ stream.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (ix as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ (iy as u64)
+            .wrapping_mul(0x94d0_49bb_1331_11eb)
+            .rotate_left(32)
+}
+
+/// The height of a crater of radius `r` at `d` radii from its centre: a bowl inside, a rim
+/// fading out to [`REACH`] radii.
+fn profile(d: f64, r: f64) -> f64 {
+    let rim = RIM * r;
+    if d < 1.0 {
+        DEPTH * r * (d * d - 1.0) + rim
+    } else {
+        let t = (d - 1.0) / (REACH - 1.0);
+        rim * (1.0 - t) * (1.0 - t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Samples every 50 m along 400 km of ground track, from 50 km behind the site to 350 km
+    /// beyond (the descent comes from uprange: negative downrange).
+    fn track(t: &Terrain) -> Vec<f64> {
+        (0..8_000)
+            .map(|i| t.height(-350_000.0 + f64::from(i) * 50.0, 120.0))
+            .collect()
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_terrain() {
+        let (a, b) = (Terrain::new(1), Terrain::new(1));
+        let bits = |t: &Terrain| track(t).iter().map(|h| h.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&a), bits(&b));
+        assert_ne!(bits(&a), bits(&Terrain::new(2)));
+        assert_eq!(a.seed(), 1);
+        let flat = Terrain::flat();
+        assert!(track(&flat).iter().all(|&h| h == 0.0));
+    }
+
+    #[test]
+    fn the_landing_site_is_clear() {
+        let t = Terrain::new(0x0A11_0011);
+        for i in 0..400 {
+            let a = f64::from(i) * 0.5;
+            let (d, c) = (a * 0.6, a * 0.8 - 0.01);
+            assert_eq!(t.height(d, c), 0.0);
+            assert_eq!(t.height(-c, d), 0.0);
+        }
+    }
+
+    #[test]
+    fn heights_stay_moderate_and_craters_dig_in() {
+        let h = track(&Terrain::new(0x0A11_0011));
+        let (lo, hi) = h
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+        assert!(lo > -1_000.0 && hi < 1_000.0, "{lo} .. {hi}");
+        let inside = h.iter().filter(|&&x| x < 0.0).count();
+        assert!(inside > 100, "{inside} samples inside craters");
+        assert!(h.iter().filter(|&&x| x > 0.0).count() > 100);
+    }
+
+    #[test]
+    fn the_crater_profile_is_continuous() {
+        let r = 100.0;
+        assert_eq!(profile(0.0, r), -DEPTH * r + RIM * r);
+        let inner = profile(1.0 - 1e-12, r);
+        let outer = profile(1.0, r);
+        assert!((inner - outer).abs() < 1e-6);
+        assert!(profile(REACH - 1e-9, r).abs() < 1e-9);
+    }
+
+    #[test]
+    fn heights_are_pinned() {
+        // SC-002: the same bits on every platform.
+        let t = Terrain::new(0x0A11_0011);
+        let points = [
+            (-350_000.0, 120.0),
+            (-348_150.0, 120.0),
+            (-346_300.0, 120.0),
+            (-324_100.0, 120.0),
+            (-322_250.0, 120.0),
+        ];
+        let bits: Vec<u64> = points
+            .iter()
+            .map(|&(d, c)| t.height(d, c).to_bits())
+            .collect();
+        assert_eq!(bits, PINNED, "{:?}", points.map(|(d, c)| t.height(d, c)));
+    }
+
+    const PINNED: [u64; 5] = [
+        0x402feee7f4c8ebe6,
+        0xc03b24e26c09593c,
+        0xc02ca4fa87ed8e96,
+        0x4030553f405491e6,
+        0xc048de3608fe1b4b,
+    ];
+
+    #[test]
+    fn coordinates_and_altitude() {
+        let r = LANDING_SITE_RADIUS;
+        assert_eq!(
+            Terrain::coordinates(Vec3::new(r, 0.0, 0.0)),
+            Some((0.0, 0.0))
+        );
+        let (d, c) = Terrain::coordinates(Vec3::new(2.0 * r, 3.0, 10.0)).unwrap();
+        assert_eq!((d, c), (5.0, 1.5));
+        assert_eq!(Terrain::coordinates(Vec3::new(0.0, r, 0.0)), None);
+        assert_eq!(Terrain::coordinates(Vec3::new(-r, 0.0, 0.0)), None);
+        let t = Terrain::new(3);
+        assert!((t.altitude(Vec3::new(r + 1_500.0, 0.0, 0.0)) - 1_500.0).abs() < 1e-9);
+        assert!((t.altitude(Vec3::new(-r - 10.0, 0.0, 0.0)) - 10.0).abs() < 1e-9);
+        // Above a crater, the altitude is above its floor.
+        let p = Vec3::new(r + 1_000.0, 0.0, -40_000.0);
+        let (d, c) = Terrain::coordinates(p).unwrap();
+        assert_eq!(t.altitude(p), p.norm() - (r + t.height(d, c)));
+    }
+}

@@ -51,6 +51,22 @@ pub struct LandingRadar {
     pub range_good: bool,
     /// LR VEL DATA GOOD (channel 33 bit 8).
     pub velocity_good: bool,
+    /// LR RANGE LOW SCALE (channel 33 bit 9): the altimeter is on its low range (below 2,500 ft).
+    pub low_scale: bool,
+    /// The antenna position (channel 33 bits 6 and 7).
+    pub position: RadarPosition,
+}
+
+/// The landing radar antenna position, as reported by LR POS1 and LR POS2.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RadarPosition {
+    /// Neither bit: the antenna is moving (or the radar is absent).
+    #[default]
+    Neither,
+    /// LR POS1 (channel 33 bit 6): tilted for the braking phase.
+    One,
+    /// LR POS2 (channel 33 bit 7): the hover position.
+    Two,
 }
 
 /// The crew's switches and controllers.
@@ -112,6 +128,8 @@ pub struct Commands {
     pub trim: TrimDrive,
     /// RCS jets firing.
     pub jets: Jets,
+    /// LR POSITION 2 COMMAND (channel 12 bit 13): move the landing radar antenna to position 2.
+    pub radar_position2: bool,
 }
 
 /// The engine on/off command. On the hardware, ENGINE ON and ENGINE OFF are two bits; setting both
@@ -198,7 +216,8 @@ mod tests {
                 middle: 0.0
             }
         );
-        assert!(!s.radar.range_good && !s.radar.velocity_good);
+        assert!(!s.radar.range_good && !s.radar.velocity_good && !s.radar.low_scale);
+        assert_eq!(s.radar.position, RadarPosition::Neither);
         assert!(!s.crew.abort && !s.crew.abort_stage && !s.crew.engine_armed);
         assert!(!s.crew.auto_throttle && !s.crew.lgc_in_control);
         assert_eq!(s.crew.mode_control, ModeControl::Off);
@@ -215,6 +234,7 @@ mod tests {
             }
         );
         assert_eq!(c.jets, Jets::NONE);
+        assert!(!c.radar_position2);
     }
 
     #[test]
