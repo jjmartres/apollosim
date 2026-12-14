@@ -52,7 +52,66 @@ pub struct TerrainView<'a> {
     position: Vec3,
     attitude: Quat,
     sun: Vec3,
+    heading: f64,
+    elevation: f64,
     fov: f64,
+}
+
+/// A pinhole projection of body directions onto displayed pixels: the image's centre looks along
+/// visual heading `heading` (radians, left positive, from the body +Z axis about +X) and elevation
+/// `elevation` (radians above the body Y-Z plane), the image's up toward the body +X side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    /// The image centre's direction, body axes.
+    pub forward: Vec3,
+    /// The image's right, body axes.
+    pub right: Vec3,
+    /// The image's up, body axes.
+    pub up: Vec3,
+    /// The focal distance, in displayed pixels.
+    pub focal: f64,
+    /// The image's centre, in displayed pixels from the top-left corner.
+    pub centre: (f64, f64),
+}
+
+impl Camera {
+    /// The camera aimed at (`heading`, `elevation`) with a horizontal field of view `fov` (radians)
+    /// over an image `w` × `h` displayed pixels.
+    pub fn new(heading: f64, elevation: f64, fov: f64, w: usize, h: usize) -> Camera {
+        let (sh, ch) = (heading.sin(), heading.cos());
+        let (se, ce) = (elevation.sin(), elevation.cos());
+        Camera {
+            forward: Vec3::new(se, -ce * sh, ce * ch),
+            right: Vec3::new(0.0, ch, sh),
+            up: Vec3::new(ce, se * sh, -se * ch),
+            focal: (w as f64 / 2.0) / (fov / 2.0).tan(),
+            centre: (w as f64 / 2.0, h as f64 / 2.0),
+        }
+    }
+
+    /// The body direction (not unit) through the image point (`x`, `y`).
+    pub fn ray(&self, x: f64, y: f64) -> Vec3 {
+        self.up * (self.centre.1 - y) + self.right * (x - self.centre.0) + self.forward * self.focal
+    }
+
+    /// Where the body direction `d` appears in the image, if it lies ahead of the camera.
+    pub fn project(&self, d: Vec3) -> Option<(f64, f64)> {
+        let z = d.dot(self.forward);
+        (z > 0.0).then(|| {
+            let k = self.focal / z;
+            (
+                self.centre.0 + k * d.dot(self.right),
+                self.centre.1 - k * d.dot(self.up),
+            )
+        })
+    }
+}
+
+/// The body direction of visual heading `heading` (left positive) and elevation `elevation`, in
+/// radians.
+pub fn direction(heading: f64, elevation: f64) -> Vec3 {
+    let ce = elevation.cos();
+    Vec3::new(elevation.sin(), -ce * heading.sin(), ce * heading.cos())
 }
 
 impl<'a> TerrainView<'a> {
@@ -71,8 +130,18 @@ impl<'a> TerrainView<'a> {
             position,
             attitude,
             sun,
+            heading: 0.0,
+            elevation: 0.0,
             fov: FIELD_OF_VIEW,
         }
+    }
+
+    /// Aims the image's centre at visual heading `heading` (left positive) and elevation
+    /// `elevation`, in radians; straight ahead (+Z) by default.
+    pub fn aim(mut self, heading: f64, elevation: f64) -> Self {
+        self.heading = heading;
+        self.elevation = elevation;
+        self
     }
 
     /// Sets the horizontal field of view, in radians.
@@ -88,12 +157,16 @@ impl<'a> TerrainView<'a> {
             return;
         }
         let sky = rgb(self.theme.void());
-        let up = self.attitude.rotate(Vec3::new(1.0, 0.0, 0.0));
-        let right = self.attitude.rotate(Vec3::new(0.0, 1.0, 0.0));
-        let forward = self.attitude.rotate(Vec3::new(0.0, 0.0, 1.0));
-        // One displayed pixel's angle, and the focal distance in pixels.
+        let camera = Camera::new(self.heading, self.elevation, self.fov, w, h);
+        // The camera in the simulation frame.
+        let world = Camera {
+            forward: self.attitude.rotate(camera.forward),
+            right: self.attitude.rotate(camera.right),
+            up: self.attitude.rotate(camera.up),
+            ..camera
+        };
+        // One displayed pixel's angle.
         let angle = self.fov / w as f64;
-        let focal = (w as f64 / 2.0) / (self.fov / 2.0).tan();
         let p = self.position;
         let c = p.dot(p) - LANDING_SITE_RADIUS * LANDING_SITE_RADIUS;
         if c <= 0.0 {
@@ -107,7 +180,7 @@ impl<'a> TerrainView<'a> {
             return;
         }
         let ray = |x: f64, y: f64| {
-            let d = up * (h as f64 / 2.0 - y) + right * (x - w as f64 / 2.0) + forward * focal;
+            let d = world.ray(x, y);
             d * d.norm().recip()
         };
         // The distance along unit `d` to the sphere, if it is met ahead.
@@ -284,6 +357,41 @@ mod tests {
         )
         .fov(1.0)
         .paint(&mut empty);
+    }
+
+    #[test]
+    fn the_camera_projects_its_rays_back() {
+        let c = Camera::new(0.6, -0.5, 1.7, 100, 72);
+        for (x, y) in [(0.0, 0.0), (50.0, 36.0), (99.5, 3.0), (12.25, 70.0)] {
+            let (px, py) = c.project(c.ray(x, y) * 3.0).unwrap();
+            assert!((px - x).abs() < 1e-9 && (py - y).abs() < 1e-9);
+        }
+        // The centre looks along the aim; behind the camera, nothing.
+        let d = direction(0.6, -0.5);
+        assert!((c.forward - d).norm() < 1e-15);
+        assert_eq!(c.project(d), Some((50.0, 36.0)));
+        assert_eq!(c.project(d * -1.0), None);
+        // Heading left positive: a direction to the left of the aim is left in the image.
+        assert!(c.project(direction(0.7, -0.5)).unwrap().0 < 50.0);
+        assert!(c.project(direction(0.6, -0.4)).unwrap().1 < 36.0);
+    }
+
+    #[test]
+    fn an_aimed_view_looks_where_it_is_aimed() {
+        // Aimed 90° down from a level LM: the same as the LM pitched 90° down.
+        let terrain = Terrain::new(0x0A11_0011);
+        let above = Vec3::new(LANDING_SITE_RADIUS + 600.0, 0.0, -400.0);
+        let pitched = view(&terrain, above, pitch(-std::f64::consts::FRAC_PI_2));
+        let mut aimed = Pixels::new();
+        aimed.resize(W, H);
+        TerrainView::new(&Theme::default(), &terrain, above, Quat::IDENTITY, sun())
+            .aim(0.0, -std::f64::consts::FRAC_PI_2)
+            .paint(&mut aimed);
+        let same = (0..72)
+            .flat_map(|y| (0..100).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel(&pitched, x, y) == pixel(&aimed, x, y))
+            .count();
+        assert!(same > 7_000, "{same}");
     }
 
     #[test]
