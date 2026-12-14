@@ -13,7 +13,8 @@
 //! - [`rcs`]: the sixteen reaction control jets and their two propellant systems, as a force model;
 //! - [`attitude`]: the rigid-body rotation, its inertia following the vehicle mass;
 //! - [`moon`]: the frame and the Moon's central gravity, added to any force model;
-//! - [`terrain`]: the seeded crater field around the landing site;
+//! - [`terrain`]: the seeded crater and boulder fields around the landing site;
+//! - [`touchdown`]: the landing gear, the LUNAR CONTACT light and the landing's outcome;
 //! - [`radar`]: the landing radar, its antenna and its readings;
 //! - [`imu`]: the inertial measurement unit, its gimbal angles and accelerometer pulses;
 //! - [`rng`]: the seedable random generator;
@@ -35,6 +36,7 @@ pub mod simulation;
 pub mod state;
 pub mod terrain;
 pub mod time;
+pub mod touchdown;
 
 /// Name of this crate, as published in the workspace.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");

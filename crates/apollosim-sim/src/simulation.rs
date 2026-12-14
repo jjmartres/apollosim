@@ -7,10 +7,14 @@
 //!
 //! The simulation also holds the terrain, the landing radar and the IMU: each step they read the new
 //! state, and its reading goes to the computer with the rest of the sensor data.
+//!
+//! It keeps the crew's controls, passed to the computer each step, and watches for touchdown
+//! ([`Touchdown`]): from the step a footpad reaches the ground the vehicle rests where it is, and the
+//! computer keeps running.
 
 use apollosim_agc::{
     Agc,
-    io::{Commands, Sensors},
+    io::{Commands, Crew, Sensors},
 };
 
 use crate::{
@@ -18,6 +22,7 @@ use crate::{
     dps::Dps,
     dynamics::{Coast, Model, rk4},
     imu::Imu,
+    math::Vec3,
     moon::Gravity,
     radar::LandingRadar,
     rcs::Rcs,
@@ -25,6 +30,7 @@ use crate::{
     state::State,
     terrain::Terrain,
     time::{STEP, SimClock},
+    touchdown::Touchdown,
 };
 
 /// The lunar module in flight: the descent engine and the jets side by side, around the Moon, their
@@ -46,6 +52,8 @@ pub struct Simulation<M: Model = Coast> {
     radar: LandingRadar,
     imu: Imu,
     sensors: Sensors,
+    crew: Crew,
+    touchdown: Touchdown,
 }
 
 impl Default for Simulation<Coast> {
@@ -68,20 +76,33 @@ impl<M: Model> Simulation<M> {
             radar: LandingRadar::new(seed),
             imu: Imu::default(),
             sensors: Sensors::default(),
+            crew: Crew::default(),
+            touchdown: Touchdown::default(),
         }
     }
 
     /// Advances everything by one [`STEP`]: the model and the radar antenna take the computer's
-    /// latest commands ([`Model::advance`]), the vehicle is integrated from the current MET, the
-    /// MET moves on, the radar and the IMU read the new state, then the computer is stepped by the same step
-    /// with that sensor data. Its commands are kept for the next step.
+    /// latest commands ([`Model::advance`]), the vehicle is integrated from the current MET (held
+    /// once landed), the MET moves on, the touchdown watch looks at the new state (bringing the
+    /// vehicle to rest at touchdown), the radar and the IMU read it, then the computer is stepped by
+    /// the same step with that sensor data and the crew's controls. Its commands are kept for the
+    /// next step.
     pub fn step<A: Agc + ?Sized>(&mut self, agc: &mut A) {
         self.model.advance(STEP, &self.state, &self.commands);
         self.radar.advance(STEP, self.commands.radar_position2);
         let before = self.state;
-        self.state = rk4(&self.model, self.met.elapsed(), &before, STEP);
+        if !self.touchdown.landed() {
+            self.state = rk4(&self.model, self.met.elapsed(), &before, STEP);
+        }
         self.met.step();
-        // The crew part stays neutral until the crew's controls are bound to keys.
+        if self
+            .touchdown
+            .update(&self.state, &self.terrain, &self.crew)
+        {
+            self.state.velocity = Vec3::ZERO;
+            self.state.rates = Vec3::ZERO;
+        }
+        self.sensors.crew = self.crew;
         self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
         let gravity = (self.model.gravity(&before), self.model.gravity(&self.state));
         self.sensors.imu = self.imu.measure(&before, &self.state, gravity, STEP);
@@ -136,6 +157,21 @@ impl<M: Model> Simulation<M> {
     /// The inertial measurement unit.
     pub fn imu(&self) -> &Imu {
         &self.imu
+    }
+
+    /// The crew's controls, as passed to the computer.
+    pub fn crew(&self) -> &Crew {
+        &self.crew
+    }
+
+    /// The crew's controls, to set between steps.
+    pub fn crew_mut(&mut self) -> &mut Crew {
+        &mut self.crew
+    }
+
+    /// The touchdown watch: LUNAR CONTACT, rest and the outcome.
+    pub fn touchdown(&self) -> &Touchdown {
+        &self.touchdown
     }
 }
 
@@ -951,10 +987,14 @@ mod tests {
             if at(t, entry, 60.0) {
                 pilot.rod = -3;
             }
-            let s = *sim.state();
-            if s.position.norm() <= LANDING_SITE_RADIUS {
-                // SC-004: down slower than 1 m/s, on the command.
-                let rate = hdot(&sim);
+            if let Some(landed) = sim
+                .touchdown()
+                .assessment()
+                .filter(|_| sim.touchdown().landed())
+            {
+                // SC-004: down slower than 1 m/s, on the command (APS-45: the run ends at
+                // touchdown, the first footpad on the ground).
+                let rate = -landed.vertical;
                 assert!(rate < 0.0 && rate > -1.0, "{rate}");
                 assert!((rate - vd).abs() < 0.3, "{rate} {vd}");
                 assert_eq!(checks, 3);
@@ -986,13 +1026,99 @@ mod tests {
         );
     }
 
-    /// The state at P68 of the P66 run.
+    /// The state at P68 of the P66 run: at rest since touchdown (APS-45), hence the zero velocity.
     const P68_LANDED: [u64; 4] = [
-        0x413a_7968_74d1_3fc4,
-        0x4038_b943_7079_6c53,
-        0xc08d_e506_6223_0658,
-        0xbfe6_5be9_3a41_a38f,
+        0x413a_7970_9b69_cef5,
+        0x4038_9804_3f8e_55da,
+        0xc086_7683_7eb7_3aa6,
+        0,
     ];
+
+    #[test]
+    fn the_crew_aborts_through_the_simulation() {
+        // APS-45 FR-007, FR-012: the crew's controls reach the computer and end the descent.
+        use crate::touchdown::Outcome;
+        let (mut sim, mut pilot) = pre_pdi();
+        sim.step(&mut pilot);
+        assert!(sim.touchdown().assessment().is_none());
+        sim.crew_mut().abort_stage = true;
+        sim.step(&mut pilot);
+        assert!(sim.crew().abort_stage && sim.sensors().crew.abort_stage);
+        let a = sim.touchdown().assessment().unwrap();
+        assert_eq!(a.outcome, Outcome::Abort);
+        assert!(!sim.touchdown().landed() && !sim.touchdown().lunar_contact());
+    }
+
+    #[test]
+    fn a_levelled_p66_landing_is_nominal() {
+        // APS-45 SC-001: from P65, ATT HOLD and a DESCENT− click; then the pilot levels the LM,
+        // nulls the drift with the hand controller and holds −2 ft/s with the ROD switch.
+        use crate::touchdown::{Outcome, PROBE_LENGTH};
+        use apollosim_agc::io::ModeControl;
+        const FT: f64 = 0.3048;
+        let (mut sim, mut pilot) = pre_pdi();
+        press(&mut pilot.lgc, "V57E V37E63E");
+        let mut p65 = None;
+        let mut lit = None;
+        let mut last_click = Duration::ZERO;
+        while !sim.touchdown().landed() {
+            sim.step(&mut pilot);
+            let d = *pilot.lgc.display();
+            if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
+                press(&mut pilot.lgc, "P");
+            }
+            let t = pilot.lgc.clock;
+            assert!(t < Duration::from_secs(1_600), "no touchdown");
+            if p65.is_none() && pilot.lgc.program == 65 {
+                p65 = Some(t);
+                pilot.mode = ModeControl::AttitudeHold;
+            }
+            let Some(low) = p65 else { continue };
+            if pilot.lgc.program != 66 {
+                if t == low + Duration::from_secs(4) {
+                    pilot.rod = -1;
+                }
+                continue;
+            }
+            let s = *sim.state();
+            let up = s.position * (1.0 / s.position.norm());
+            let drift = s.velocity - up * s.velocity.dot(up);
+            let lean = (drift * 0.05).norm().min(0.12);
+            let away = if drift.norm() > 0.0 {
+                drift * (lean / drift.norm())
+            } else {
+                Vec3::ZERO
+            };
+            let want = s.attitude.conjugate().rotate(up - away);
+            let counts = |e: f64| ((e * 300.0).round() as i32).clamp(-42, 42);
+            pilot.rhc.pitch = counts(-want.z);
+            pilot.rhc.yaw = counts(want.y);
+            let vd = pilot.lgc.burn.map_or(0.0, |b| b.vdgvert);
+            if t >= last_click + Duration::from_secs(1) && (vd - -2.0 * FT).abs() > 0.5 * FT {
+                pilot.rod = if vd < -2.0 * FT { 1 } else { -1 };
+                last_click = t;
+            }
+            if lit.is_none() && sim.touchdown().lunar_contact() {
+                lit = Some((
+                    t,
+                    Terrain::coordinates(s.position).map(|_| sim.terrain().altitude(s.position)),
+                ));
+            }
+        }
+        let a = sim.touchdown().assessment().unwrap();
+        assert_eq!(a.outcome, Outcome::Nominal, "{a:?}");
+        assert!(a.vertical > 0.0 && a.vertical < 3.0 * FT, "{a:?}");
+        // LUNAR CONTACT before touchdown, the probes a probe length lower than the footpads.
+        let (when, altitude) = lit.unwrap();
+        assert!(pilot.lgc.clock > when + Duration::from_secs(1), "{when:?}");
+        let pivot = altitude.unwrap();
+        let expected = crate::touchdown::FOOTPAD_DEPTH + PROBE_LENGTH;
+        assert!((pivot - expected).abs() < 0.2, "{pivot} {expected}");
+        // At rest.
+        let rest = *sim.state();
+        sim.step(&mut pilot);
+        assert_eq!(*sim.state(), rest);
+    }
 
     /// The state at the switch to P64 of the braking-phase run.
     const P63_HIGH_GATE: [u64; 4] = [

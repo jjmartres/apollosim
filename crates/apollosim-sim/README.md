@@ -46,7 +46,18 @@ It holds:
   loaded in LM-5's computer, and `Gravity<M>`, which adds central gravity to any force model.
 - **Terrain** (`terrain`): a seeded crater field above the landing-site sphere, in tangent-plane
   coordinates around the site, with a flat disc of 200 m at the site. Heights are a pure function
-  of the point and the seed, for the radar now and the window view later.
+  of the point and the seed, for the radar now and the window view later. Boulders 0.2 to 1.5 m
+  high (at most one per 25 m cell, none reaching the flat disc) are felt by the footpads and probes
+  only: the radar and the terrain height leave them out.
+- **Touchdown** (`touchdown`): four footpads 167.57 in from the X axis, 5.6 ft probes below all
+  but the forward one (LM-5) [SRC-28]. A probe at the ground lights LUNAR CONTACT; the first
+  footpad at the ground is touchdown: the vehicle rests there and the landing is assessed against
+  the gear's design: crash above 1.35 × 10 ft/s down; tip-over above 12° of slope or tilt, or
+  1.35 × 4 ft/s across; hard landing outside the 10-7-4 envelope, above 5.7° of tilt, 6°/s of
+  pitch or roll rate, or on a boulder above 24 in; otherwise nominal. ABORT, ABORT STAGE or empty
+  descent tanks before touchdown end the descent first. Simplifications: no strut stroke, sliding
+  or toppling motion; the footpad depth below the gimbal pivot (nozzle exit 1.5 m below it, plus
+  the 19 in skirt clearance) is a placeholder.
 - **Landing radar** (`radar`): slant range along the altimeter beam, marched to the terrain, and
   velocity on the antenna axes, with noise; antenna positions 1 and 2 as loaded in LM-5's computer,
   5 s of travel between them; data good within 44,000 ft (range) and 28,000 ft (velocity, lost at
@@ -60,9 +71,11 @@ It holds:
 - **Random numbers** (`rng`): xoshiro256**, seeded through SplitMix64; independent streams per
   subsystem; approximately normal draws by sums of uniforms.
 - **The simulation** (`simulation`): owns the mission elapsed time (MET), the state, the generator,
-  the model, the terrain, the radar and the IMU. `Simulation::step` integrates the vehicle,
-  advances the MET, reads the radar and the IMU and steps the guidance computer (through the `Agc`
-  trait) with that sensor data, by the same 20 ms: the MET is the only clock of a run.
+  the model, the terrain, the radar, the IMU, the crew's controls and the touchdown watch.
+  `Simulation::step` integrates the vehicle (held at rest after touchdown), advances the MET,
+  watches for touchdown, reads the radar and the IMU and steps the guidance computer (through the
+  `Agc` trait) with that sensor data and the crew's controls, by the same 20 ms: the MET is the
+  only clock of a run.
 
 ## Determinism
 
