@@ -267,6 +267,124 @@ mod tests {
         }
     }
 
+    /// The simplified computer, its descent engine forced on from step `burn_from` at 40%.
+    struct Navigator {
+        lgc: apollosim_agc::simplified::Lgc,
+        steps: u32,
+        burn_from: u32,
+    }
+
+    impl Agc for Navigator {
+        fn key(&mut self, input: Input) {
+            self.lgc.key(input);
+        }
+        fn display(&self) -> &Display {
+            self.lgc.display()
+        }
+        fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
+            let mut commands = self.lgc.step(dt, sensors);
+            self.steps += 1;
+            if self.steps >= self.burn_from {
+                commands.engine = Engine::On;
+                commands.thrust = 0.4;
+            }
+            commands
+        }
+    }
+
+    /// Flies the computer alongside `sim` for `steps`, the true state loaded at the start;
+    /// returns the largest position (m) and velocity (m/s) errors at the cycle boundaries.
+    fn navigate<M: Model>(sim: &mut Simulation<M>, steps: u32, burn_from: u32) -> (f64, f64) {
+        use apollosim_agc::simplified::{Lgc, StateVector};
+        let s = *sim.state();
+        let mut agc = Navigator {
+            lgc: Lgc::new(),
+            steps: 0,
+            burn_from,
+        };
+        agc.lgc.navigation.load(StateVector {
+            position: [s.position.x, s.position.y, s.position.z],
+            velocity: [s.velocity.x, s.velocity.y, s.velocity.z],
+            epoch: Duration::ZERO,
+        });
+        let (mut dr, mut dv) = (0.0_f64, 0.0_f64);
+        for k in 1..=steps {
+            sim.step(&mut agc);
+            if k % 100 == 0 {
+                let sv = agc.lgc.navigation.state_vector().unwrap();
+                assert_eq!(sv.epoch, agc.lgc.clock);
+                let t = sim.state();
+                let p = Vec3::new(sv.position[0], sv.position[1], sv.position[2]);
+                let v = Vec3::new(sv.velocity[0], sv.velocity[1], sv.velocity[2]);
+                dr = dr.max((p - t.position).norm());
+                dv = dv.max((v - t.velocity).norm());
+            }
+        }
+        (dr, dv)
+    }
+
+    #[test]
+    fn navigation_follows_the_truth_through_a_burn() {
+        // APS-109 SC-001: 60 s of coast then 60 s of descent-engine burn.
+        let (lm, _) = lm_run(0);
+        let mut sim = Simulation::new(*lm.state(), Gravity::new(Dps::default()), DEFAULT_SEED);
+        let (dr, dv) = navigate(&mut sim, 6_000, 3_000);
+        assert!(sim.model().inner().thrust() > 0.0);
+        assert!(dr < 10.0 && dv < 0.1, "{dr} m, {dv} m/s");
+        assert_eq!(
+            [dr.to_bits(), dv.to_bits()],
+            [0x3fdb_241a_198a_7c63, 0x3f7e_1c27_3d25_26f9],
+            "{:x?}",
+            [dr.to_bits(), dv.to_bits()]
+        );
+    }
+
+    #[test]
+    fn navigation_coasts_ten_minutes() {
+        // APS-109 SC-002.
+        let (lm, _) = lm_run(0);
+        let mut sim = Simulation::new(*lm.state(), Gravity::new(Coast), DEFAULT_SEED);
+        let (dr, dv) = navigate(&mut sim, 30_000, u32::MAX);
+        assert!(dr < 100.0, "{dr} m, {dv} m/s");
+    }
+
+    #[test]
+    fn navigation_attitude_matches_the_gimbals() {
+        // APS-109 SC-003: the computer's body axes from the CDU angles, over 1,000 attitudes.
+        use apollosim_agc::simplified::body_to_stable;
+        let mut rng = crate::rng::Rng::seeded(109);
+        let mut worst: f64 = 0.0;
+        for _ in 0..1_000 {
+            let mut q = [0.0; 4].map(|_| rng.next_f64() * 2.0 - 1.0);
+            let n = q.iter().map(|c| c * c).sum::<f64>().sqrt();
+            q = q.map(|c| c / n);
+            let q = Quat::new(q[0], q[1], q[2], q[3]);
+            let cdu = crate::imu::gimbal_angles(q);
+            if cdu.middle.abs() > 80_f64.to_radians() {
+                continue;
+            }
+            let m = body_to_stable(&cdu);
+            for (j, axis) in [
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let truth = q.rotate(axis);
+                let got = Vec3::new(m[0][j], m[1][j], m[2][j]);
+                worst = worst.max((got - truth).norm());
+            }
+        }
+        // Each angle is rounded by up to half a count: the axes are within 1.5 counts.
+        assert!(
+            worst <= 1.5 * crate::imu::CDU_COUNT,
+            "{} counts",
+            worst / crate::imu::CDU_COUNT
+        );
+    }
+
     #[test]
     fn the_computer_counts_the_descent_engine_thrust() {
         // APS-108 US3 scenario 1: 20 s of burn in orbit; pulses sum to the thrust's velocity gain.

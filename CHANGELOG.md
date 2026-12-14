@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- LGC navigation in the simplified computer (APS-109):
+  - the body-to-stable-member matrix from the CDU angles every step;
+  - a loadable state vector, brought forward every 2 s from the accelerometer pulses by SERVICER's
+    average-G integration with the Moon's central gravity;
+  - deterministic `sin` and `cos` in `apollosim-agc::trig`.
+
 - Inertial measurement unit model in `apollosim-sim` (APS-108):
   - gimbal angles from the attitude in the flight software's Y-Z-X order, at CDU resolution, and
     PIPA pulses of 1 cm/s counting the non-gravitational velocity change, the fraction carried;
