@@ -47,10 +47,20 @@ pub(crate) const VERBS: &[Verb] = &[
 ];
 
 /// The programs the simplified computer has; V37 refuses any other.
-pub(crate) const PROGRAMS: &[Program] = &[Program {
-    number: 0,
-    name: "LGC IDLING",
-}];
+pub(crate) const PROGRAMS: &[Program] = &[
+    Program {
+        number: 0,
+        name: "LGC IDLING",
+    },
+    Program {
+        number: 63,
+        name: "BRAKING PHASE",
+    },
+    Program {
+        number: 64,
+        name: "APPROACH PHASE",
+    },
+];
 
 /// A verb numbered `number`, named `name`.
 const fn v(number: u8, name: &'static str) -> Verb {
@@ -189,7 +199,12 @@ impl Lgc {
             }
             Key::KeyRel => self.key_release(),
             // PRO during a load proceeds without data (as V33); otherwise nothing here.
-            Key::Pro => self.end_load(),
+            // PRO at V99 is the go-ahead for ignition.
+            Key::Pro => {
+                if !self.burn_proceed() {
+                    self.end_load();
+                }
+            }
         }
     }
 
@@ -381,6 +396,10 @@ impl Lgc {
             },
             // VBPROC and VBTERM: proceed without data, or terminate the load or monitor.
             33 | 34 => {
+                // V34 at V99 calls the burn off (GOTOPOOH).
+                if verb == 34 && self.burn_terminate() {
+                    return;
+                }
                 self.end_load();
                 self.pinball.monitor = None;
             }
@@ -400,7 +419,7 @@ impl Lgc {
     }
 
     /// Shows noun `noun` as display verb `verb` (V01–V06) does; unused registers are blanked.
-    fn show(&mut self, verb: u8, noun: u8) {
+    pub(super) fn show(&mut self, verb: u8, noun: u8) {
         let Some(n) = nouns::noun(noun) else { return };
         let values = nouns::read(noun, self);
         let shown: &[usize] = match verb {
@@ -485,7 +504,12 @@ impl Lgc {
 
     fn enter_program(&mut self) {
         match number_of(&self.pinball.typed) {
-            Some(program) if PROGRAMS.iter().any(|p| p.number == program) => {
+            // P64 comes only from P63 at high gate; P63 needs a state vector and a mass.
+            Some(program)
+                if PROGRAMS.iter().any(|p| p.number == program)
+                    && program != 64
+                    && (program != 63 || self.start_p63()) =>
+            {
                 self.program = program;
                 self.display.prog = Pair::number(program).unwrap_or(Pair::BLANK);
                 self.display.noun = self
@@ -495,6 +519,11 @@ impl Lgc {
                     .unwrap_or(Pair::BLANK);
                 self.display.flashing = false;
                 self.pinball.entry = Entry::None;
+                if program == 63 {
+                    // The program takes the DSKY for its first display.
+                    self.pinball.crew = false;
+                    self.request_display(6, 61);
+                }
             }
             // Fewer than two digits, or no such program: alarm, and wait for another number.
             _ => {
@@ -546,7 +575,7 @@ impl Lgc {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Agc;
     use crate::dsky::{Display, Key, Light, Pair};
@@ -555,7 +584,7 @@ mod tests {
 
     /// Keys a sequence: `V` VERB, `N` NOUN, `E` ENTR, `C` CLR, `R` RSET, `K` KEY REL, `P` PRO,
     /// `+`, `-` and digits; spaces are ignored.
-    fn keys(lgc: &mut Lgc, sequence: &str) {
+    pub(crate) fn keys(lgc: &mut Lgc, sequence: &str) {
         for c in sequence.chars() {
             let key = match c {
                 'V' => Key::Verb,
@@ -1016,7 +1045,8 @@ mod tests {
     #[test]
     fn a_program_is_selected_exactly_when_the_reference_lists_it() {
         let reference = Lgc::new().reference();
-        for program in 0..100u8 {
+        // P63 needs a state vector and a mass (see the burn tests); P64 comes only from P63.
+        for program in (0..100u8).filter(|p| !matches!(p, 63 | 64)) {
             let listed = reference.programs.iter().any(|p| p.number == program);
             assert_eq!(
                 accepted(&format!("V37E{program:02}E")),

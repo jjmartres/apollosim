@@ -4,32 +4,41 @@
 //! Today it runs the verb/noun processor ([`pinball`] subset, APS-33) in P00, on an executive with
 //! the flight computer's limits and alarms (APS-32, [`Executive`]), and navigates from the IMU
 //! once a state vector is loaded (APS-109, [`Navigation`]); its digital autopilot ([`Dap`],
-//! APS-110) holds or turns the attitude and trims the descent engine. The landing programs come with
-//! APS-34 to APS-36; until then, [`Lgc::apollo11_alarms`] carries their workload so that the
-//! Apollo 11 1202 alarm can be re-lived.
+//! APS-110) holds or turns the attitude and trims the descent engine. P63 ([`Burn`], APS-34) flies
+//! the braking phase from ignition to high gate; P64 and P66 come with APS-35 and APS-36.
+//! [`Lgc::apollo11_alarms`] carries the landing programs' workload so that the Apollo 11 1202 alarm
+//! can be re-lived.
 
+mod burnbaby;
 mod dap;
 mod executive;
+mod landing;
 mod navigation;
 mod nouns;
 mod pinball;
 
+pub use burnbaby::{Burn, Stage, ULLAGE_JETS};
 pub use dap::{
     DAP_CYCLE, Dap, GIMBAL_RATE, JETS_MINUS_P, JETS_MINUS_U, JETS_MINUS_V, JETS_PLUS_P,
     JETS_PLUS_U, JETS_PLUS_V, MANEUVER_RATES, NARROW_DEADBAND, POWERED_DEADBAND, TORKJET1,
     WIDE_DEADBAND, one_jet_accelerations, pivot_to_cg, uv_times,
 };
 pub use executive::{CORE_SETS, CycleSteal, Executive, VAC_AREAS, WAITLIST, Workload};
+pub use landing::{
+    APPROACH, BRAKING, FTP_COMMAND, HIGHCRIT, HIGHESTF, Ignition, LANDING_SITE, LEADTIME, LOWCRIT,
+    Landing, MIN_THROTTLE, Phase, RATED_THRUST, Targets, Throttle, ZOOMTIME, acceleration, frame,
+    ignition, thrust_acceleration, time_to_go,
+};
 pub use navigation::{
     CYCLE, DPS_EXHAUST_VELOCITY, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable,
-    lunar_gravity,
+    coast, lunar_gravity,
 };
 
 use std::time::Duration;
 
 use crate::Agc;
 use crate::dsky::{Display, Input, Pair};
-use crate::io::{Commands, Sensors};
+use crate::io::{Commands, Jets, LandingRadar, RadarPosition, Sensors};
 use crate::reference::Reference;
 
 /// The guidance quantities the descent nouns show, in SI units. They stay at zero until the
@@ -54,6 +63,12 @@ pub struct Guidance {
     pub time_to_go: f64,
     /// Landing radar altitude minus computed altitude, m (N68 R3, DELTAH).
     pub delta_h: f64,
+    /// Time from ignition, s, negative before TIG (N61, N62 R2, TTOGO).
+    pub time_from_ignition: f64,
+    /// The landing site's distance out of the orbital plane at ignition, m (N61 R3, OUTOFPLN).
+    pub crossrange: f64,
+    /// The velocity gained since ignition, m/s (N62 R3, DVTOTAL).
+    pub delta_v_total: f64,
 }
 
 /// The simplified Lunar Guidance Computer.
@@ -73,6 +88,10 @@ pub struct Lgc {
     pub navigation: Navigation,
     /// The digital autopilot: runs with the mode control switch at AUTO or ATT HOLD.
     pub dap: Dap,
+    /// The P63 burn, from V37E63E to the end of the landing programs.
+    pub burn: Option<Burn>,
+    /// An ENGINE OFF to send at the next step (a burn called off).
+    engine_off: bool,
     display: Display,
     pinball: pinball::Pinball,
     executive: Executive,
@@ -98,9 +117,36 @@ impl Lgc {
             lr_updates: false,
             navigation: Navigation::default(),
             dap: Dap::default(),
+            burn: None,
+            engine_off: false,
             display,
             pinball: pinball::Pinball::default(),
             executive: Executive::default(),
+        }
+    }
+}
+
+impl Lgc {
+    /// The landing radar on a navigation cycle: ΔH from good range data with the antenna in a
+    /// known position (N68 R3), and, after V57, the altitude update (POSUPDAT).
+    fn radar_update(&mut self, radar: &LandingRadar) {
+        let beam = match radar.position {
+            RadarPosition::One => landing::BEAM_POSITION_1,
+            RadarPosition::Two => landing::BEAM_POSITION_2,
+            RadarPosition::Neither => return,
+        };
+        let Some(state) = self.navigation.state_vector() else {
+            return;
+        };
+        if !radar.range_good {
+            return;
+        }
+        let attitude = self.navigation.body_to_stable();
+        let (delta_h, correction) =
+            landing::altitude_update(radar.altitude, beam, &attitude, state.position);
+        self.guidance.delta_h = delta_h;
+        if self.lr_updates {
+            self.navigation.correct_position(correction);
         }
     }
 }
@@ -116,16 +162,27 @@ impl Agc for Lgc {
 
     fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
         self.clock += dt;
+        let cycles = self.navigation.cycles();
         self.navigation.step(self.clock, &sensors.imu);
-        let (jets, trim) = self.dap.step(
+        let cycled = self.navigation.cycles() != cycles;
+        if cycled {
+            self.radar_update(&sensors.radar);
+        }
+        let burn = self.burn_step(cycled);
+        let (mut jets, trim) = self.dap.step(
             sensors,
             &self.navigation.body_to_stable(),
             self.navigation.mass(),
             self.navigation.delta_v(),
         );
+        if burn.ullage {
+            jets = Jets(jets.0 | ULLAGE_JETS.0);
+        }
         self.tick();
         self.run_executive(dt);
         Commands {
+            engine: burn.engine,
+            thrust: burn.thrust,
             jets,
             trim,
             ..Commands::default()
@@ -175,9 +232,9 @@ mod tests {
             ]
         );
         let nouns: Vec<u8> = r.nouns.iter().map(|n| n.number).collect();
-        assert_eq!(nouns, [9, 36, 60, 63, 64, 68]);
+        assert_eq!(nouns, [9, 36, 60, 61, 62, 63, 64, 68]);
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
-        assert_eq!(programs, [0]);
+        assert_eq!(programs, [0, 63, 64]);
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
         assert!(r.programs.iter().all(|p| !p.name.is_empty()));
         for n in r.nouns {

@@ -671,6 +671,9 @@ automatically from PDI, so that I reach high gate on a correct trajectory.
   velocity.
 - Automatic transition to P64 at high gate.
 
+> In Luminary099, N68's third register is ΔH (landing radar minus computed altitude); the
+> velocity is on N63, refreshed during the burn.
+
 ### APS-109 · [Story] LGC navigation: IMU readings and state vector
 
 | Field | Value |

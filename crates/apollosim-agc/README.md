@@ -59,7 +59,7 @@ Simplified Lunar Guidance Computer (`simplified`):
 - `Lgc` implements `Agc`, and the application fits it. It holds:
   - the computer clock (TIME2);
   - the alarm codes (FAILREG);
-  - the guidance quantities, in SI units, at zero until the landing programs (APS-34 to APS-36);
+  - the guidance quantities the descent nouns show, in SI units;
   - the current program;
   - the radar-update flag;
   - its navigation.
@@ -83,6 +83,27 @@ Simplified Lunar Guidance Computer (`simplified`):
     acceleration / ACCDOT|, at most 2 s;
   - simplifications: a three-state estimator per axis, a single switching curve, the trim
     drive-time law only, no translation jets, no hand-controller rate command (APS-36).
+- P63, braking phase (`Burn`, `Landing`; Luminary099 `THE_LUNAR_LANDING`, `BURN_BABY_BURN`,
+  `LUNAR_LANDING_GUIDANCE_EQUATIONS`, `THROTTLE_CONTROL_ROUTINES`; Apollo 11 erasable load):
+  - V37E63E (refused without a state vector and a mass) runs the ignition algorithm IGNALG (the
+    coasting state at TIG + 26 s meets the Apollo 11 ignition criterion), shows V06N61 and turns
+    the thrust to the burn direction with the 1° powered-flight deadband;
+  - countdown: DSKY blank at TIG−35, V06N62 each second from TIG−30, ullage (+X jets 2, 6, 10, 14)
+    from TIG−7.6, V99N62 flashing at TIG−5; PRO lights the engine at TIG at minimum thrust (at once
+    if TIG has passed), V34 goes back to P00; ullage off 0.5 s after light-up;
+  - from TIG + 26 s, every 2 s: quadratic guidance with the lead-time compensation of QUADGUID
+    towards the high-gate targets, time to go from the phase's cubic, the thrust pointed along the
+    commanded acceleration; the throttle holds the FTP until the needed thrust falls below
+    5,985 lbf and returns to it above 6,615 lbf; V06N63 refreshed;
+  - at time to go −62 s, P64 with the approach targets (its displays and the LPD come with
+    APS-35);
+  - after V57, the altitude is updated from good landing radar range data below 50,000 ft with
+    the weight 0.35 (1 − H/HMAX); N68 shows ΔH;
+  - N61 (time to go, time from ignition, crossrange), N62 (speed, time from ignition, Δv), N63 and
+    N68 show the flight software's quantities;
+  - simplifications: the Moon does not rotate; the guidance frame leaves out CGCALC's velocity
+    term; no crew V50N18 for the burn attitude; no radar velocity updates, reasonableness test,
+    antenna position check or throttle lag compensation.
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);
