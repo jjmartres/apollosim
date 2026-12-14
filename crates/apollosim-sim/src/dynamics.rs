@@ -1,13 +1,15 @@
 //! Force models and the fixed-step fourth-order Runge–Kutta integrator.
 //!
 //! A [`Model`] says how the state changes at a given time: the inertial acceleration, the body
-//! angular acceleration and the flow of each propellant. Position and attitude follow from the
+//! angular acceleration, the torque about the centre of gravity and the flow of each propellant.
+//! Two models side by side, `(A, B)`, are a model too: their effects add. The torque turns into
+//! angular acceleration only through [`crate::attitude::RigidBody`]. Position and attitude follow from the
 //! state's own velocity and angular rates. [`rk4`] advances a state over one step.
 //!
 //! A model is evaluated four times per step and must be a pure function of its arguments: random
 //! draws happen once per step, outside the integrator.
 
-use std::time::Duration;
+use std::{ops::Add, time::Duration};
 
 use apollosim_agc::io::Commands;
 
@@ -23,8 +25,25 @@ pub struct Derivative {
     pub acceleration: Vec3,
     /// Angular acceleration about the body axes, in rad/s².
     pub angular_acceleration: Vec3,
+    /// Torque about the centre of gravity, body axes, in N·m. The integrator ignores it:
+    /// [`crate::attitude::RigidBody`] turns it into angular acceleration.
+    pub torque: Vec3,
     /// Mass flow of each part, in kg/s; negative drains.
     pub flow: Masses,
+}
+
+/// Field by field.
+impl Add for Derivative {
+    type Output = Derivative;
+
+    fn add(self, o: Derivative) -> Derivative {
+        Derivative {
+            acceleration: self.acceleration + o.acceleration,
+            angular_acceleration: self.angular_acceleration + o.angular_acceleration,
+            torque: self.torque + o.torque,
+            flow: self.flow.add_scaled(o.flow, 1.0),
+        }
+    }
 }
 
 /// The forces acting on the vehicle.
@@ -38,6 +57,19 @@ pub trait Model {
     /// nothing by default.
     fn advance(&mut self, dt: Duration, state: &State, commands: &Commands) {
         let _ = (dt, state, commands);
+    }
+}
+
+/// Two models acting together: their derivatives add, and each receives the commands every step,
+/// the first one first.
+impl<A: Model, B: Model> Model for (A, B) {
+    fn derivative(&self, met: Duration, state: &State) -> Derivative {
+        self.0.derivative(met, state) + self.1.derivative(met, state)
+    }
+
+    fn advance(&mut self, dt: Duration, state: &State, commands: &Commands) {
+        self.0.advance(dt, state, commands);
+        self.1.advance(dt, state, commands);
     }
 }
 
@@ -154,6 +186,74 @@ mod tests {
         state
     }
 
+    /// Counts its advances.
+    #[derive(Default)]
+    struct Counter(u32);
+
+    impl Model for Counter {
+        fn derivative(&self, _met: Duration, _state: &State) -> Derivative {
+            Derivative {
+                torque: Vec3::new(1.0, 2.0, 3.0),
+                ..Derivative::default()
+            }
+        }
+
+        fn advance(&mut self, _dt: Duration, _state: &State, _commands: &Commands) {
+            self.0 += 1;
+        }
+    }
+
+    #[test]
+    fn derivatives_add_field_by_field() {
+        let a = Derivative {
+            acceleration: Vec3::new(1.0, 0.0, 0.0),
+            angular_acceleration: Vec3::new(0.0, 1.0, 0.0),
+            torque: Vec3::new(0.0, 0.0, 1.0),
+            flow: Masses {
+                descent: -1.0,
+                rcs: [-0.5, 0.0],
+                ..Masses::default()
+            },
+        };
+        let b = Derivative {
+            acceleration: Vec3::new(2.0, 0.0, 0.0),
+            torque: Vec3::new(0.0, 0.0, 3.0),
+            flow: Masses {
+                rcs: [0.0, -0.25],
+                ..Masses::default()
+            },
+            ..Derivative::default()
+        };
+        let sum = a + b;
+        assert_eq!(sum.acceleration, Vec3::new(3.0, 0.0, 0.0));
+        assert_eq!(sum.angular_acceleration, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(sum.torque, Vec3::new(0.0, 0.0, 4.0));
+        assert_eq!(sum.flow.descent, -1.0);
+        assert_eq!(sum.flow.rcs, [-0.5, -0.25]);
+    }
+
+    #[test]
+    fn two_models_add_and_both_advance() {
+        // FR-009
+        let mut pair = (Counter::default(), Counter::default());
+        let d = pair.derivative(Duration::ZERO, &State::default());
+        assert_eq!(d.torque, Vec3::new(2.0, 4.0, 6.0));
+        pair.advance(STEP, &State::default(), &Commands::default());
+        pair.advance(STEP, &State::default(), &Commands::default());
+        assert_eq!((pair.0.0, pair.1.0), (2, 2));
+        let coast = (Coast, Coast);
+        assert_eq!(
+            coast.derivative(Duration::ZERO, &State::default()),
+            Derivative::default()
+        );
+    }
+
+    #[test]
+    fn the_integrator_ignores_the_torque() {
+        let end = run(&Counter::default(), State::default(), STEP, 50);
+        assert_eq!(end.rates, Vec3::ZERO);
+    }
+
     #[test]
     fn a_constant_acceleration_is_integrated_exactly() {
         let a = Vec3::new(1.5, -2.0, 0.25);
@@ -215,7 +315,7 @@ mod tests {
                 dry: 4000.0,
                 descent: 10.0,
                 ascent: 2000.0,
-                rcs: 200.0,
+                rcs: [120.0, 80.0],
             },
             ..State::default()
         };
@@ -236,7 +336,7 @@ mod tests {
         assert_eq!(end.masses.descent, 0.0);
         assert_eq!(
             (end.masses.dry, end.masses.ascent, end.masses.rcs),
-            (4000.0, 2000.0, 200.0)
+            (4000.0, 2000.0, [120.0, 80.0])
         );
     }
 
@@ -251,7 +351,7 @@ mod tests {
                 dry: 4000.0,
                 descent: 8000.0,
                 ascent: 2300.0,
-                rcs: 280.0,
+                rcs: [140.0, 140.0],
             },
         };
         let end = run(&Coast, start, STEP, 50);

@@ -18,9 +18,10 @@
 //! Simplifications: constant specific impulse; a pure delay then rate-limited travel (no start or
 //! shutdown transient); identical tanks of each propellant holding the same amount; centre of
 //! gravity positions that are placeholders until the LM-5 mass properties are checked (SRC-17);
-//! a stand-in trim loop in place of the computer's autopilot; the engine torque is computed but
-//! does not yet rotate the vehicle (APS-43). Gimbal angles are held as their tangents, so no
-//! trigonometry is needed and runs stay bit-identical.
+//! a stand-in trim loop in place of the computer's autopilot. The engine reports its torque about
+//! the centre of gravity, which turns the vehicle when flown inside
+//! [`crate::attitude::RigidBody`]. Gimbal angles are held as their tangents, so no trigonometry is
+//! needed and runs stay bit-identical.
 
 use std::{collections::VecDeque, time::Duration};
 
@@ -29,7 +30,7 @@ use apollosim_agc::io::{Commands, Engine, Trim};
 use crate::{
     dynamics::{Derivative, Model},
     math::Vec3,
-    state::{Masses, State},
+    state::{MassLayout, Masses, State},
 };
 
 /// One pound-force, in newtons.
@@ -75,34 +76,6 @@ pub struct Gimbal {
     pub roll: f64,
     /// Tangent of the pitch tilt.
     pub pitch: f64,
-}
-
-/// Body positions, in metres from the gimbal pivot (+X up the engine axis), of the centre of mass
-/// of each part of the vehicle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MassLayout {
-    /// Everything but propellant.
-    pub dry: Vec3,
-    /// Descent propellant: tanks in symmetric pairs, so on the engine axis.
-    pub descent: Vec3,
-    /// Ascent propellant.
-    pub ascent: Vec3,
-    /// RCS propellant.
-    pub rcs: Vec3,
-}
-
-/// Placeholders, not LM-5 data (a gap of the source inventory, SRC-17): the stages stacked on the
-/// engine axis, the dry and ascent masses a few centimetres off it so the centre of gravity moves
-/// sideways as the descent propellant burns.
-impl Default for MassLayout {
-    fn default() -> Self {
-        MassLayout {
-            dry: Vec3::new(2.2, 0.02, 0.08),
-            descent: Vec3::new(1.2, 0.0, 0.0),
-            ascent: Vec3::new(3.8, 0.0, 0.10),
-            rcs: Vec3::new(3.8, 0.0, 0.0),
-        }
-    }
 }
 
 /// Fuel and oxidizer left, and what the tank gauges see.
@@ -259,13 +232,7 @@ impl Dps {
 
     /// The centre of gravity in body axes, from the gimbal pivot; zero for a massless state.
     pub fn centre_of_gravity(&self, state: &State) -> Vec3 {
-        let (m, l) = (state.masses, self.layout);
-        let total = m.total();
-        if total <= 0.0 {
-            return Vec3::ZERO;
-        }
-        (l.dry * m.dry + l.descent * m.descent + l.ascent * m.ascent + l.rcs * m.rcs)
-            * (1.0 / total)
+        self.layout.centre_of_gravity(&state.masses)
     }
 
     /// The thrust in body axes, newtons: along +X, tilted by the gimbal.
@@ -295,6 +262,7 @@ impl Model for Dps {
         let force = state.attitude.rotate(self.thrust_vector());
         Derivative {
             acceleration: force * (1.0 / state.masses.total()),
+            torque: self.torque(state),
             flow: Masses {
                 descent: -self.thrust / EXHAUST_VELOCITY,
                 ..Masses::default()
@@ -381,7 +349,7 @@ mod tests {
             masses: Masses {
                 dry: 4_100.0,
                 ascent: 2_350.0,
-                rcs: 287.0,
+                rcs: [287.0, 0.0],
                 ..Dps::loaded()
             },
             ..State::default()
@@ -474,7 +442,10 @@ mod tests {
         settle(&mut dps, 1.0);
         let d = dps.derivative(Duration::ZERO, &state);
         assert!((-d.flow.descent - 14.616).abs() < 0.015, "{:?}", d.flow);
-        assert_eq!((d.flow.dry, d.flow.ascent, d.flow.rcs), (0.0, 0.0, 0.0));
+        assert_eq!(
+            (d.flow.dry, d.flow.ascent, d.flow.rcs),
+            (0.0, 0.0, [0.0; 2])
+        );
         // Body +X turned a quarter turn about Z: the thrust pushes along inertial +Y.
         let a = d.acceleration * state.masses.total();
         assert!(
@@ -682,6 +653,10 @@ mod tests {
             dps.torque(&full()).norm() > 0.0,
             "the c.g. is off the engine axis"
         );
+        // APS-43 FR-007: the derivative reports that torque.
+        let d = dps.derivative(Duration::ZERO, &full());
+        assert_eq!(d.torque, dps.torque(&full()));
+        assert_eq!(d.angular_acceleration, Vec3::ZERO);
     }
 
     #[test]
@@ -700,7 +675,7 @@ mod tests {
                 dry: 1.0,
                 descent: 1.0,
                 ascent: 1.0,
-                rcs: 1.0,
+                rcs: [0.5, 0.5],
             },
             ..State::default()
         };

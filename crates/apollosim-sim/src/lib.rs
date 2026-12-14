@@ -10,6 +10,8 @@
 //! - [`state`]: the vehicle state, in SI units;
 //! - [`dynamics`]: force models and the fixed-step fourth-order Runge–Kutta integrator;
 //! - [`dps`]: the descent engine, its propellant and its gimbal, as a force model;
+//! - [`rcs`]: the sixteen reaction control jets and their two propellant systems, as a force model;
+//! - [`attitude`]: the rigid-body rotation, its inertia following the vehicle mass;
 //! - [`moon`]: the frame and the Moon's central gravity, added to any force model;
 //! - [`terrain`]: the seeded crater field around the landing site;
 //! - [`radar`]: the landing radar, its antenna and its readings;
@@ -19,11 +21,13 @@
 //! - [`math`]: vectors and quaternions built from exactly rounded operations only, so a run is
 //!   bit-identical on every platform.
 
+pub mod attitude;
 pub mod dps;
 pub mod dynamics;
 pub mod math;
 pub mod moon;
 pub mod radar;
+pub mod rcs;
 pub mod rng;
 pub mod simulation;
 pub mod state;

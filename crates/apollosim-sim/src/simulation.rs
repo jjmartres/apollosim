@@ -14,13 +14,21 @@ use apollosim_agc::{
 };
 
 use crate::{
+    attitude::RigidBody,
+    dps::Dps,
     dynamics::{Coast, Model, rk4},
+    moon::Gravity,
     radar::LandingRadar,
+    rcs::Rcs,
     rng::Rng,
     state::State,
     terrain::Terrain,
     time::{STEP, SimClock},
 };
+
+/// The lunar module in flight: the descent engine and the jets side by side, around the Moon, their
+/// torques turning the vehicle.
+pub type Lm = RigidBody<Gravity<(Dps, Rcs)>>;
 
 /// The seed of a simulation built with [`Simulation::default`].
 pub const DEFAULT_SEED: u64 = 0x0A11_0011;
@@ -69,7 +77,7 @@ impl<M: Model> Simulation<M> {
         self.radar.advance(STEP, self.commands.radar_position2);
         self.state = rk4(&self.model, self.met.elapsed(), &self.state, STEP);
         self.met.step();
-        // The IMU and crew parts stay neutral until their models exist (APS-43, APS-34).
+        // The IMU and crew parts stay neutral until their models exist (APS-34).
         self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
         self.commands = agc.step(STEP, &self.sensors);
     }
@@ -131,7 +139,7 @@ mod tests {
     use crate::{moon::LANDING_SITE_RADIUS, radar::Antenna};
     use apollosim_agc::{
         dsky::{Display, Input},
-        io::{Engine, LandingRadar, RadarPosition},
+        io::{Engine, Jets, LandingRadar, RadarPosition},
     };
     use std::time::Duration;
 
@@ -165,6 +173,87 @@ mod tests {
         }
     }
 
+    /// A computer that fires the same jets every step.
+    struct Jetter(Jets, Display);
+
+    impl Agc for Jetter {
+        fn key(&mut self, _input: Input) {}
+        fn display(&self) -> &Display {
+            &self.1
+        }
+        fn step(&mut self, _dt: Duration, _sensors: &Sensors) -> Commands {
+            Commands {
+                jets: self.0,
+                ..Commands::default()
+            }
+        }
+    }
+
+    /// An Apollo 11 LM in a 15 km orbit, every tank full, the +P jets (4, 7, 12, 15) firing.
+    fn lm_run(steps: u32) -> (Simulation<Lm>, State) {
+        let start = State {
+            position: Vec3::new(LANDING_SITE_RADIUS + 15_000.0, 0.0, 0.0),
+            velocity: Vec3::new(0.0, 0.0, 1_680.0),
+            masses: Masses {
+                dry: 4_100.0,
+                ascent: 2_350.0,
+                rcs: Rcs::loaded(),
+                ..Dps::loaded()
+            },
+            ..State::default()
+        };
+        let mut sim = Simulation::new(start, Lm::default(), DEFAULT_SEED);
+        let jets = [4, 7, 12, 15].into_iter().fold(Jets::NONE, Jets::with);
+        let mut agc = Jetter(jets, Display::default());
+        for _ in 0..steps {
+            sim.step(&mut agc);
+        }
+        (sim, start)
+    }
+
+    #[test]
+    fn the_lm_rolls_when_the_computer_fires_the_p_jets() {
+        // US4 scenario 1.
+        let (sim, start) = lm_run(250);
+        let end = *sim.state();
+        assert!(end.rates.x > 0.0, "{:?}", end.rates);
+        assert!(end.masses.rcs[0] < start.masses.rcs[0]);
+        assert!(end.masses.rcs[1] < start.masses.rcs[1]);
+        let gauges = sim.model().inner().inner().1.quantities(&end);
+        assert!(gauges[0] < 100.0 && gauges[1] < 100.0, "{gauges:?}");
+        assert!(sim.model().inner().inner().1.firing().fires(15));
+    }
+
+    /// The exact state after 5 s of the LM run. A change means the arithmetic is no longer
+    /// reproducible, or the RCS or attitude model changed on purpose.
+    const LM_REFERENCE: [u64; 18] = [
+        0x413ab3ecb9f4cf24,
+        0x0000000000000000,
+        0x40c067fbe6dc643a,
+        0xc020023a52566fc5,
+        0x0000000000000000,
+        0x409a3fec5422ed83,
+        0x3feb5c44c24e58ad,
+        0x3fe0986be993e3cb,
+        0x0000000000000000,
+        0x0000000000000000,
+        0x3fdc07387a0a1cfe,
+        0x0000000000000000,
+        0x0000000000000000,
+        0x40b0040000000000,
+        0x40c01c0fd3f661c7,
+        0x40a25c0000000000,
+        0x4061c763bf2a6432,
+        0x4061c763bf2a6432,
+    ];
+
+    #[test]
+    fn lm_run_bits_are_pinned() {
+        // US4 scenario 2, SC-005.
+        let (sim, _) = lm_run(250);
+        assert_eq!(bits(sim.state()), LM_REFERENCE, "{:x?}", bits(sim.state()));
+    }
+
     /// Lunar gravity, a body-fixed thrust set by `throttle`, a constant torque and a matching
     /// propellant flow: every part of the state moves.
     struct Descent {
@@ -183,9 +272,10 @@ mod tests {
             Derivative {
                 acceleration: gravity + thrust * (1.0 / s.masses.total()),
                 angular_acceleration: Vec3::new(0.001, -0.002, 0.0005),
+                torque: Vec3::ZERO,
                 flow: Masses {
                     descent: -15.0 * self.throttle,
-                    rcs: -0.01,
+                    rcs: [-0.01, 0.0],
                     ..Masses::default()
                 },
             }
@@ -202,7 +292,7 @@ mod tests {
                 dry: 4_100.0,
                 descent: 8_200.0,
                 ascent: 2_350.0,
-                rcs: 287.0,
+                rcs: [287.0, 0.0],
             },
         }
     }
@@ -219,11 +309,11 @@ mod tests {
         *sim.state()
     }
 
-    fn bits(s: &State) -> [u64; 17] {
+    fn bits(s: &State) -> [u64; 18] {
         let (p, v, q, w, m) = (s.position, s.velocity, s.attitude, s.rates, s.masses);
         [
             p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z, m.dry, m.descent,
-            m.ascent, m.rcs,
+            m.ascent, m.rcs[0], m.rcs[1],
         ]
         .map(f64::to_bits)
     }
@@ -239,7 +329,7 @@ mod tests {
     /// The exact final state of a 3,000-step (60 s) reference run. The CI runs this on Linux,
     /// macOS and Windows: a change here means the arithmetic is no longer reproducible, or the
     /// integrator changed on purpose (then pin the new bits).
-    const REFERENCE: [u64; 17] = [
+    const REFERENCE: [u64; 18] = [
         0x413ab444aad14b8d,
         0x40f8a5c0ae2280b6,
         0x409185f898f00ea0,
@@ -257,6 +347,7 @@ mod tests {
         0x40becc503cba2f18,
         0x40a25c0000000000,
         0x4071e66666666508,
+        0x0000000000000000,
     ];
 
     #[test]
