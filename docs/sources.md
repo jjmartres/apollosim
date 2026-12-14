@@ -239,6 +239,19 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: gimbal drive actuator rate (0.2°/s ±10%) and range (±6° ±5%), p. GN-3.
 - **Epics**: APS-40.
 
+#### SRC-26 · LM-5 Mission G prelaunch erasable load (Luminary 99)
+
+- **What**: table LM5/4.5.1-1 "G PRELAUNCH ERASABLE LOAD (LUMINARY 99)" (NASA data source) from
+  SNA-8-D-027(II) Rev 1: every pad-loaded erasable of LM-5's computer, with address, value, scale
+  factor and octal.
+- **Version**: Apollo 11 (Mission G, LM-5, Luminary 99): exactly the flown values.
+- **Link**: Virtual AGC copy <https://ibiblio.org/apollo/Documents/Luminary99PadLoads.pdf>
+- **Rights**: U.S. government work; scan hosted by the Virtual AGC project.
+- **Usage**: landing site RLS (addresses 2022–2027), landing radar antenna rotations LRALPHA,
+  LRBETA1, LRALPHA2, LRBETA2 (2522–2525), radar weighting constants LRVMAX, LRVF, LRWVZ–LRWVFF
+  (2526–2536), LRHMAX, LRWH, ZOOMTIME (3420–3422), and later any pad-loaded guidance target.
+- **Epics**: APS-30, APS-40, APS-70.
+
 ### Guidance, trajectory and landing point designator
 
 #### SRC-18 · Apollo Lunar-Descent Guidance (R-695)
@@ -321,8 +334,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | --- | --- | --- |
 | APS-10 TUI shell & design system | SRC-10, SRC-16 | Visual references only (panel layout, instrument styling); the shell itself is not historical. |
 | APS-20 DSKY | SRC-05, SRC-01, SRC-04, SRC-10, SRC-11, SRC-23 | Verbs/nouns/programs from SRC-05 first. |
-| APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
-| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
+| APS-30 Simplified Lunar Guidance Computer | SRC-01, SRC-05, SRC-18, SRC-21, SRC-22, SRC-23, SRC-26, SRC-06, SRC-08, SRC-15 | Simplifications must cite what SRC-01 really does. |
+| APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
 | APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-06, SRC-10, SRC-01 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |

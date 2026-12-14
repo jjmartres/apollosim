@@ -4,6 +4,9 @@
 //! The mission elapsed time (MET) is the single source of time. [`Simulation::step`] advances it by
 //! one [`STEP`], integrates the vehicle over that step and steps the guidance computer by the same
 //! step: no subsystem keeps a clock of its own.
+//!
+//! The simulation also holds the terrain and the landing radar: each step the radar reads the new
+//! state, and its reading goes to the computer with the rest of the sensor data.
 
 use apollosim_agc::{
     Agc,
@@ -12,8 +15,10 @@ use apollosim_agc::{
 
 use crate::{
     dynamics::{Coast, Model, rk4},
+    radar::LandingRadar,
     rng::Rng,
     state::State,
+    terrain::Terrain,
     time::{STEP, SimClock},
 };
 
@@ -28,6 +33,9 @@ pub struct Simulation<M: Model = Coast> {
     rng: Rng,
     model: M,
     commands: Commands,
+    terrain: Terrain,
+    radar: LandingRadar,
+    sensors: Sensors,
 }
 
 impl Default for Simulation<Coast> {
@@ -37,8 +45,8 @@ impl Default for Simulation<Coast> {
 }
 
 impl<M: Model> Simulation<M> {
-    /// A simulation at MET zero, starting from `state`, moved by `model`, its random numbers drawn
-    /// from `seed`.
+    /// A simulation at MET zero, starting from `state`, moved by `model`, its random numbers,
+    /// terrain and radar noise drawn from `seed`.
     pub fn new(state: State, model: M, seed: u64) -> Self {
         Simulation {
             met: SimClock::default(),
@@ -46,19 +54,24 @@ impl<M: Model> Simulation<M> {
             rng: Rng::seeded(seed),
             model,
             commands: Commands::default(),
+            terrain: Terrain::new(seed),
+            radar: LandingRadar::new(seed),
+            sensors: Sensors::default(),
         }
     }
 
-    /// Advances everything by one [`STEP`]: the model takes the computer's latest commands
-    /// ([`Model::advance`]), the vehicle is integrated from the current MET, the
-    /// MET moves on, then the computer is stepped by the same step with the sensor data of the new
-    /// state. Its commands are kept for the models of the next step.
+    /// Advances everything by one [`STEP`]: the model and the radar antenna take the computer's
+    /// latest commands ([`Model::advance`]), the vehicle is integrated from the current MET, the
+    /// MET moves on, the radar reads the new state, then the computer is stepped by the same step
+    /// with that sensor data. Its commands are kept for the next step.
     pub fn step<A: Agc + ?Sized>(&mut self, agc: &mut A) {
         self.model.advance(STEP, &self.state, &self.commands);
+        self.radar.advance(STEP, self.commands.radar_position2);
         self.state = rk4(&self.model, self.met.elapsed(), &self.state, STEP);
         self.met.step();
-        // Neutral until the IMU, radar and crew models exist (APS-43, APS-44).
-        self.commands = agc.step(STEP, &Sensors::default());
+        // The IMU and crew parts stay neutral until their models exist (APS-43, APS-34).
+        self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
+        self.commands = agc.step(STEP, &self.sensors);
     }
 
     /// The mission elapsed time.
@@ -90,6 +103,21 @@ impl<M: Model> Simulation<M> {
     pub fn commands(&self) -> &Commands {
         &self.commands
     }
+
+    /// The sensor data the computer received at the last step.
+    pub fn sensors(&self) -> &Sensors {
+        &self.sensors
+    }
+
+    /// The terrain.
+    pub fn terrain(&self) -> &Terrain {
+        &self.terrain
+    }
+
+    /// The landing radar.
+    pub fn radar(&self) -> &LandingRadar {
+        &self.radar
+    }
 }
 
 #[cfg(test)]
@@ -100,17 +128,21 @@ mod tests {
         math::{Quat, Vec3},
         state::Masses,
     };
+    use crate::{moon::LANDING_SITE_RADIUS, radar::Antenna};
     use apollosim_agc::{
         dsky::{Display, Input},
-        io::Engine,
+        io::{Engine, LandingRadar, RadarPosition},
     };
     use std::time::Duration;
 
-    /// A computer that records its steps and turns the engine on at the third.
+    /// A computer that records its steps and radar readings, turns the engine on at the third
+    /// step and commands the radar antenna to position 2 if told to.
     #[derive(Default)]
     struct Recorder {
         steps: Vec<Duration>,
         display: Display,
+        radar: Vec<LandingRadar>,
+        position2: bool,
     }
 
     impl Agc for Recorder {
@@ -118,9 +150,11 @@ mod tests {
         fn display(&self) -> &Display {
             &self.display
         }
-        fn step(&mut self, dt: Duration, _sensors: &Sensors) -> Commands {
+        fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
             self.steps.push(dt);
+            self.radar.push(sensors.radar);
             Commands {
+                radar_position2: self.position2,
                 engine: if self.steps.len() >= 3 {
                     Engine::On
                 } else {
@@ -290,5 +324,63 @@ mod tests {
             [Engine::NoCommand, Engine::Off, Engine::Off, Engine::On]
         );
         assert!(sim.model().seen.iter().all(|s| s.0 == STEP));
+    }
+
+    /// 1,000 m above the landing site, +X up, drifting downrange.
+    fn hovering() -> State {
+        State {
+            position: Vec3::new(LANDING_SITE_RADIUS + 1_000.0, 0.0, 0.0),
+            velocity: Vec3::new(0.0, 0.0, 5.0),
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn the_computer_receives_the_radar_reading() {
+        // US4-1.
+        let mut sim = Simulation::new(hovering(), Coast, 3);
+        let mut agc = Recorder::default();
+        sim.step(&mut agc);
+        let got = agc.radar[0];
+        assert_eq!(got, sim.sensors().radar);
+        assert!(got.range_good && got.velocity_good);
+        assert_eq!(got.position, RadarPosition::One);
+        let truth = sim.radar().slant_range(sim.state(), sim.terrain()).unwrap();
+        assert!((got.altitude - truth).abs() < 6.0 * (0.01 * truth + 1.5));
+        assert_eq!(sim.terrain().seed(), 3);
+    }
+
+    #[test]
+    fn the_computer_moves_the_antenna() {
+        // US4-2: the command of one step reaches the antenna at the next.
+        let mut sim = Simulation::new(hovering(), Coast, 4);
+        let mut agc = Recorder {
+            position2: true,
+            ..Recorder::default()
+        };
+        for _ in 0..300 {
+            sim.step(&mut agc);
+        }
+        let positions: Vec<RadarPosition> = agc.radar.iter().map(|r| r.position).collect();
+        assert_eq!(positions[0], RadarPosition::One);
+        assert_eq!(positions[1], RadarPosition::Neither);
+        // 5 s of travel: 250 steps, the first of them the step after the command.
+        assert_eq!(positions[249], RadarPosition::Neither);
+        assert_eq!(positions[250], RadarPosition::Two);
+        assert!(agc.radar[1..250].iter().all(|r| !r.range_good));
+        assert!(agc.radar[250].range_good);
+        assert_eq!(sim.radar().antenna(), Antenna::Two);
+    }
+
+    #[test]
+    fn the_default_simulation_sees_no_radar_data() {
+        // US4-3: at the origin, inside the Moon.
+        let mut sim = Simulation::default();
+        let mut agc = Recorder::default();
+        for _ in 0..10 {
+            sim.step(&mut agc);
+        }
+        assert!(agc.radar.iter().all(|r| !r.range_good && !r.velocity_good));
+        assert_eq!(sim.sensors().radar.altitude, 0.0);
     }
 }

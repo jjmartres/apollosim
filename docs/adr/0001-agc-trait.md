@@ -69,6 +69,8 @@ trait Agc {
 | `Sensors.radar.altitude`, `.velocity` | radar matrix, channel 13 bits 1–4 |
 | `Sensors.radar.range_good` | channel 33 bit 5, LR RANGE DATA GOOD |
 | `Sensors.radar.velocity_good` | channel 33 bit 8, LR VEL DATA GOOD |
+| `Sensors.radar.position` | channel 33 bits 6 (LR POS1), 7 (LR POS2); added by APS-44 |
+| `Sensors.radar.low_scale` | channel 33 bit 9, LR RANGE LOW SCALE; added by APS-44 |
 | `Sensors.crew.abort` | channel 30 bit 1, ABORT WITH DESCENT STAGE |
 | `Sensors.crew.engine_armed` | channel 30 bit 3 |
 | `Sensors.crew.abort_stage` | channel 30 bit 4, ABORT WITH ASCENT ENGINE STAGE |
@@ -83,6 +85,7 @@ trait Agc {
 | `Commands.thrust` | thrust drive, channel 14 bit 4 (integrated) |
 | `Commands.trim` | channel 12 bits 9–12 (−pitch, +pitch, −roll, +roll) |
 | `Commands.jets` | channels 5 (PYJETS) and 6 (ROLLJETS) |
+| `Commands.radar_position2` | channel 12 bit 13, LR POSITION 2 COMMAND; added by APS-44 |
 | `display()` | channel 10 relay rows, channel 11 bits 2, 5, 6, 7 |
 
 ### Simplifications
@@ -94,7 +97,7 @@ Each is stated in the doc comments too.
 - **Jets**: numbered 1–16, bit n−1 = jet n. The emulator maps them onto the quad-specific
   channel 5/6 bits.
 - **Contradictions**: `Engine` and `Trim` are enums, so "on and off" or "+ and −" cannot be
-  expressed.
+  expressed; neither can "position 1 and position 2" (`RadarPosition`).
 
 ### Not in the interface yet
 

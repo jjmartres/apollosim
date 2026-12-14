@@ -1490,10 +1490,10 @@ mod tests {
         let stats = stats.unwrap();
         assert_eq!(agc.steps.len() as u64, stats.steps);
         assert!((49..=51).contains(&agc.steps.len()), "{}", agc.steps.len());
-        let neutral = Step {
-            dt: STEP,
-            sensors: Sensors::default(),
-        };
+        // At the origin the radar sees nothing: only its antenna position is reported.
+        let mut sensors = Sensors::default();
+        sensors.radar.position = apollosim_agc::io::RadarPosition::One;
+        let neutral = Step { dt: STEP, sensors };
         assert!(agc.steps.iter().all(|s| *s == neutral));
     }
 

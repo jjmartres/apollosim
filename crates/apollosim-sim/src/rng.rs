@@ -37,6 +37,20 @@ impl Rng {
     pub fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
+
+    /// A generator for one subsystem, independent of the others drawn from the same `seed`: adding
+    /// a subsystem never changes the numbers another one draws.
+    pub fn stream(seed: u64, stream: u64) -> Rng {
+        let mut x = stream;
+        Rng::seeded(seed ^ splitmix64(&mut x))
+    }
+
+    /// An approximately standard normal number (mean 0, variance 1): the sum of twelve uniforms
+    /// minus six (Irwin–Hall). Additions only, so it is the same on every platform; it never
+    /// exceeds ±6.
+    pub fn normal(&mut self) -> f64 {
+        (0..12).map(|_| self.next_f64()).sum::<f64>() - 6.0
+    }
 }
 
 /// One SplitMix64 output, advancing `x`.
@@ -51,6 +65,27 @@ fn splitmix64(x: &mut u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streams_are_reproducible_and_independent() {
+        let mut a = Rng::stream(7, 1);
+        let mut b = Rng::stream(7, 1);
+        assert_eq!(a.next_u64(), b.next_u64());
+        assert_ne!(Rng::stream(7, 2).next_u64(), Rng::stream(7, 1).next_u64());
+        assert_ne!(Rng::stream(7, 1).next_u64(), Rng::seeded(7).next_u64());
+    }
+
+    #[test]
+    fn normal_draws_have_unit_variance() {
+        let mut rng = Rng::seeded(42);
+        let n = 20_000;
+        let draws: Vec<f64> = (0..n).map(|_| rng.normal()).collect();
+        let mean = draws.iter().sum::<f64>() / f64::from(n);
+        let var = draws.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / f64::from(n);
+        assert!(mean.abs() < 0.03, "{mean}");
+        assert!((var - 1.0).abs() < 0.05, "{var}");
+        assert!(draws.iter().all(|x| x.abs() <= 6.0));
+    }
 
     #[test]
     fn splitmix64_matches_its_reference_outputs() {

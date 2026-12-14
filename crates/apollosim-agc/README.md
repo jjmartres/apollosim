@@ -40,9 +40,9 @@ Reference (`reference`):
 I/O types (`io`):
 - `Sensors`:
   - IMU gimbal angles and accelerometer (PIPA) pulses;
-  - the landing radar with its data-good flags;
+  - the landing radar with its data-good, antenna position and low-scale bits;
   - the crew's switches and click counters.
-- `Commands`: descent engine on/off, thrust, gimbal trim, RCS jets.
+- `Commands`: descent engine on/off, thrust, gimbal trim, RCS jets, landing radar position 2.
 - Each field cites its Luminary099 channel and bit.
 
 Stand-in computer (`mock`):
