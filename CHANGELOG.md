@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inertial measurement unit model in `apollosim-sim` (APS-108):
+  - gimbal angles from the attitude in the flight software's Y-Z-X order, at CDU resolution, and
+    PIPA pulses of 1 cm/s counting the non-gravitational velocity change, the fraction carried;
+  - the simulation hands the computer the IMU reading every step; force models tell the gravity
+    they apply;
+  - deterministic `atan`, `atan2` and `asin` in `apollosim-agc::trig`, shared by both crates;
+  - the roadmap splits the prerequisites of P63 into APS-108 (IMU), APS-109 (LGC navigation) and
+    APS-110 (LGC digital autopilot).
+
 - Reaction control system and attitude dynamics in `apollosim-sim` (APS-43):
   - the sixteen LM RCS jets in four quads, numbered, named and wired to channels 5 and 6 as in
     the flight software, 100 lbf each (89.6 lbf for the down-firing jets above the descent stage),

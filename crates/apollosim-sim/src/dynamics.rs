@@ -58,6 +58,13 @@ pub trait Model {
     fn advance(&mut self, dt: Duration, state: &State, commands: &Commands) {
         let _ = (dt, state, commands);
     }
+
+    /// The gravitational acceleration this model includes in [`Derivative::acceleration`] for
+    /// `state`, m/s², inertial: what the accelerometers cannot feel. None by default.
+    fn gravity(&self, state: &State) -> Vec3 {
+        let _ = state;
+        Vec3::ZERO
+    }
 }
 
 /// Two models acting together: their derivatives add, and each receives the commands every step,
@@ -70,6 +77,10 @@ impl<A: Model, B: Model> Model for (A, B) {
     fn advance(&mut self, dt: Duration, state: &State, commands: &Commands) {
         self.0.advance(dt, state, commands);
         self.1.advance(dt, state, commands);
+    }
+
+    fn gravity(&self, state: &State) -> Vec3 {
+        self.0.gravity(state) + self.1.gravity(state)
     }
 }
 
@@ -241,6 +252,7 @@ mod tests {
         pair.advance(STEP, &State::default(), &Commands::default());
         pair.advance(STEP, &State::default(), &Commands::default());
         assert_eq!((pair.0.0, pair.1.0), (2, 2));
+        assert_eq!(pair.gravity(&State::default()), Vec3::ZERO);
         let coast = (Coast, Coast);
         assert_eq!(
             coast.derivative(Duration::ZERO, &State::default()),

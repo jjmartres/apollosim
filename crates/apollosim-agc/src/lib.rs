@@ -13,6 +13,7 @@
 //! - [`mock`]: a stand-in computer for tests.
 //! - [`reference`]: the verbs, nouns and programs a computer understands, for the cheat sheet.
 //! - [`simplified`]: the simplified Lunar Guidance Computer.
+//! - [`trig`]: arctangents with the same bits on every platform, shared with the simulation.
 //!
 //! The design is recorded in `docs/adr/0001-agc-trait.md`.
 
@@ -21,6 +22,7 @@ pub mod io;
 pub mod mock;
 pub mod reference;
 pub mod simplified;
+pub mod trig;
 
 use std::time::Duration;
 
