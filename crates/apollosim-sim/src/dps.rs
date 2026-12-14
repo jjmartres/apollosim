@@ -18,7 +18,7 @@
 //! Simplifications: constant specific impulse; a pure delay then rate-limited travel (no start or
 //! shutdown transient); identical tanks of each propellant holding the same amount; centre of
 //! gravity positions that are placeholders until the LM-5 mass properties are checked (SRC-17);
-//! a stand-in trim loop in place of the computer's autopilot. The engine reports its torque about
+//! a stand-in trim loop for runs without the computer's autopilot (APS-110 trims; turn it off then). The engine reports its torque about
 //! the centre of gravity, which turns the vehicle when flown inside
 //! [`crate::attitude::RigidBody`]. Gimbal angles are held as their tangents, so no trigonometry is
 //! needed and runs stay bit-identical.
@@ -149,6 +149,15 @@ fn drive(slope: f64, trim: Trim, dt: f64) -> f64 {
         Trim::Hold => slope,
     };
     moved.clamp(-GIMBAL_LIMIT, GIMBAL_LIMIT)
+}
+
+/// The opposite drive.
+fn reversed(trim: Trim) -> Trim {
+    match trim {
+        Trim::Plus => Trim::Minus,
+        Trim::Minus => Trim::Plus,
+        Trim::Hold => Trim::Hold,
+    }
 }
 
 /// The drive that brings `slope` toward `wanted`, holding within half a step of it.
@@ -312,7 +321,10 @@ impl Model for Dps {
                 (Trim::Hold, Trim::Hold)
             }
         } else {
-            (commands.trim.roll, commands.trim.pitch)
+            // A positive drive turns the bell positively about its axis [SRC-01 AOSTASK: "POSITIVE
+            // ROTATION, NEGATIVE Q(R)ACCDOT"]: about Y it tilts the thrust toward −Z, about Z
+            // toward +Y.
+            (commands.trim.roll, reversed(commands.trim.pitch))
         };
         self.gimbal = Gimbal {
             roll: drive(self.gimbal.roll, roll, seconds),
@@ -568,8 +580,9 @@ mod tests {
             dps.advance(STEP, &state, &trim(Trim::Plus, Trim::Minus));
         }
         let g = dps.gimbal();
+        // +pitch tilts the thrust toward −Z, −roll toward −Y.
         assert!(
-            (degrees(g.pitch) - 2.0).abs() < 0.05,
+            (degrees(g.pitch) + 2.0).abs() < 0.05,
             "{}",
             degrees(g.pitch)
         );
@@ -578,7 +591,7 @@ mod tests {
             dps.advance(STEP, &state, &trim(Trim::Plus, Trim::Minus));
         }
         let g = dps.gimbal();
-        assert_eq!((g.pitch, g.roll), (GIMBAL_LIMIT, -GIMBAL_LIMIT));
+        assert_eq!((g.pitch, g.roll), (-GIMBAL_LIMIT, -GIMBAL_LIMIT));
         assert!((degrees(GIMBAL_LIMIT) - 6.0).abs() < 1e-12);
         dps.advance(STEP, &state, &trim(Trim::Hold, Trim::Hold));
         assert_eq!(dps.gimbal(), g);
@@ -607,6 +620,7 @@ mod tests {
         let f = dps.thrust_vector();
         assert!((f.norm() - 0.4 * RATED_THRUST).abs() < 1e-6);
         assert_eq!(f.y, 0.0);
+        assert!(f.z < 0.0, "{f:?}");
         assert!((f.z / f.x - dps.gimbal().pitch).abs() < 1e-15);
     }
 

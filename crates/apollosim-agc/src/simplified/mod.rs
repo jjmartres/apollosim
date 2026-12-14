@@ -3,18 +3,26 @@
 //!
 //! Today it runs the verb/noun processor ([`pinball`] subset, APS-33) in P00, on an executive with
 //! the flight computer's limits and alarms (APS-32, [`Executive`]), and navigates from the IMU
-//! once a state vector is loaded (APS-109, [`Navigation`]). The landing programs come with
+//! once a state vector is loaded (APS-109, [`Navigation`]); its digital autopilot ([`Dap`],
+//! APS-110) holds or turns the attitude and trims the descent engine. The landing programs come with
 //! APS-34 to APS-36; until then, [`Lgc::apollo11_alarms`] carries their workload so that the
 //! Apollo 11 1202 alarm can be re-lived.
 
+mod dap;
 mod executive;
 mod navigation;
 mod nouns;
 mod pinball;
 
+pub use dap::{
+    DAP_CYCLE, Dap, GIMBAL_RATE, JETS_MINUS_P, JETS_MINUS_U, JETS_MINUS_V, JETS_PLUS_P,
+    JETS_PLUS_U, JETS_PLUS_V, MANEUVER_RATES, NARROW_DEADBAND, POWERED_DEADBAND, TORKJET1,
+    WIDE_DEADBAND, one_jet_accelerations, pivot_to_cg, uv_times,
+};
 pub use executive::{CORE_SETS, CycleSteal, Executive, VAC_AREAS, WAITLIST, Workload};
 pub use navigation::{
-    CYCLE, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable, lunar_gravity,
+    CYCLE, DPS_EXHAUST_VELOCITY, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable,
+    lunar_gravity,
 };
 
 use std::time::Duration;
@@ -63,6 +71,8 @@ pub struct Lgc {
     pub lr_updates: bool,
     /// Attitude and state vector from the IMU (SERVICER); load a state vector to start it.
     pub navigation: Navigation,
+    /// The digital autopilot: runs with the mode control switch at AUTO or ATT HOLD.
+    pub dap: Dap,
     display: Display,
     pinball: pinball::Pinball,
     executive: Executive,
@@ -87,6 +97,7 @@ impl Lgc {
             program: 0,
             lr_updates: false,
             navigation: Navigation::default(),
+            dap: Dap::default(),
             display,
             pinball: pinball::Pinball::default(),
             executive: Executive::default(),
@@ -106,9 +117,19 @@ impl Agc for Lgc {
     fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
         self.clock += dt;
         self.navigation.step(self.clock, &sensors.imu);
+        let (jets, trim) = self.dap.step(
+            sensors,
+            &self.navigation.body_to_stable(),
+            self.navigation.mass(),
+            self.navigation.delta_v(),
+        );
         self.tick();
         self.run_executive(dt);
-        Commands::default()
+        Commands {
+            jets,
+            trim,
+            ..Commands::default()
+        }
     }
 
     fn reference(&self) -> Reference {
