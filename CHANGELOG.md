@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CAPCOM call-outs (APS-65): the simulation's `capcom::Capcom` speaks when the vehicle's state
+  calls for it, with the words and delays of the Apollo 11 transcript: the Go on a 1201 or 1202
+  alarm (27 s for the first, 6 s and "Same type" after), the throttle down acknowledged, "looking
+  great" at 7, 8 and coming up 9 minutes of burn, the Go for landing 26 s after P64, "60 seconds"
+  and "30 seconds" on the 94 s countdown to Bingo from the DES QTY light (contact cancels them),
+  "We copy you down, Eagle" and the "Tranquility" reply after shutdown. Each call-out is said once
+  and goes into the mission log (`EventKind::Capcom`, `EventLog::record`), shown as "CAPCOM: …".
+  A replay of the Apollo 11 events puts every call-out within 5 s of the transcript.
 - Propulsion panel and event log (APS-64): the `PropulsionPanel` widget shows the FUEL and OXID
   quantities of the descent tank set the PRPLNT QTY MON switch selects (DES 1, DES 2, blank at
   OFF; from 95% down), the THRUST indicator's CMD and ENG scales, the RCS A and B quantities and

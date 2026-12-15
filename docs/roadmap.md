@@ -1150,6 +1150,10 @@ mission.
 - Call-outs are triggered by simulation state, not by fixed times, and appear
   in the mission log.
 
+**Notes:** words and delays from SRC-06 (alarm Go 27 s then 6 s, Go for landing 26 s after P64,
+fuel calls on the 94 s countdown to Bingo from the DES QTY light, shutdown 12 s). Voice, the
+pre-PDI calls and "30 seconds to P64" are out of scope.
+
 ---
 
 ## APS-70 · [Epic] Powered descent scenario

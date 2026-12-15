@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 
 use apollosim_agc::dsky::{Display, Light};
 
-use crate::time::SimClock;
+use crate::{capcom::Callout, time::SimClock};
 
 /// How many events the log keeps; older ones are dropped.
 pub const CAPACITY: usize = 256;
@@ -60,6 +60,8 @@ pub enum EventKind {
     DescentQuantity,
     /// Lunar contact.
     Contact,
+    /// A CAPCOM call-out (see [`crate::capcom`]).
+    Capcom(Callout),
 }
 
 /// A logged change.
@@ -128,6 +130,12 @@ impl EventLog {
     /// Whether nothing has been logged.
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
+    }
+
+    /// Appends `kind` at `met`, as an observed change would be: for events the log does not
+    /// detect itself, such as CAPCOM call-outs.
+    pub fn record(&mut self, met: SimClock, kind: EventKind) {
+        self.push(met, kind);
     }
 
     fn push(&mut self, met: SimClock, kind: EventKind) {
@@ -250,6 +258,14 @@ mod tests {
                 EventKind::Engine(false),
             ]
         );
+    }
+
+    #[test]
+    fn call_outs_are_recorded() {
+        let mut log = EventLog::new();
+        log.record(at(4), EventKind::Capcom(Callout::GoForLanding));
+        assert_eq!(kinds(&log), [EventKind::Capcom(Callout::GoForLanding)]);
+        assert_eq!(log.events().next().unwrap().met.to_string(), "000:00:04");
     }
 
     #[test]
