@@ -26,6 +26,7 @@ in the four flavors:
 | `Fdai` | The flight director attitude indicator into a `Pixels` raster: the ball from the IMU gimbal angles, error needles (full scale 5 1/16°) over it, rate needles (5 or 25°/s) on the scales around it, roll/pitch/yaw read-outs |
 | `Gauge` | Labelled bar with a percentage |
 | `Tape` | Scrolling scale with the current value highlighted |
+| `TapeMeter` | The ALT and ALT RATE indicators into a `Pixels` raster: tapes moving by a quarter of a cell, graduation step changing with the value, altitude to 400 nmi, rate pinned at ±700 ft/s, MODE SEL source (landing radar, computer, AGS), read-outs, OFF flag |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
 
 Rendering budget: `cargo bench -p apollosim-tui --bench half_blocks` renders the 100×36-cell
@@ -35,7 +36,7 @@ frame in release builds (APS-51). Measured on an Intel Core i7-8565U (1.8 GHz, 2
 APS-52) takes 2.05 ms at the P64 approach (2 km, pitched 45°) and 1.29 ms at 150 m; the
 commander's window around it (`CommanderWindow`, APS-53) 1.37 ms, 0.93 ms windows-up with the
 Earth and the stars (APS-54), 1.54 ms 15 m up with the shadow and the dust (APS-55). The FDAI (APS-61) takes 0.34 ms at 40×22
-cells.
+cells, the altitude tapes (APS-62) 18 µs at 30×20.
 
 DSKY (`widgets`):
 - `Dsky` draws an `apollosim_agc::dsky::Display`:

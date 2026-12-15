@@ -16,6 +16,7 @@
 //! | [`Fdai`] | The flight director attitude indicator: ball, rate and error needles, read-outs |
 //! | [`Gauge`] | Labelled bar with a percentage |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
+//! | [`TapeMeter`] | The ALT and ALT RATE indicators: moving tapes, MODE SEL source, read-outs |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
 //! | [`ReferencePanel`] | The verb/noun cheat sheet of a computer, filtered |
 //!
@@ -62,6 +63,7 @@ mod pill;
 mod reference;
 mod register;
 mod tape;
+mod tape_meter;
 mod terrain_view;
 mod timeline;
 pub mod window;
@@ -80,6 +82,10 @@ pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use reference::ReferencePanel;
 pub use register::Register;
 pub use tape::Tape;
+pub use tape_meter::{
+    ALTITUDE_LIMIT, Graduation, ModeSelect, RATE_LIMIT, TapeMeter, TapeReading,
+    altitude_graduation, rate_graduation,
+};
 pub use terrain_view::{Camera, FIELD_OF_VIEW, TerrainView, direction};
 pub use timeline::{Entry, Timeline};
 pub use window::CommanderWindow;

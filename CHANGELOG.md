@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Altitude and altitude-rate tapes (APS-62): the `TapeMeter` widget draws the ALT and ALT RATE
+  indicators as two tapes moving past a fixed index by a quarter of a cell, graduated finer as the
+  LM gets lower (feet, then nautical miles above 99,999 ft), altitude held at 400 nmi and rate
+  pinned at ±700 ft/s, with read-outs and an OFF flag. The MODE SEL switch picks the source: the
+  landing radar, the computer or the abort guidance (not simulated). The simplified computer drives
+  the meter as Luminary's R10 did (`Commands::altitude_meter`: altitude rate then altitude every
+  250 ms from descent ignition with MODE SEL at PGNCS, `Crew::mode_select_pgncs`). 18 µs at 30×20
+  cells.
 - FDAI attitude indicator (APS-61): the `Fdai` widget draws the attitude ball from the three IMU
   gimbal angles (the stable member seen along the roll axis, its horizon splitting a light and a
   dark half), the rate needles at 5°/s or 25°/s full scale as the RATE SCALE switch selects, the
