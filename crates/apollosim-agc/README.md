@@ -47,7 +47,8 @@ I/O types (`io`):
   - IMU gimbal angles and accelerometer (PIPA) pulses;
   - the landing radar with its data-good, antenna position and low-scale bits;
   - the crew's switches and click counters.
-- `Commands`: descent engine on/off, thrust, gimbal trim, RCS jets, landing radar position 2.
+- `Commands`: descent engine on/off, thrust, gimbal trim, RCS jets, landing radar position 2,
+  FDAI error needle drive.
 - Each field cites its Luminary099 channel and bit.
 
 Stand-in computer (`mock`):
@@ -96,6 +97,9 @@ Simplified Lunar Guidance Computer (`simplified`):
     commanded acceleration; the throttle holds the FTP until the needed thrust falls below
     5,985 lbf and returns to it above 6,615 lbf; V06N63 refreshed;
   - the autopilot also turns the window (+Z) about the thrust axis: up in the braking phase;
+  - the FDAI error needles (`DAPIDLER_PROGRAM` ALTDSPLY, NEEDLER): every other 100 ms cycle the
+    autopilot's errors, command minus present on P, Q and R, go to the needles in IMU error
+    counter counts (384 = 42 3/16°, limited to 384; full deflection 5 1/16°); zero at OFF;
   - at time to go −68 s the landing radar antenna is commanded to position 2, its data ignored
     until it gets there;
   - after V57, the altitude is updated from good landing radar range data below 50,000 ft with

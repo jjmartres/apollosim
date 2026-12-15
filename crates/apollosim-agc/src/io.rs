@@ -155,7 +155,23 @@ pub struct Commands {
     pub jets: Jets,
     /// LR POSITION 2 COMMAND (channel 12 bit 13): move the landing radar antenna to position 2.
     pub radar_position2: bool,
+    /// The FDAI attitude error needle drive: the IMU error counter contents on the P, Q and R
+    /// axes (yaw, pitch and roll needles), command minus present attitude, in counts of
+    /// [`NEEDLE_COUNT`], at most ±[`NEEDLE_LIMIT`] [SRC-01 `DAPIDLER_PROGRAM.agc` NEEDLER:
+    /// "AK = THETAC − THETA"; enable, channel 12 bit 6].
+    ///
+    /// Simplification: the LGC metered pulses into the CDU error counters (CDUXCMD…) for the
+    /// digital-to-analog converters; this is the counter content they built up.
+    pub needles: [i16; 3],
 }
+
+/// One IMU error counter count on the FDAI needles, in radians: 384 counts are 42 3/16°
+/// [SRC-01 `DAPIDLER_PROGRAM.agc` NEEDLER].
+pub const NEEDLE_COUNT: f64 = 42.1875 / 384.0 * std::f64::consts::PI / 180.0;
+/// The most the computer puts in the error counter: DACLIMIT, 384 counts [SRC-01].
+pub const NEEDLE_LIMIT: i16 = 384;
+/// Full needle deflection, 5 1/16°, in counts (46 counts pin the needles) [SRC-01 NEEDLER].
+pub const NEEDLE_FULL_SCALE: f64 = 5.0625 / 42.1875 * 384.0;
 
 /// The engine on/off command. On the hardware, ENGINE ON and ENGINE OFF are two bits; setting both
 /// is meaningless and cannot be expressed here.
@@ -269,6 +285,7 @@ mod tests {
         );
         assert_eq!(c.jets, Jets::NONE);
         assert!(!c.radar_position2);
+        assert_eq!(c.needles, [0; 3]);
     }
 
     #[test]

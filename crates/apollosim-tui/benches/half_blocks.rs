@@ -3,10 +3,11 @@
 //! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
 //! APS-52) at the P64 approach and low over West crater, and the commander's window around it
 //! (APS-53), with the Earth and the stars windows-up (APS-54), and with the LM's shadow and the
-//! blowing dust 15 m up (APS-55).
+//! blowing dust 15 m up (APS-55); and the FDAI (APS-61).
 
 use std::hint::black_box;
 
+use apollosim_agc::io::Cdu;
 use apollosim_sim::{
     math::{Quat, Vec3},
     moon::{LANDING_SITE_RADIUS, sun},
@@ -15,7 +16,7 @@ use apollosim_sim::{
 };
 use apollosim_tui::{
     theme::Theme,
-    widgets::{CommanderWindow, HalfBlocks, Pixels, TerrainView},
+    widgets::{CommanderWindow, Fdai, FdaiReading, HalfBlocks, Pixels, RateScale, TerrainView},
 };
 use criterion::{Criterion, criterion_group, criterion_main};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
@@ -130,5 +131,29 @@ fn commander_window(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, window, terrain, commander_window);
+/// The FDAI at 40×22 cells (APS-61), off level, with every needle deflected.
+fn fdai(c: &mut Criterion) {
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 40, 22);
+    let mut buf = Buffer::empty(area);
+    let mut pixels = Pixels::new();
+    let reading = FdaiReading {
+        cdu: Cdu {
+            outer: 0.3,
+            inner: 0.35,
+            middle: 0.25,
+        },
+        rates: [0.02, -0.03, 0.05],
+        needles: [20, -30, 40],
+        scale: RateScale::Fine,
+    };
+    c.bench_function("fdai_40x22", |b| {
+        b.iter(|| {
+            Fdai::new(&theme, reading).render(area, &mut buf, &mut pixels);
+            black_box(&buf);
+        });
+    });
+}
+
+criterion_group!(benches, window, terrain, commander_window, fdai);
 criterion_main!(benches);

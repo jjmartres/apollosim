@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- FDAI attitude indicator (APS-61): the `Fdai` widget draws the attitude ball from the three IMU
+  gimbal angles (the stable member seen along the roll axis, its horizon splitting a light and a
+  dark half), the rate needles at 5°/s or 25°/s full scale as the RATE SCALE switch selects, the
+  error needles at 5 1/16° full scale, both pinned beyond, and the roll, pitch and yaw read-outs.
+  The simplified computer drives the error needles as Luminary's NEEDLER did
+  (`Commands::needles`: the autopilot's errors in IMU error counter counts, refreshed every
+  200 ms, zero with the autopilot off). 0.3 ms at 40×22 cells.
+
 - Low-altitude effects (APS-55): the views cast the LM's shadow (`TerrainView::shadow`), from its
   outer shape (`apollosim_sim::shape`: two stages, four legs, four footpads, dimensions from the
   Grumman structures study guide), where the Sun puts it: downrange, 10.9° below the horizontal,

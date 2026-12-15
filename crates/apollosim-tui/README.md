@@ -23,6 +23,7 @@ in the four flavors:
 | `Pixels` | Raster a view draws into at 2×4 samples a cell, drawn as half-block pixels by a rounded 2×2 average; reused frame after frame without allocating |
 | `TerrainView` | The lunar surface seen from the LM into a `Pixels` raster: horizon dip from altitude, craters lit by the Sun, prefiltered by pixel footprint; with a sky, the Earth lit on the Sun's side and the stars when no ground is in view; near the ground, the LM's shadow and, below 100 ft, the blowing dust |
 | `CommanderWindow` | The commander's forward window: `TerrainView` through the window outline seen from the design eye, the cabin around it, the LPD scale (degrees below the body Z axis, as N64 shows), the designated site and, with a sky, the Earth and the stars through the window; the shadow and the dust passed through |
+| `Fdai` | The flight director attitude indicator into a `Pixels` raster: the ball from the IMU gimbal angles, error needles (full scale 5 1/16°) over it, rate needles (5 or 25°/s) on the scales around it, roll/pitch/yaw read-outs |
 | `Gauge` | Labelled bar with a percentage |
 | `Tape` | Scrolling scale with the current value highlighted |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
@@ -33,7 +34,8 @@ frame in release builds (APS-51). Measured on an Intel Core i7-8565U (1.8 GHz, 2
 1.44 ms (`HalfBlocks`) and 1.58 ms (`Pixels`, fill and draw). The lunar surface (`TerrainView`,
 APS-52) takes 2.05 ms at the P64 approach (2 km, pitched 45°) and 1.29 ms at 150 m; the
 commander's window around it (`CommanderWindow`, APS-53) 1.37 ms, 0.93 ms windows-up with the
-Earth and the stars (APS-54), 1.54 ms 15 m up with the shadow and the dust (APS-55).
+Earth and the stars (APS-54), 1.54 ms 15 m up with the shadow and the dust (APS-55). The FDAI (APS-61) takes 0.34 ms at 40×22
+cells.
 
 DSKY (`widgets`):
 - `Dsky` draws an `apollosim_agc::dsky::Display`:
