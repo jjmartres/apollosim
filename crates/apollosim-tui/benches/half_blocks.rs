@@ -3,8 +3,8 @@
 //! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
 //! APS-52) at the P64 approach and low over West crater, and the commander's window around it
 //! (APS-53), with the Earth and the stars windows-up (APS-54), and with the LM's shadow and the
-//! blowing dust 15 m up (APS-55); the FDAI (APS-61), the altitude tapes (APS-62) and the
-//! cross-pointer (APS-63).
+//! blowing dust 15 m up (APS-55); the FDAI (APS-61), the altitude tapes (APS-62), the
+//! cross-pointer (APS-63) and the propulsion panel (APS-64).
 
 use std::hint::black_box;
 
@@ -19,7 +19,8 @@ use apollosim_tui::{
     theme::Theme,
     widgets::{
         CommanderWindow, CrossPointer, CrossPointerReading, Fdai, FdaiReading, HalfBlocks,
-        ModeSelect, Pixels, PointerScale, RateScale, TapeMeter, TapeReading, TerrainView,
+        ModeSelect, Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor,
+        RateScale, TapeMeter, TapeReading, TerrainView,
     },
 };
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -198,6 +199,26 @@ fn cross_pointer(c: &mut Criterion) {
     });
 }
 
+/// The propulsion panel at 32×10 cells (APS-64).
+fn propulsion(c: &mut Criterion) {
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 32, 10);
+    let mut buf = Buffer::empty(area);
+    let reading = PropulsionReading {
+        quantities: Some([12.0, 12.5]),
+        monitor: QuantityMonitor::Des1,
+        thrust: [27.0, 26.5],
+        rcs: [71.0, 68.0],
+        des_qty: false,
+    };
+    c.bench_function("propulsion_32x10", |b| {
+        b.iter(|| {
+            PropulsionPanel::new(&theme, reading).render(area, &mut buf);
+            black_box(&buf);
+        });
+    });
+}
+
 criterion_group!(
     benches,
     window,
@@ -205,6 +226,7 @@ criterion_group!(
     commander_window,
     fdai,
     tape_meter,
-    cross_pointer
+    cross_pointer,
+    propulsion
 );
 criterion_main!(benches);

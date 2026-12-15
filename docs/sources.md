@@ -170,7 +170,10 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   operating envelope, panel layout and instrument scales: the FDAI's sources (p. 3-20), the RATE
   SCALE switch (p. 3-23, 25°/s or 5°/s) and the rate gyros' range (§2.2.4.6.4); the MODE SEL
   switch as the source of the ALT and ALT RATE indicators and the X-pointer, the X-POINTER SCALE
-  switch (HI MULT 200 ft/s with the X10 placard, LO MULT 20 ft/s) and the radar's Vya/Vza (§2.1).
+  switch (HI MULT 200 ft/s with the X10 placard, LO MULT 20 ft/s) and the radar's Vya/Vza (§2.1); the PQGS
+  FUEL and OXIDIZER QUANTITY indicators (from 95%), the PRPLNT QTY MON switch and the DES QTY
+  warning light (5.6%, no master alarm) (§2.3.3.2.1), the CMD and ENG THRUST scales, the RCS A and
+  B QUANTITY indicator (§2.4.3.3).
 - **Epics**: APS-10, APS-20, APS-40, APS-50, APS-60.
 
 #### SRC-11 · Apollo Operations Handbook, Lunar Module, LM 10 and Subsequent, Volume I (April 1971)
@@ -409,6 +412,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | Blowing-dust density, reach and streak motion; LM stage proportions | Exact obscuration and shadow outline near the ground | APS-50 | Onset (100 ft) and behaviour from SRC-08/SRC-06; opacity, reach, streaks and the stage split are placeholders |
 | Tape meter markings and scale changes (drawing of the instrument) | Graduations like the real tapes | APS-60 | A ladder of steps (10 ft to 10,000 ft, then 1 to 50 nmi; 1 to 100 ft/s) as placeholders |
 | AGS altitude and altitude rate | MODE SEL at AGS | APS-60 | Not simulated: the tapes and the X-pointer show OFF |
+| Caution and warning lights other than DES QTY, master alarm | A full caution and warning panel | APS-60 | Only DES QTY and the DSKY lights; the others wait for the systems they watch |
 | X-pointer face markings (drawing of the instrument) | A face like the real one | APS-60 | Plain square face, ticks every tenth of full scale, forward pointer across, lateral standing |
 | FDAI ball markings and needle layout (drawing of the instrument) | A ball that looks like the real one | APS-60 | Two tones and a 30° grid as placeholders; needles roll top, pitch right, yaw bottom after photographs |
 | Moon's physical libration (pad-loaded 504LM) | Sky directions to a few hundredths of a degree | APS-50 | Left out; the Sun, Earth and stars come from SRC-01 LSPOS and MOONMX |

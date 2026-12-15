@@ -16,6 +16,7 @@
 //! | [`CrossPointer`] | The X-pointer indicator: forward and lateral velocity, HI/LO MULT scales, MODE SEL source |
 //! | [`Fdai`] | The flight director attitude indicator: ball, rate and error needles, read-outs |
 //! | [`Gauge`] | Labelled bar with a percentage |
+//! | [`PropulsionPanel`] | DPS fuel/oxidizer of the selected tank set, thrust CMD/ENG, RCS A/B, DES QTY light; [`log_lines`] for the event log |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`TapeMeter`] | The ALT and ALT RATE indicators: moving tapes, MODE SEL source, read-outs |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
@@ -62,6 +63,7 @@ mod hints;
 mod light;
 mod panel;
 mod pill;
+mod propulsion;
 mod reference;
 mod register;
 mod tape;
@@ -82,6 +84,7 @@ pub use hints::{Hint, KeyHints};
 pub use light::StatusLight;
 pub use panel::Panel;
 pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
+pub use propulsion::{LogLine, PropulsionPanel, PropulsionReading, QuantityMonitor, log_lines};
 pub use reference::ReferencePanel;
 pub use register::Register;
 pub use tape::Tape;

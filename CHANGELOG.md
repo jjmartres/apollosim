@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Propulsion panel and event log (APS-64): the `PropulsionPanel` widget shows the FUEL and OXID
+  quantities of the descent tank set the PRPLNT QTY MON switch selects (DES 1, DES 2, blank at
+  OFF; from 95% down), the THRUST indicator's CMD and ENG scales, the RCS A and B quantities and
+  the DES QTY warning light (5.6% in any tank, no master alarm). The simulation's `events::EventLog`
+  records each program change, DSKY light on or off, descent engine start or stop, DES QTY and
+  lunar contact once, with its mission elapsed time (the last 256); `log_lines` turns it into
+  `Timeline` entries, the PROG alarm and DES QTY in the alarm tone. `rcs::quantity` gives each RCS
+  system's propellant in percent. 9 µs at 32×10 cells.
 - Cross-pointer horizontal velocity indicator (APS-63): the `CrossPointer` widget shows forward
   and lateral velocity on two crossed pointers at 20 ft/s (LO MULT) or 200 ft/s (HI MULT, X10
   placard) full scale, pinned beyond, with read-outs and an OFF flag; the MODE SEL switch picks the

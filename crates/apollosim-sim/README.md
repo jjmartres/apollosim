@@ -37,7 +37,11 @@ It holds:
 - **Reaction control system** (`rcs`): the sixteen jets in four quads, as numbered, named and wired
   to channels 5 and 6 by the flight software, 100 lbf each (down-firing jets lose 10.4 lbf to the
   descent stage), firing the computer's jet command for the whole step; systems A and B drain their
-  own propellant from the Apollo 11 load and expose their quantities for the gauges.
+  own propellant from the Apollo 11 load and expose their quantities for the gauges
+  (`rcs::quantity`, percent of each system's load).
+- **Event log** (`events`): one `Observation` per step (the program on the DSKY's PROG display, its
+  14 lights, the descent engine, the DES QTY light, lunar contact); `EventLog` records each change
+  once with its mission elapsed time and keeps the last 256 events.
 - **Attitude** (`attitude`): `RigidBody<M>` turns a model's torque into angular acceleration with
   Euler's equations; the inertia follows the mass through the flight software's own one-jet
   acceleration fits. `simulation::Lm` is the LM in flight: `RigidBody<Gravity<(Dps, Rcs)>>`.

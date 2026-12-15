@@ -1126,6 +1126,11 @@ timeline of events, so that I am aware of the vehicle state.
 - DPS fuel/oxidizer, throttle and RCS A/B gauges; DESCENT QTY low-level light.
 - Every significant event (program change, alarm, light) is logged with its MET.
 
+**Notes:** gauges, switch and DES QTY light from SRC-10 §2.3.3.2.1 and §2.4.3.3; the log watches what
+the crew sees (DSKY PROG display and lights) plus engine, DES QTY and contact. The PQGS
+uncertainty, the TTCA thrust bias and the RCS helium measurement are not modelled; the panel and
+the log reach the cockpit with APS-72.
+
 ### APS-65 · [Story] CAPCOM call-outs
 
 | Field | Value |
