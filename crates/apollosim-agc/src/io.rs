@@ -82,6 +82,10 @@ pub struct Crew {
     pub auto_throttle: bool,
     /// LM COMPUTER (NOT AGS) HAS CONTROL OF LM (channel 30 bit 10).
     pub lgc_in_control: bool,
+    /// DISPLAY INERTIAL DATA (channel 30 bit 6): the MODE SEL switch at PGNCS, the computer as the
+    /// source of the ALT and ALT RATE indicators [SRC-01 `LANDING_ANALOG_DISPLAYS.agc` DISINDAT:
+    /// "IS THE MODE SELECT SWITCH IN PGNCS?"; SRC-10 §2.1].
+    pub mode_select_pgncs: bool,
     /// The mode control switch (channel 31 bits 13 and 14).
     pub mode_control: ModeControl,
     /// Rate-of-descent switch clicks over the step: positive for DESCENT+ (slow the descent,
@@ -163,7 +167,31 @@ pub struct Commands {
     /// Simplification: the LGC metered pulses into the CDU error counters (CDUXCMD…) for the
     /// digital-to-analog converters; this is the counter content they built up.
     pub needles: [i16; 3],
+    /// The altitude meter drive (the ALTM register), when the landing analog displays are on
+    /// [SRC-01 `LANDING_ANALOG_DISPLAYS.agc` R10]: `None` before descent ignition or with the MODE
+    /// SEL switch away from PGNCS.
+    pub altitude_meter: Option<AltitudeMeter>,
 }
+
+/// What the computer last sent to the ALT and ALT RATE indicators. It sends one value at a time,
+/// every 250 ms, altitude rate then altitude; the indicators hold the other one [SRC-01
+/// `LANDING_ANALOG_DISPLAYS.agc` LANDISP].
+///
+/// Simplification: the hardware received pulses in the ALTM register and a channel 14 bit telling
+/// which indicator they were for; this is the value each indicator holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AltitudeMeter {
+    /// Altitude, in counts of [`ALTITUDE_COUNT`]; never negative.
+    pub altitude: u16,
+    /// Altitude rate, in counts of [`RATE_COUNT`], positive up.
+    pub rate: i16,
+}
+
+/// One altitude count on the meter, 2.345 ft, in metres [SRC-01
+/// `ASSEMBLY_AND_OPERATION_INFORMATION.agc`: "ALTITUDE ... WORD = 2.345 FEET"; `ARTOA`].
+pub const ALTITUDE_COUNT: f64 = 2.345 * 0.3048;
+/// One altitude-rate count on the meter, 0.5 ft/s, in m/s [SRC-01 `ARCONV`: "(.5FPS/BIT)"].
+pub const RATE_COUNT: f64 = 0.5 * 0.3048;
 
 /// One IMU error counter count on the FDAI needles, in radians: 384 counts are 42 3/16°
 /// [SRC-01 `DAPIDLER_PROGRAM.agc` NEEDLER].
@@ -286,6 +314,7 @@ mod tests {
         assert_eq!(c.jets, Jets::NONE);
         assert!(!c.radar_position2);
         assert_eq!(c.needles, [0; 3]);
+        assert_eq!(c.altitude_meter, None);
     }
 
     #[test]

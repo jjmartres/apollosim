@@ -8,6 +8,7 @@
 //! the braking phase from ignition to high gate, P64 the approach with landing point
 //! redesignation and P65 velocity nulling at low gate (APS-35), P66 the rate of descent on the
 //! crew's ROD switch and P68 the landing confirmation (APS-36).
+//! R10 ([`LandingDisplays`], APS-62) drives the altitude and altitude-rate indicators.
 //! [`Lgc::apollo11_alarms`] carries the landing programs' workload so that the Apollo 11 1202 alarm
 //! can be re-lived.
 
@@ -18,6 +19,7 @@ mod landing;
 mod navigation;
 mod nouns;
 mod pinball;
+mod r10;
 
 pub use burnbaby::{Burn, Stage, ULLAGE_JETS};
 pub use dap::{
@@ -35,6 +37,7 @@ pub use navigation::{
     CYCLE, DPS_EXHAUST_VELOCITY, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable,
     coast, lunar_gravity,
 };
+pub use r10::{LandingDisplays, PASS};
 
 use std::time::Duration;
 
@@ -96,6 +99,8 @@ pub struct Lgc {
     pub dap: Dap,
     /// The P63 burn, from V37E63E to the end of the landing programs.
     pub burn: Option<Burn>,
+    /// R10, the landing analog displays (altitude meter).
+    pub landing_displays: LandingDisplays,
     /// An ENGINE OFF to send at the next step (a burn called off).
     engine_off: bool,
     display: Display,
@@ -124,6 +129,7 @@ impl Lgc {
             navigation: Navigation::default(),
             dap: Dap::default(),
             burn: None,
+            landing_displays: LandingDisplays::default(),
             engine_off: false,
             display,
             pinball: pinball::Pinball::default(),
@@ -197,6 +203,10 @@ impl Agc for Lgc {
         if burn.ullage {
             jets = Jets(jets.0 | ULLAGE_JETS.0);
         }
+        let lit = self.burn.is_some_and(|b| b.lit.is_some());
+        let source = (lit && sensors.crew.mode_select_pgncs)
+            .then_some((self.guidance.altitude, self.guidance.altitude_rate));
+        let altitude_meter = self.landing_displays.step(dt, source, cycled);
         self.tick();
         self.run_executive(dt);
         Commands {
@@ -206,6 +216,7 @@ impl Agc for Lgc {
             jets,
             trim,
             needles: self.dap.needles(),
+            altitude_meter,
         }
     }
 

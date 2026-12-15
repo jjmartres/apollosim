@@ -1081,6 +1081,11 @@ so that I can follow the descent at a glance.
 - Tapes scroll smoothly; scales change with altitude; the source (radar or
   computed) is selectable, as with the real tape meter switch.
 
+**Notes:** the computer's output follows SRC-01 R10 (altitude rate then altitude every 250 ms,
+2.345 ft and 0.5 ft/s counts, from descent ignition with MODE SEL at PGNCS); the tape range comes
+from SRC-16 and the MODE SEL switch from SRC-10. The graduation ladder is a placeholder; AGS is not
+simulated. The instrument is not yet in the cockpit (APS-72).
+
 ### APS-63 · [Story] Cross-pointer horizontal velocity indicator
 
 | Field | Value |

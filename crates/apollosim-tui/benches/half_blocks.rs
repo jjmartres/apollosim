@@ -3,7 +3,7 @@
 //! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
 //! APS-52) at the P64 approach and low over West crater, and the commander's window around it
 //! (APS-53), with the Earth and the stars windows-up (APS-54), and with the LM's shadow and the
-//! blowing dust 15 m up (APS-55); and the FDAI (APS-61).
+//! blowing dust 15 m up (APS-55); the FDAI (APS-61) and the altitude tapes (APS-62).
 
 use std::hint::black_box;
 
@@ -16,7 +16,10 @@ use apollosim_sim::{
 };
 use apollosim_tui::{
     theme::Theme,
-    widgets::{CommanderWindow, Fdai, FdaiReading, HalfBlocks, Pixels, RateScale, TerrainView},
+    widgets::{
+        CommanderWindow, Fdai, FdaiReading, HalfBlocks, ModeSelect, Pixels, RateScale, TapeMeter,
+        TapeReading, TerrainView,
+    },
 };
 use criterion::{Criterion, criterion_group, criterion_main};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
@@ -155,5 +158,24 @@ fn fdai(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, window, terrain, commander_window, fdai);
+/// The altitude and altitude-rate tapes at 30×20 cells (APS-62), mid-descent.
+fn tape_meter(c: &mut Criterion) {
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 30, 20);
+    let mut buf = Buffer::empty(area);
+    let mut pixels = Pixels::new();
+    let reading = TapeReading {
+        altitude: Some(5_237.0),
+        rate: Some(-97.5),
+        source: ModeSelect::Pgncs,
+    };
+    c.bench_function("tape_meter_30x20", |b| {
+        b.iter(|| {
+            TapeMeter::new(&theme, reading).render(area, &mut buf, &mut pixels);
+            black_box(&buf);
+        });
+    });
+}
+
+criterion_group!(benches, window, terrain, commander_window, fdai, tape_meter);
 criterion_main!(benches);
