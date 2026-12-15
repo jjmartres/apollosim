@@ -755,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn the_altitude_meter_runs_from_ignition_with_mode_sel_at_pgncs() {
+    fn the_landing_displays_run_from_ignition_with_mode_sel_at_pgncs() {
         use crate::io::{ALTITUDE_COUNT, RATE_COUNT};
         let mut lgc = ready();
         keys(&mut lgc, "V37E63E");
@@ -764,13 +764,14 @@ mod tests {
         pgncs.crew.mode_select_pgncs = true;
         // Before ignition: nothing, switch or not.
         let c = lgc.step(STEP, &pgncs);
-        assert_eq!(c.altitude_meter, None);
+        assert_eq!((c.altitude_meter, c.cross_pointer), (None, None));
         until(&mut lgc, tig - Duration::from_secs(1));
         keys(&mut lgc, "P");
         until(&mut lgc, tig + Duration::from_secs(4));
         assert!(lgc.burn.unwrap().lit.is_some());
         // Lit, but the switch away from PGNCS.
-        assert_eq!(lgc.step(STEP, &Sensors::default()).altitude_meter, None);
+        let off = lgc.step(STEP, &Sensors::default());
+        assert_eq!((off.altitude_meter, off.cross_pointer), (None, None));
         // At PGNCS: the computed altitude and rate, within a count plus half a second of descent.
         let mut c = Commands::default();
         for _ in 0..30 {
@@ -781,6 +782,9 @@ mod tests {
         let slack = 1.0 + 0.5 * g.altitude_rate.abs() / ALTITUDE_COUNT;
         assert!((f64::from(meter.altitude) - g.altitude / ALTITUDE_COUNT).abs() <= slack);
         assert!((f64::from(meter.rate) - g.altitude_rate / RATE_COUNT).abs() <= 1.0);
+        // Braking at thousands of ft/s downrange: the forward pointer is at its limit.
+        let pointer = c.cross_pointer.unwrap();
+        assert_eq!(pointer.forward.abs(), crate::io::VELOCITY_LIMIT);
     }
 
     #[test]

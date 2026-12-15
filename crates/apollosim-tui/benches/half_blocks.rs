@@ -3,7 +3,8 @@
 //! ([`Pixels`]), with the same procedural image; then the lunar surface itself ([`TerrainView`],
 //! APS-52) at the P64 approach and low over West crater, and the commander's window around it
 //! (APS-53), with the Earth and the stars windows-up (APS-54), and with the LM's shadow and the
-//! blowing dust 15 m up (APS-55); the FDAI (APS-61) and the altitude tapes (APS-62).
+//! blowing dust 15 m up (APS-55); the FDAI (APS-61), the altitude tapes (APS-62) and the
+//! cross-pointer (APS-63).
 
 use std::hint::black_box;
 
@@ -17,8 +18,8 @@ use apollosim_sim::{
 use apollosim_tui::{
     theme::Theme,
     widgets::{
-        CommanderWindow, Fdai, FdaiReading, HalfBlocks, ModeSelect, Pixels, RateScale, TapeMeter,
-        TapeReading, TerrainView,
+        CommanderWindow, CrossPointer, CrossPointerReading, Fdai, FdaiReading, HalfBlocks,
+        ModeSelect, Pixels, PointerScale, RateScale, TapeMeter, TapeReading, TerrainView,
     },
 };
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -177,5 +178,33 @@ fn tape_meter(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, window, terrain, commander_window, fdai, tape_meter);
+/// The cross-pointer at 24×12 cells (APS-63), both pointers deflected.
+fn cross_pointer(c: &mut Criterion) {
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 24, 12);
+    let mut buf = Buffer::empty(area);
+    let mut pixels = Pixels::new();
+    let reading = CrossPointerReading {
+        forward: Some(7.5),
+        lateral: Some(-2.5),
+        source: ModeSelect::Pgncs,
+        scale: PointerScale::Lo,
+    };
+    c.bench_function("cross_pointer_24x12", |b| {
+        b.iter(|| {
+            CrossPointer::new(&theme, reading).render(area, &mut buf, &mut pixels);
+            black_box(&buf);
+        });
+    });
+}
+
+criterion_group!(
+    benches,
+    window,
+    terrain,
+    commander_window,
+    fdai,
+    tape_meter,
+    cross_pointer
+);
 criterion_main!(benches);

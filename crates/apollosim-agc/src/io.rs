@@ -171,7 +171,29 @@ pub struct Commands {
     /// [SRC-01 `LANDING_ANALOG_DISPLAYS.agc` R10]: `None` before descent ignition or with the MODE
     /// SEL switch away from PGNCS.
     pub altitude_meter: Option<AltitudeMeter>,
+    /// The X-pointer drive (the radar error counters in display inertial data mode), when the
+    /// landing analog displays are on [SRC-01 `LANDING_ANALOG_DISPLAYS.agc` R10; SRC-10 §2.1].
+    pub cross_pointer: Option<CrossPointerDrive>,
 }
+
+/// The forward and lateral velocities the computer sends to the X-pointer indicators every 250 ms
+/// [SRC-01 `LANDING_ANALOG_DISPLAYS.agc` LATFWDV, VMONITOR].
+///
+/// Simplification: the computer drove the radar error counters by increments (CDUTCMD, CDUSCMD)
+/// toward the velocities; this is the counter content they reach.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CrossPointerDrive {
+    /// Forward velocity (along the vehicle's Z axis, levelled), counts of [`VELOCITY_COUNT`],
+    /// within ±[`VELOCITY_LIMIT`].
+    pub forward: i16,
+    /// Lateral velocity (along the vehicle's Y axis, levelled), positive to the right; same units.
+    pub lateral: i16,
+}
+
+/// One X-pointer velocity count, 0.5571 ft/s, in m/s [SRC-01 `MAXVBITS`: "AT 0.5571 FPS/BIT"].
+pub const VELOCITY_COUNT: f64 = 0.5571 * 0.3048;
+/// The largest velocity the computer displays: 359 counts, 199.9989 ft/s [SRC-01 `MAXVBITS`].
+pub const VELOCITY_LIMIT: i16 = 359;
 
 /// What the computer last sent to the ALT and ALT RATE indicators. It sends one value at a time,
 /// every 250 ms, altitude rate then altitude; the indicators hold the other one [SRC-01
@@ -315,6 +337,7 @@ mod tests {
         assert!(!c.radar_position2);
         assert_eq!(c.needles, [0; 3]);
         assert_eq!(c.altitude_meter, None);
+        assert_eq!(c.cross_pointer, None);
     }
 
     #[test]

@@ -8,7 +8,8 @@
 //! the braking phase from ignition to high gate, P64 the approach with landing point
 //! redesignation and P65 velocity nulling at low gate (APS-35), P66 the rate of descent on the
 //! crew's ROD switch and P68 the landing confirmation (APS-36).
-//! R10 ([`LandingDisplays`], APS-62) drives the altitude and altitude-rate indicators.
+//! R10 ([`LandingDisplays`], APS-62, APS-63) drives the altitude and altitude-rate indicators and
+//! the X-pointer.
 //! [`Lgc::apollo11_alarms`] carries the landing programs' workload so that the Apollo 11 1202 alarm
 //! can be re-lived.
 
@@ -37,7 +38,7 @@ pub use navigation::{
     CYCLE, DPS_EXHAUST_VELOCITY, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable,
     coast, lunar_gravity,
 };
-pub use r10::{LandingDisplays, PASS};
+pub use r10::{LandingDisplays, Outputs, PASS, Source};
 
 use std::time::Duration;
 
@@ -204,9 +205,24 @@ impl Agc for Lgc {
             jets = Jets(jets.0 | ULLAGE_JETS.0);
         }
         let lit = self.burn.is_some_and(|b| b.lit.is_some());
-        let source = (lit && sensors.crew.mode_select_pgncs)
-            .then_some((self.guidance.altitude, self.guidance.altitude_rate));
-        let altitude_meter = self.landing_displays.step(dt, source, cycled);
+        let source = if lit && sensors.crew.mode_select_pgncs {
+            match (
+                self.navigation.state_vector(),
+                self.navigation.velocity_now(self.clock),
+            ) {
+                (Some(state), Some(velocity)) => Some(Source {
+                    altitude: self.guidance.altitude,
+                    rate: self.guidance.altitude_rate,
+                    position: state.position,
+                    velocity,
+                    outer: sensors.imu.cdu.outer,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let displays = self.landing_displays.step(dt, source, cycled);
         self.tick();
         self.run_executive(dt);
         Commands {
@@ -216,7 +232,8 @@ impl Agc for Lgc {
             jets,
             trim,
             needles: self.dap.needles(),
-            altitude_meter,
+            altitude_meter: displays.altitude_meter,
+            cross_pointer: displays.cross_pointer,
         }
     }
 

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cross-pointer horizontal velocity indicator (APS-63): the `CrossPointer` widget shows forward
+  and lateral velocity on two crossed pointers at 20 ft/s (LO MULT) or 200 ft/s (HI MULT, X10
+  placard) full scale, pinned beyond, with read-outs and an OFF flag; the MODE SEL switch picks the
+  landing radar (Vza, Vya), the computer or the abort guidance (not simulated). The simplified
+  computer drives it as Luminary's R10 did (`Commands::cross_pointer`: the horizontal velocity on
+  the cross-range and downrange axes turned by the outer gimbal angle, in 0.5571 ft/s counts
+  limited to 199.9989 ft/s, every 250 ms). 12 µs at 24×12 cells.
 - Altitude and altitude-rate tapes (APS-62): the `TapeMeter` widget draws the ALT and ALT RATE
   indicators as two tapes moving past a fixed index by a quarter of a cell, graduated finer as the
   LM gets lower (feet, then nautical miles above 99,999 ft), altitude held at 400 nmi and rate

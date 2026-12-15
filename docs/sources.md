@@ -43,7 +43,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   (`PLANETARY_INERTIAL_ORIENTATION.agc`, MOONMX), and from `CONTROLLED_CONSTANTS.agc` their 1969–1970
   constants, the 37 navigation stars, REMDIST and RSUBE; the FDAI error needles
   (`DAPIDLER_PROGRAM.agc`, ALTDSPLY and NEEDLER); the landing analog displays
-  (`LANDING_ANALOG_DISPLAYS.agc` R10, ARCONV, ARTOA, P63IGN).
+  (`LANDING_ANALOG_DISPLAYS.agc` R10, ARCONV, ARTOA, P63IGN) and the X-pointer drive (LATFWDV,
+  VMONITOR, MAXVBITS; `SERVICER.agc` UHYP/UHZP; `T4RUPT_PROGRAM.agc` GPMATRIX).
 - **Epics**: APS-20, APS-30, APS-50, APS-60, APS-70, APS-80.
 
 #### SRC-02 · Comanche055 source code (CM, Apollo 11)
@@ -168,7 +169,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: DPS throttle range and response, RCS thruster layout and thrust, landing radar
   operating envelope, panel layout and instrument scales: the FDAI's sources (p. 3-20), the RATE
   SCALE switch (p. 3-23, 25°/s or 5°/s) and the rate gyros' range (§2.2.4.6.4); the MODE SEL
-  switch as the source of the ALT and ALT RATE indicators (§2.1).
+  switch as the source of the ALT and ALT RATE indicators and the X-pointer, the X-POINTER SCALE
+  switch (HI MULT 200 ft/s with the X10 placard, LO MULT 20 ft/s) and the radar's Vya/Vza (§2.1).
 - **Epics**: APS-10, APS-20, APS-40, APS-50, APS-60.
 
 #### SRC-11 · Apollo Operations Handbook, Lunar Module, LM 10 and Subsequent, Volume I (April 1971)
@@ -406,7 +408,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | Descent engine nozzle exit below the gimbal pivot | Footpad and probe heights, hence the LUNAR CONTACT altitude | APS-40 | 1.5 m placeholder plus the 19 in skirt clearance of SRC-28 |
 | Blowing-dust density, reach and streak motion; LM stage proportions | Exact obscuration and shadow outline near the ground | APS-50 | Onset (100 ft) and behaviour from SRC-08/SRC-06; opacity, reach, streaks and the stage split are placeholders |
 | Tape meter markings and scale changes (drawing of the instrument) | Graduations like the real tapes | APS-60 | A ladder of steps (10 ft to 10,000 ft, then 1 to 50 nmi; 1 to 100 ft/s) as placeholders |
-| AGS altitude and altitude rate | MODE SEL at AGS | APS-60 | Not simulated: the tapes show OFF |
+| AGS altitude and altitude rate | MODE SEL at AGS | APS-60 | Not simulated: the tapes and the X-pointer show OFF |
+| X-pointer face markings (drawing of the instrument) | A face like the real one | APS-60 | Plain square face, ticks every tenth of full scale, forward pointer across, lateral standing |
 | FDAI ball markings and needle layout (drawing of the instrument) | A ball that looks like the real one | APS-60 | Two tones and a 30° grid as placeholders; needles roll top, pitch right, yaw bottom after photographs |
 | Moon's physical libration (pad-loaded 504LM) | Sky directions to a few hundredths of a degree | APS-50 | Left out; the Sun, Earth and stars come from SRC-01 LSPOS and MOONMX |
 | LPD reticle etching (graduation spacing, labels, the second reticle) | Exact LPD overlay | APS-50 | SRC-18 (two reticles 2.5 cm apart, 65° lower edge); window outline from SRC-29; 5° graduations a placeholder |

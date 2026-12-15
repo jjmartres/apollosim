@@ -1103,6 +1103,11 @@ lateral velocity, so that I can null drift before touchdown.
 
 - Forward and lateral velocities are shown with low and high scale ranges.
 
+**Notes:** the computer's output follows SRC-01 R10 (LATFWDV, VMONITOR: velocity on UHYP/UHZP turned
+by the outer gimbal angle, 0.5571 ft/s counts limited to 199.9989 ft/s); the scales and sources come
+from SRC-10. UHYP comes from the LM's own orbit (the software used the CSM's); the face is a
+placeholder. The instrument is not yet in the cockpit (APS-72).
+
 ### APS-64 · [Story] Propulsion, caution & warning and event log
 
 | Field | Value |
