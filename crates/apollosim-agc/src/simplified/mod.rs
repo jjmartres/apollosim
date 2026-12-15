@@ -205,6 +205,7 @@ impl Agc for Lgc {
             radar_position2: burn.position2,
             jets,
             trim,
+            needles: self.dap.needles(),
         }
     }
 

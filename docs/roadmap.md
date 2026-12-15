@@ -1058,6 +1058,11 @@ so that I can fly attitude precisely.
   error needles are displayed.
 - Numeric read-outs accompany the ball.
 
+**Notes:** the sources and scales come from SRC-10 (pp. 3-20, 3-23) and the error needle drive from
+SRC-01 (NEEDLER: full deflection 5 1/16°, refreshed every 200 ms); the rate gyros are taken as
+perfect. The ball's markings and the needle layout are placeholders. The instrument is not yet in
+the cockpit (APS-72).
+
 ### APS-62 · [Story] Altitude and altitude-rate tapes
 
 | Field | Value |

@@ -26,6 +26,9 @@
 //! same rate to bring the window (+Z) toward a commanded window vector (FINDCDUW), if any; at OFF
 //! nothing fires and the target follows the vehicle.
 //!
+//! Every other cycle the autopilot's errors go to the FDAI error needles, the next cycle showing
+//! what the last one computed [SRC-01 `DAPIDLER_PROGRAM.agc` ALTDSPLY, NEEDLER].
+//!
 //! Simplifications: the attitude, rate and offset acceleration of each axis come from a
 //! three-state filter on the gimbal-angle attitude that knows the commanded jet effect (the flight
 //! software's estimator is more elaborate); the switching law is a single curve (the flight
@@ -38,7 +41,9 @@ use std::f64::consts::{FRAC_PI_4, PI};
 use std::time::Duration;
 
 use super::navigation::Matrix;
-use crate::io::{Deflection, Jets, ModeControl, Sensors, Trim, TrimDrive};
+use crate::io::{
+    Deflection, Jets, ModeControl, NEEDLE_COUNT, NEEDLE_LIMIT, Sensors, Trim, TrimDrive,
+};
 use crate::trig::{atan2, cos, sin};
 
 /// The autopilot cycle [SRC-01 `P-AXIS_RCS_AUTOPILOT.agc`].
@@ -255,6 +260,12 @@ pub struct Dap {
     /// The rate change (P, Q, R) the jets fired this cycle give, and the angle they add by the
     /// next cycle.
     applied: [(f64, f64); 3],
+    /// Whether this cycle shows the needles (ALTDSPLY's display alternation, DSPLYALT).
+    display: bool,
+    /// The errors computed on the last cycle, waiting to be shown, counts.
+    pending: [i16; 3],
+    /// The FDAI error needle drive, counts.
+    needles: [i16; 3],
 }
 
 impl Default for Dap {
@@ -273,6 +284,9 @@ impl Default for Dap {
             trims: [0; 2],
             accdot: [0.0; 2],
             applied: [(0.0, 0.0); 3],
+            display: false,
+            pending: [0; 3],
+            needles: [0; 3],
         }
     }
 }
@@ -340,6 +354,12 @@ impl Dap {
         self.target
     }
 
+    /// The FDAI attitude error needle drive, P, Q and R error counter counts (command minus
+    /// present attitude); zero with the autopilot off.
+    pub fn needles(&self) -> [i16; 3] {
+        self.needles
+    }
+
     /// Whether the autopilot is running.
     pub fn engaged(&self) -> bool {
         self.engaged
@@ -361,6 +381,9 @@ impl Dap {
             self.target = *attitude;
             self.burns = [0; 3];
             self.trims = [0; 2];
+            self.needles = [0; 3];
+            self.pending = [0; 3];
+            self.display = false;
             return (Jets::NONE, TrimDrive::default());
         }
         if !self.engaged {
@@ -489,6 +512,14 @@ impl Dap {
         // The estimates: predict with the jets fired, the offsets and the target's motion, then
         // correct with the measured error.
         let measured = error(&self.target, attitude);
+        // The needles: every 100 ms ALTDSPLY alternates between computing the DAP's errors and
+        // showing them (NEEDLER), command minus present [SRC-01 `DAPIDLER_PROGRAM.agc`].
+        self.display = !self.display;
+        if self.display {
+            self.needles = self.pending;
+        } else {
+            self.pending = measured.map(needle_counts);
+        }
         for (k, axis) in self.axes.iter_mut().enumerate() {
             let (dw, dangle) = self.applied[k];
             axis.angle += (axis.rate - target_rate[k]) * t + 0.5 * axis.offset * t * t + dangle;
@@ -557,6 +588,13 @@ impl Dap {
             }
         }
     }
+}
+
+/// The error counter counts for an attitude error `present − command`, rad: rounded, limited
+/// to the counter's DACLIMIT.
+fn needle_counts(error: f64) -> i16 {
+    let limit = f64::from(NEEDLE_LIMIT);
+    (-error / NEEDLE_COUNT + 0.5).floor().clamp(-limit, limit) as i16
 }
 
 fn nearest(choices: &[f64], value: f64) -> f64 {
@@ -689,6 +727,74 @@ mod tests {
             let uv = JETS_PLUS_U.0 | JETS_MINUS_U.0 | JETS_PLUS_V.0 | JETS_MINUS_V.0;
             assert_eq!(all & !uv, 0);
         }
+    }
+
+    /// Steps `cycles` autopilot cycles, engaged at identity, with the vehicle at `attitude`;
+    /// the needles after each cycle.
+    fn needles_at(attitude: &Matrix, cycles: usize) -> Vec<[i16; 3]> {
+        let mut dap = Dap::default();
+        let s = sensors(ModeControl::AttitudeHold);
+        for _ in 0..STEPS_PER_CYCLE {
+            dap.step(&s, &IDENTITY, 15_000.0, 0.0);
+        }
+        (0..cycles)
+            .map(|_| {
+                for _ in 0..STEPS_PER_CYCLE {
+                    dap.step(&s, attitude, 15_000.0, 0.0);
+                }
+                dap.needles()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_needles_show_the_error_toward_the_target() {
+        // US2 scenario 1: pitched +2° (about Y, Q), the needle drive is 2° back toward the target.
+        let n = needles_at(&attitude(2.0 * DEG, 0.0, 0.0), 4);
+        let last = n[3];
+        let deg = f64::from(last[1]) * NEEDLE_COUNT / DEG;
+        assert!((deg + 2.0).abs() < 0.2, "{n:?}");
+        assert!(last[0].abs() <= 1 && last[2].abs() <= 1, "{n:?}");
+        // Yawed about X (P) and rolled about Z (R).
+        let p = needles_at(&attitude(0.0, 0.0, 2.0 * DEG), 4)[3];
+        assert!(
+            (f64::from(p[0]) * NEEDLE_COUNT / DEG + 2.0).abs() < 0.2,
+            "{p:?}"
+        );
+        let r = needles_at(&attitude(0.0, 2.0 * DEG, 0.0), 4)[3];
+        assert!(
+            (f64::from(r[2]) * NEEDLE_COUNT / DEG + 2.0).abs() < 0.2,
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn the_needles_refresh_every_other_cycle_and_are_limited() {
+        // The display alternates: errors computed on one cycle are shown on the next, so the
+        // needles change at most every 200 ms.
+        let n = needles_at(&attitude(2.0 * DEG, 0.0, 0.0), 6);
+        let changes: Vec<usize> = (1..n.len()).filter(|&i| n[i] != n[i - 1]).collect();
+        assert!(!changes.is_empty(), "{n:?}");
+        assert!(changes.iter().all(|i| i % 2 == changes[0] % 2), "{n:?}");
+        assert_ne!(n[5], [0; 3]);
+        // A large error is limited to the counter's 384 counts.
+        let big = needles_at(&attitude(60.0 * DEG, 0.0, 0.0), 4)[3];
+        assert_eq!(big[1], -NEEDLE_LIMIT, "{big:?}");
+    }
+
+    #[test]
+    fn the_needles_are_zero_with_the_autopilot_off() {
+        // US2 scenario 2.
+        let mut dap = Dap::default();
+        let tilted = attitude(0.3, 0.1, -0.2);
+        let hold = sensors(ModeControl::AttitudeHold);
+        dap.step(&hold, &IDENTITY, 15_000.0, 0.0);
+        for _ in 0..20 {
+            dap.step(&hold, &tilted, 15_000.0, 0.0);
+        }
+        assert_ne!(dap.needles(), [0; 3]);
+        dap.step(&sensors(ModeControl::Off), &tilted, 15_000.0, 0.0);
+        assert_eq!(dap.needles(), [0; 3]);
     }
 
     #[test]
