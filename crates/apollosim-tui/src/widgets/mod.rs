@@ -13,6 +13,7 @@
 //! | [`Pixels`] | Raster drawn as half-block pixels, 2×2 samples a pixel |
 //! | [`TerrainView`] | The lunar surface seen from the LM, into a [`Pixels`] raster |
 //! | [`CommanderWindow`] | The commander's forward window: terrain, cabin, LPD scale, site marker |
+//! | [`CrossPointer`] | The X-pointer indicator: forward and lateral velocity, HI/LO MULT scales, MODE SEL source |
 //! | [`Fdai`] | The flight director attitude indicator: ball, rate and error needles, read-outs |
 //! | [`Gauge`] | Labelled bar with a percentage |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
@@ -52,6 +53,7 @@
 //! ```
 
 pub mod canvas;
+mod cross_pointer;
 mod dsky;
 mod fdai;
 mod gauge;
@@ -69,6 +71,7 @@ mod timeline;
 pub mod window;
 
 pub use canvas::{HalfBlocks, Pixels};
+pub use cross_pointer::{CrossPointer, CrossPointerReading, PointerScale, pointer_deflection};
 pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};
 pub use fdai::{
     Fdai, FdaiReading, RateScale, error_deflection, rate_deflection, readouts, stable_to_body,

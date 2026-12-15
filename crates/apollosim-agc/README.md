@@ -48,7 +48,7 @@ I/O types (`io`):
   - the landing radar with its data-good, antenna position and low-scale bits;
   - the crew's switches and click counters.
 - `Commands`: descent engine on/off, thrust, gimbal trim, RCS jets, landing radar position 2,
-  FDAI error needle drive, altitude meter drive.
+  FDAI error needle drive, altitude meter drive, X-pointer drive.
 - Each field cites its Luminary099 channel and bit.
 
 Stand-in computer (`mock`):
@@ -103,7 +103,9 @@ Simplified Lunar Guidance Computer (`simplified`):
   - the landing analog displays (`LANDING_ANALOG_DISPLAYS.agc` R10): from descent ignition, with
     the MODE SEL switch at PGNCS, altitude rate (0.5 ft/s counts) then altitude (2.345 ft counts,
     extrapolated from the last navigation update, never negative) go to the altitude meter, one
-    every 250 ms;
+    every 250 ms; on every pass the X-pointer gets forward and lateral velocity: the velocity on
+    the cross-range and downrange axes (UHYP, UHZP) turned by the outer gimbal angle (GPMATRIX), in
+    0.5571 ft/s counts limited to 359;
   - at time to go −68 s the landing radar antenna is commanded to position 2, its data ignored
     until it gets there;
   - after V57, the altitude is updated from good landing radar range data below 50,000 ft with
