@@ -26,6 +26,7 @@
 //!   bit-identical on every platform.
 
 pub mod attitude;
+pub mod capcom;
 pub mod dps;
 pub mod dynamics;
 pub mod events;

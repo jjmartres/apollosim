@@ -41,7 +41,11 @@ It holds:
   (`rcs::quantity`, percent of each system's load).
 - **Event log** (`events`): one `Observation` per step (the program on the DSKY's PROG display, its
   14 lights, the descent engine, the DES QTY light, lunar contact); `EventLog` records each change
-  once with its mission elapsed time and keeps the last 256 events.
+  once with its mission elapsed time and keeps the last 256 events; `record` adds the CAPCOM
+  call-outs.
+- **CAPCOM** (`capcom`): Mission Control's call-outs triggered by the vehicle's state (alarms,
+  throttle down, burn time, P64, DES QTY, shutdown after contact) with the delays of the Apollo 11
+  transcript, each said once.
 - **Attitude** (`attitude`): `RigidBody<M>` turns a model's torque into angular acceleration with
   Euler's equations; the inertia follows the mass through the flight software's own one-jet
   acceleration fits. `simulation::Lm` is the LM in flight: `RigidBody<Gravity<(Dps, Rcs)>>`.

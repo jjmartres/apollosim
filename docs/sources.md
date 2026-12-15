@@ -118,7 +118,10 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Rights**: site terms — "Copyright © 1995-2025 by Eric M. Jones. All rights reserved." for the
   journal; the underlying NASA transcripts are U.S. government work.
 - **Usage**: the descent timeline (events and times), call-outs, crew technique, what the crew saw
-  (the LM's shadow from about 260 ft, the ground seen through the blowing dust).
+  (the LM's shadow from about 260 ft, the ground seen through the blowing dust); the CAPCOM
+  call-outs' words and delays (alarms 102:38:26 and 102:42:19, Go 102:38:53 and 102:42:25; Go for
+  landing 102:42:08; burn-time calls; the DES QTY light at 102:44:31 and the 94 s countdown to
+  Bingo, "60 seconds" 102:45:02, "30 seconds" 102:45:31; "We copy you down" 102:45:57).
 - **Epics**: APS-30, APS-50, APS-60, APS-70.
 
 #### SRC-07 · Apollo Flight Journal — Apollo 11
@@ -413,6 +416,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | Tape meter markings and scale changes (drawing of the instrument) | Graduations like the real tapes | APS-60 | A ladder of steps (10 ft to 10,000 ft, then 1 to 50 nmi; 1 to 100 ft/s) as placeholders |
 | AGS altitude and altitude rate | MODE SEL at AGS | APS-60 | Not simulated: the tapes and the X-pointer show OFF |
 | Caution and warning lights other than DES QTY, master alarm | A full caution and warning panel | APS-60 | Only DES QTY and the DSKY lights; the others wait for the systems they watch |
+| Flight controllers' decisions and the crew's transmissions | Call-outs that answer what the crew says | APS-60 | Fixed delays from the transcript; only 1201/1202 get a Go; the "Tranquility" reply follows the shutdown call-out |
 | X-pointer face markings (drawing of the instrument) | A face like the real one | APS-60 | Plain square face, ticks every tenth of full scale, forward pointer across, lateral standing |
 | FDAI ball markings and needle layout (drawing of the instrument) | A ball that looks like the real one | APS-60 | Two tones and a 30° grid as placeholders; needles roll top, pitch right, yaw bottom after photographs |
 | Moon's physical libration (pad-loaded 504LM) | Sky directions to a few hundredths of a degree | APS-50 | Left out; the Sun, Earth and stars come from SRC-01 LSPOS and MOONMX |

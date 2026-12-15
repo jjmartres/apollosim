@@ -12,6 +12,7 @@
 
 use apollosim_agc::dsky::Light;
 use apollosim_sim::{
+    capcom::Callout,
     dps::Propellant,
     events::{Event, EventKind},
 };
@@ -171,7 +172,8 @@ impl LogLine {
 
 /// The lines of `events`: alarms (the PROG light, DES QTY) in the alarm tone, the DSKY's other
 /// warning lights as cautions, its status lights as information, lights going off as routine,
-/// program changes and the engine as information, contact as good news.
+/// program changes and the engine as information, contact as good news; CAPCOM call-outs read
+/// "CAPCOM: …", the Go calls as good news, the fuel calls as cautions.
 pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine> {
     events
         .into_iter()
@@ -199,6 +201,18 @@ pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine
                 EventKind::Engine(false) => ("Descent engine off".to_owned(), Tone::Info),
                 EventKind::DescentQuantity => ("DES QTY low level".to_owned(), Tone::Alarm),
                 EventKind::Contact => ("Lunar contact".to_owned(), Tone::Good),
+                EventKind::Capcom(callout) => {
+                    let tone = match callout {
+                        Callout::GoOnThatAlarm
+                        | Callout::SameType(_)
+                        | Callout::GoForLanding
+                        | Callout::CopyYouDown
+                        | Callout::Tranquility => Tone::Good,
+                        Callout::Fuel(_) => Tone::Warn,
+                        Callout::ThrottleDown | Callout::LookingGreat(_) => Tone::Info,
+                    };
+                    (format!("CAPCOM: {}", callout.text()), tone)
+                }
             };
             LogLine {
                 time: e.met.to_string(),
@@ -361,6 +375,8 @@ mod tests {
         obs.lights[9] = false;
         obs.lights[12] = true;
         tick(&mut log, &obs, 2);
+        let met = log.events().last().unwrap().met;
+        log.record(met, EventKind::Capcom(Callout::GoOnThatAlarm));
         obs.des_qty = true;
         tick(&mut log, &obs, 4);
         obs.contact = true;
@@ -383,6 +399,7 @@ mod tests {
                 ("000:00:06", "PROG alarm", Tone::Alarm),
                 ("000:00:08", "PROG light off", Tone::Normal),
                 ("000:00:08", "ALT light on", Tone::Warn),
+                ("000:00:08", "CAPCOM: We're Go on that alarm.", Tone::Good),
                 ("000:00:12", "DES QTY low level", Tone::Alarm),
                 ("000:00:17", "Lunar contact", Tone::Good),
             ]
@@ -409,10 +426,39 @@ mod tests {
     }
 
     #[test]
+    fn log_lines_show_capcom_call_outs() {
+        let line = |callout| {
+            let l = log_lines(&[Event {
+                met: SimClock::default(),
+                kind: EventKind::Capcom(callout),
+            }]);
+            (l[0].text.clone(), l[0].tone)
+        };
+        assert_eq!(
+            line(Callout::GoOnThatAlarm),
+            ("CAPCOM: We're Go on that alarm.".to_owned(), Tone::Good)
+        );
+        assert_eq!(
+            line(Callout::Fuel(60)),
+            ("CAPCOM: 60 seconds.".to_owned(), Tone::Warn)
+        );
+        assert_eq!(line(Callout::ThrottleDown).1, Tone::Info);
+        for c in [
+            Callout::SameType(0o1201),
+            Callout::GoForLanding,
+            Callout::CopyYouDown,
+            Callout::Tranquility,
+        ] {
+            assert_eq!(line(c).1, Tone::Good);
+        }
+        assert_eq!(line(Callout::LookingGreat(8)).1, Tone::Info);
+    }
+
+    #[test]
     fn log_lines_snapshots_through_the_timeline() {
         let lines = log_lines(descent_log().events());
         let entries: Vec<Entry<'_>> = lines.iter().map(LogLine::entry).collect();
-        snapshot_flavors("event_log", 40, 13, |t, area, buf| {
+        snapshot_flavors("event_log", 46, 15, |t, area, buf| {
             Timeline::new(t, &entries).render(area, buf);
         });
     }
