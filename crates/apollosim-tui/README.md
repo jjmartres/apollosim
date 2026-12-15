@@ -26,6 +26,7 @@ in the four flavors:
 | `CrossPointer` | The X-pointer indicator into a `Pixels` raster: forward (up) and lateral (right) velocity pointers at 20 or 200 ft/s full scale (X10 placard), pinned beyond, MODE SEL source (landing radar, computer, AGS), read-outs, OFF flag |
 | `Fdai` | The flight director attitude indicator into a `Pixels` raster: the ball from the IMU gimbal angles, error needles (full scale 5 1/16°) over it, rate needles (5 or 25°/s) on the scales around it, roll/pitch/yaw read-outs |
 | `Gauge` | Labelled bar with a percentage |
+| `PropulsionPanel` | DPS FUEL and OXID of the tank set the PRPLNT QTY MON switch selects (blank at OFF), THRUST CMD and ENG, RCS A and B, DES QTY warning light; `log_lines` turns the simulation's event log into `Timeline` entries |
 | `Tape` | Scrolling scale with the current value highlighted |
 | `TapeMeter` | The ALT and ALT RATE indicators into a `Pixels` raster: tapes moving by a quarter of a cell, graduation step changing with the value, altitude to 400 nmi, rate pinned at ±700 ft/s, MODE SEL source (landing radar, computer, AGS), read-outs, OFF flag |
 | `Timeline` | Timestamped entries, coloured by `tone::Tone` |
@@ -38,7 +39,7 @@ APS-52) takes 2.05 ms at the P64 approach (2 km, pitched 45°) and 1.29 ms at 15
 commander's window around it (`CommanderWindow`, APS-53) 1.37 ms, 0.93 ms windows-up with the
 Earth and the stars (APS-54), 1.54 ms 15 m up with the shadow and the dust (APS-55). The FDAI (APS-61) takes 0.34 ms at 40×22
 cells, the altitude tapes (APS-62) 18 µs at 30×20, the
-cross-pointer (APS-63) 12 µs at 24×12.
+cross-pointer (APS-63) 12 µs at 24×12, the propulsion panel (APS-64) 9 µs at 32×10.
 
 DSKY (`widgets`):
 - `Dsky` draws an `apollosim_agc::dsky::Display`:

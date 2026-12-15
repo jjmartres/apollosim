@@ -200,6 +200,16 @@ pub const JETS: [Jet; 16] = {
     ]
 };
 
+/// What the A and B QUANTITY indicator shows for the propellant `masses` of systems A and B (kg):
+/// each system's fuel and oxidizer together, in percent of its load, held within 0–100% [SRC-10
+/// §2.4.3.3].
+///
+/// Simplification: the indicator measured it from the helium's pressure and temperature; this is
+/// the true quantity.
+pub fn quantity(masses: [f64; 2]) -> [f64; 2] {
+    masses.map(|m| (m / LOAD * 100.0).clamp(0.0, 100.0))
+}
+
 /// The reaction control system: which jets fire, and where the vehicle's masses sit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rcs {
@@ -297,6 +307,14 @@ impl Model for Rcs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quantity_is_the_percentage_of_each_load() {
+        assert_eq!(quantity(Rcs::loaded()), [100.0, 100.0]);
+        let q = quantity([LOAD / 2.0, 0.0]);
+        assert!((q[0] - 50.0).abs() < 1e-12 && q[1] == 0.0);
+        assert_eq!(quantity([-1.0, 2.0 * LOAD]), [0.0, 100.0]);
+    }
     use crate::{dynamics::rk4, math::Quat, time::STEP};
 
     fn firing(numbers: &[u8]) -> Rcs {

@@ -28,6 +28,7 @@
 pub mod attitude;
 pub mod dps;
 pub mod dynamics;
+pub mod events;
 pub mod imu;
 pub mod math;
 pub mod moon;
