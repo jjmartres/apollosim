@@ -59,6 +59,15 @@ are attached to each [GitHub release](https://github.com/jjmartres/apollosim/rel
 SHA-256 checksums. Extract the archive and run `apollosim` in a terminal: it opens the mission select
 screen (`apollosim dsky` for the DSKY sandbox, `apollosim --help` for options, `apollosim --version` for the version).
 
+Linux packages are attached too: `.deb` (Debian, Ubuntu) and `.rpm` (Fedora, openSUSE) for
+x86_64 and ARM64, for example `sudo apt install ./apollosim_<version>-1_amd64.deb`.
+
+With Homebrew (macOS, Linux), from the first stable release published to the tap:
+
+```sh
+brew install jjmartres/tap/apollosim
+```
+
 With Cargo, from the first release published on crates.io:
 
 ```sh

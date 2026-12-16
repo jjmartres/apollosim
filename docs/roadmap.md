@@ -1489,6 +1489,13 @@ package manager, so that updates are easy.
 - A Homebrew tap formula is updated automatically on release.
 - `.deb` and `.rpm` packages are attached to each release.
 
+**Notes:** cargo-deb and cargo-generate-rpm metadata in the application crate;
+`scripts/linux-packages.sh` packages the release archive's own binary (pre-releases become
+`0.1.0~rc.1`, which sorts first), the release job smoke-tests and attaches them. The formula
+(pre-built binaries for macOS and Linux, Intel and ARM) is rendered from the archives' `.sha256`
+files and pushed to `jjmartres/homebrew-tap` on stable tags, given `HOMEBREW_TAP_TOKEN`; the tap
+repository and the token are the maintainer's to create.
+
 ### APS-93 · [Story] Demo recordings
 
 | Field | Value |

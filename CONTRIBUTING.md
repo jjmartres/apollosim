@@ -314,6 +314,14 @@ Versions follow [Semantic Versioning](https://semver.org).
      Windows x86_64) and attaches each archive with its `.sha256` file;
    - smoke-tests every published archive on its own platform: download, checksum, extract,
      `apollosim --version` must print the tag's version;
+   - builds `.deb` and `.rpm` packages for Linux x86_64 and ARM64 from the archived binaries
+     (`scripts/linux-packages.sh`), installs or unpacks each and runs it, then attaches them
+     with their `.sha256` files;
+   - for a stable tag, renders the Homebrew formula from the archives' checksums
+     (`scripts/homebrew-formula.sh`, template `packaging/homebrew/apollosim.rb.in`) and pushes it
+     to `jjmartres/homebrew-tap` (`Formula/apollosim.rb`). This needs the tap repository and a
+     token that can push to it in the `HOMEBREW_TAP_TOKEN` secret; without it, the step is
+     skipped with a notice;
    - then publishes `apollosim-agc`, `apollosim-sim`, `apollosim-tui` and `apollosim` to
      crates.io, in that order (`cargo publish --workspace`; `apollosim-rope` has
      `publish = false` until it holds code). This needs a crates.io API token with the
