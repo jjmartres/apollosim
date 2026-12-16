@@ -299,6 +299,44 @@ pub const REFERENCE_FOOTER: [Hint<'static>; 3] = [
     },
 ];
 
+/// The mission select screen's own keys, listed first in the help (APS-71).
+pub const SELECT_ROWS: [(&str, &str); 2] = [
+    (
+        "↑↓ or k j",
+        "Choose a mission phase (on the mission select screen)",
+    ),
+    ("Enter", "Launch it (phases coming soon cannot be launched)"),
+];
+
+/// The footer of the mission select screen.
+pub const SELECT_FOOTER: [Hint<'static>; 5] = [
+    Hint {
+        key: "↑↓",
+        label: "select",
+        priority: 9,
+    },
+    Hint {
+        key: "⏎",
+        label: "launch",
+        priority: 9,
+    },
+    Hint {
+        key: "t",
+        label: "theme",
+        priority: 6,
+    },
+    Hint {
+        key: "?",
+        label: "help",
+        priority: 7,
+    },
+    Hint {
+        key: "q",
+        label: "quit",
+        priority: 8,
+    },
+];
+
 /// The action bound to `code` when `focus` has the focus, if any. A digit resolves to its DSKY
 /// key.
 pub fn action(code: KeyCode, focus: View) -> Option<Action> {
@@ -316,7 +354,10 @@ pub fn action(code: KeyCode, focus: View) -> Option<Action> {
 
 /// The bindings grouped by context, in order, for the help overlay.
 pub fn sections() -> Vec<Section<'static>> {
-    let mut sections: Vec<Section<'static>> = vec![];
+    let mut sections: Vec<Section<'static>> = vec![Section {
+        heading: "Mission select",
+        rows: SELECT_ROWS.to_vec(),
+    }];
     for b in BINDINGS {
         match sections.iter_mut().find(|s| s.heading == b.context) {
             Some(section) => section.rows.push((b.keys, b.text)),
@@ -453,16 +494,20 @@ mod tests {
     fn sections_group_by_context_in_order() {
         let s = sections();
         let headings: Vec<_> = s.iter().map(|s| s.heading).collect();
-        assert_eq!(headings, ["Mission", "DSKY", "View", "General"]);
+        assert_eq!(
+            headings,
+            ["Mission select", "Mission", "DSKY", "View", "General"]
+        );
+        assert_eq!(s[0].rows, SELECT_ROWS);
         assert_eq!(
             s.iter().map(|s| s.rows.len()).sum::<usize>(),
-            BINDINGS.len()
+            BINDINGS.len() + SELECT_ROWS.len()
         );
         for b in BINDINGS {
             let section = s.iter().find(|s| s.heading == b.context).unwrap();
             assert!(section.rows.contains(&(b.keys, b.text)));
         }
-        let dsky = &s[1];
+        let dsky = &s[2];
         assert!(
             dsky.rows
                 .iter()
@@ -473,7 +518,7 @@ mod tests {
     #[test]
     fn help_text_has_a_line_per_binding() {
         let text = help_text();
-        for heading in ["Mission:", "DSKY:", "View:", "General:"] {
+        for heading in ["Mission select:", "Mission:", "DSKY:", "View:", "General:"] {
             assert!(
                 text.contains(&format!("\n  {heading}\n")),
                 "{heading}\n{text}"
@@ -489,6 +534,10 @@ mod tests {
             );
         }
         assert!(text.starts_with("Keys:\n"));
+        assert!(
+            text.contains("    ↑↓ or k j    Choose a mission phase"),
+            "{text}"
+        );
     }
 
     #[test]

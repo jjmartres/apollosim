@@ -32,6 +32,7 @@ pub mod dynamics;
 pub mod events;
 pub mod imu;
 pub mod math;
+pub mod mission;
 pub mod moon;
 pub mod radar;
 pub mod rcs;

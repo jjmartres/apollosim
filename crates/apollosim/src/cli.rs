@@ -108,7 +108,7 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
             "--apollo11-alarms" if inline.is_none() && !options.apollo11_alarms => {
                 options.apollo11_alarms = true;
             }
-            "dsky" if options.screen == Screen::Cockpit => options.screen = Screen::Dsky,
+            "dsky" if options.screen == Screen::Missions => options.screen = Screen::Dsky,
             _ if is_flag(arg) => {
                 stray_flag.get_or_insert(arg);
             }
@@ -128,8 +128,9 @@ const FLAVORS: &str = "latte, frappe, macchiato or mocha";
 const USAGE_TEXT: &str = "\
 Usage: apollosim [dsky] [OPTIONS]
 
-Without a command, opens the simulator in the terminal (at least 120x36;
-160x48 for the full cockpit).
+Without a command, opens the mission select screen, then the cockpit of the
+phase launched, in the terminal (at least 120x36; 160x48 for the full
+cockpit).
 
 Commands:
   dsky                  Open a full-screen DSKY to practise verbs and nouns
@@ -235,7 +236,7 @@ mod tests {
                 theme: Some(Flavor::Latte),
                 nerd_font: Some(false),
                 colors: Some(ColorMode::Palette256),
-                screen: Screen::Cockpit,
+                screen: Screen::Missions,
                 apollo11_alarms: false,
             }
         );
@@ -416,7 +417,7 @@ mod tests {
         }
         let (_, _, _, options) = run_options(&["--theme", "latte"], Ok(()));
         let options = options.unwrap();
-        assert_eq!(options.screen, Screen::Cockpit);
+        assert_eq!(options.screen, Screen::Missions);
         assert_eq!(options.theme, Some(Flavor::Latte));
         let (_, _, _, options) = run_options(&["dsky", "--theme", "latte"], Ok(()));
         assert_eq!(options.unwrap().theme, Some(Flavor::Latte));
@@ -445,7 +446,7 @@ mod tests {
         let (_, _, _, options) = run_options(&[], Ok(()));
         assert!(!options.unwrap().apollo11_alarms);
         for (args, screen) in [
-            (&["--apollo11-alarms"][..], Screen::Cockpit),
+            (&["--apollo11-alarms"][..], Screen::Missions),
             (&["dsky", "--apollo11-alarms"], Screen::Dsky),
             (
                 &["--apollo11-alarms", "dsky", "--theme", "latte"],

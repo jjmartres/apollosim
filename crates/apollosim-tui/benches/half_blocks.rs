@@ -11,6 +11,7 @@ use std::hint::black_box;
 use apollosim_agc::io::Cdu;
 use apollosim_sim::{
     math::{Quat, Vec3},
+    mission::{FIRST, PHASES},
     moon::{LANDING_SITE_RADIUS, sun},
     sky::{TOUCHDOWN, sky, stars},
     terrain::Terrain,
@@ -18,9 +19,9 @@ use apollosim_sim::{
 use apollosim_tui::{
     theme::Theme,
     widgets::{
-        CommanderWindow, CrossPointer, CrossPointerReading, Fdai, FdaiReading, HalfBlocks,
-        ModeSelect, Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor,
-        RateScale, TapeMeter, TapeReading, TerrainView,
+        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, Fdai, FdaiReading,
+        HalfBlocks, MissionSelect, ModeSelect, Pixels, PointerScale, PropulsionPanel,
+        PropulsionReading, QuantityMonitor, RateScale, TapeMeter, TapeReading, TerrainView,
     },
 };
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -219,6 +220,26 @@ fn propulsion(c: &mut Criterion) {
     });
 }
 
+fn mission_select(c: &mut Criterion) {
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 160, 46);
+    let mut buf = Buffer::empty(area);
+    c.bench_function("mission_select_160x46", |b| {
+        b.iter(|| {
+            MissionSelect::new(&theme, &PHASES, FIRST).render(area, &mut buf);
+            black_box(&buf);
+        });
+    });
+    // What a frame costs once the art is painted.
+    let mut cache = ArtCache::default();
+    c.bench_function("mission_select_160x46_cached", |b| {
+        b.iter(|| {
+            MissionSelect::new(&theme, &PHASES, FIRST).render_cached(area, &mut buf, &mut cache);
+            black_box(&buf);
+        });
+    });
+}
+
 criterion_group!(
     benches,
     window,
@@ -227,6 +248,7 @@ criterion_group!(
     fdai,
     tape_meter,
     cross_pointer,
-    propulsion
+    propulsion,
+    mission_select
 );
 criterion_main!(benches);

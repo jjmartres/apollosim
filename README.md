@@ -54,8 +54,8 @@ The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — pres
 
 Pre-built binaries for Linux (x86_64, ARM64), macOS (Intel, Apple Silicon) and Windows (x86_64)
 are attached to each [GitHub release](https://github.com/jjmartres/apollosim/releases), with
-SHA-256 checksums. Extract the archive and run `apollosim` in a terminal (`apollosim dsky` for the
-DSKY sandbox, `apollosim --help` for options, `apollosim --version` for the version).
+SHA-256 checksums. Extract the archive and run `apollosim` in a terminal: it opens the mission select
+screen (`apollosim dsky` for the DSKY sandbox, `apollosim --help` for options, `apollosim --version` for the version).
 
 From source:
 
@@ -84,6 +84,10 @@ No state is shown by colour alone:
 - the clock state is written (RUNNING, PAUSED).
 
 ## Controls
+
+The simulator starts on the mission select screen: `↑`/`↓` (or `k`/`j`) choose a phase of
+Apollo 11 and `Enter` launches it. Only the powered descent can be flown so far; the other phases
+are marked "coming soon". In the cockpit:
 
 | Key | Action |
 | --- | --- |

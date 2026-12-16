@@ -5,19 +5,26 @@
 //! drive it with a `TestBackend`, a fake clock and scripted events, without sleeping. Only `main`
 //! touches the real terminal and the real clock.
 
-use std::{io, time::Duration};
+use std::{cell::RefCell, io, time::Duration};
 
 use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key},
     reference::Reference,
 };
-use apollosim_sim::{simulation::Simulation, time::TimeControl};
+use apollosim_sim::{
+    mission::{FIRST, PHASES},
+    simulation::Simulation,
+    time::TimeControl,
+};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
-    widgets::{Dsky, HelpOverlay, Hint, KeyHints, Panel, Pill, ReferencePanel, blink_on, key_at},
+    widgets::{
+        ArtCache, Dsky, HelpOverlay, Hint, KeyHints, MissionSelect, Panel, Pill, ReferencePanel,
+        blink_on, key_at,
+    },
 };
 
 use crate::keys::{self, Action};
@@ -90,9 +97,10 @@ where
         look,
         screen,
         view: match screen {
-            Screen::Cockpit => View::default(),
+            Screen::Missions | Screen::Cockpit => View::default(),
             Screen::Dsky => View::Dsky,
         },
+        chosen: FIRST,
         ..App::default()
     };
     let mut frames = 0;
@@ -102,8 +110,11 @@ where
         let t = now();
         for _ in 0..app.time.advance(t.saturating_sub(last)) {
             // The MET, the vehicle and the computer advance together; the commands drive nothing
-            // until the descent engine exists (APS-42).
-            app.sim.step(agc);
+            // until the descent engine exists (APS-42). Nothing flies on the mission select
+            // screen: the clock starts at launch.
+            if app.screen != Screen::Missions {
+                app.sim.step(agc);
+            }
         }
         last = t;
         app.elapsed = t;
@@ -156,8 +167,12 @@ struct App {
     sim: Simulation,
     time: TimeControl,
     look: Look,
-    /// The cockpit or the DSKY sandbox.
+    /// The mission select screen, the cockpit or the DSKY sandbox.
     screen: Screen,
+    /// The phase chosen on the mission select screen, an index in [`PHASES`].
+    chosen: usize,
+    /// The mission select art as last painted: it costs more than a frame.
+    art: RefCell<ArtCache>,
     /// The main view: shown in compact mode, focused in full mode; always the DSKY in the sandbox.
     view: View,
     /// Whether the help overlay is open.
@@ -205,6 +220,9 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode) -> Flow {
+        if self.screen == Screen::Missions {
+            return self.select_key(code);
+        }
         if !self.help && self.search.is_some() {
             self.search_key(code);
             return Flow::Continue;
@@ -227,6 +245,37 @@ impl App {
             Some(Action::View) => {}
             Some(Action::Dsky(key)) => return self.press(key),
             Some(Action::DskyDigit) | None => {}
+        }
+        Flow::Continue
+    }
+
+    /// A key on the mission select screen: arrows choose, Enter launches a phase that can be
+    /// flown; only theme, help and quit work besides, so that no key reaches the computer.
+    fn select_key(&mut self, code: KeyCode) -> Flow {
+        let last = PHASES.len() - 1;
+        match code {
+            KeyCode::Up | KeyCode::Char('k') if !self.help => {
+                self.chosen = self.chosen.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') if !self.help => {
+                self.chosen = (self.chosen + 1).min(last);
+            }
+            KeyCode::Enter if !self.help => {
+                if PHASES[self.chosen].flyable() {
+                    self.screen = Screen::Cockpit;
+                    self.view = View::default();
+                }
+            }
+            _ => match keys::action(code, self.view) {
+                Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
+                Some(Action::Quit) => return Flow::Quit,
+                Some(Action::Help) => self.help = !self.help,
+                Some(Action::Theme) => {
+                    self.look.flavor = self.look.flavor.next();
+                    return Flow::Themed;
+                }
+                _ => {}
+            },
         }
         Flow::Continue
     }
@@ -279,6 +328,7 @@ impl App {
         let dsky = match self.screen {
             Screen::Cockpit => layout::cockpit(self.area, self.view)?.dsky?,
             Screen::Dsky => layout::sandbox(self.area)?.dsky,
+            Screen::Missions => return None,
         };
         let inner = Panel::new(&Theme::default(), "").block().inner(dsky);
         key_at(inner, column, row)
@@ -300,10 +350,10 @@ fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
     let buf = frame.buffer_mut();
     buf.set_style(area, Style::new().bg(t.crust).fg(t.text));
-    if app.screen == Screen::Dsky {
-        sandbox(buf, &t, area, app);
-    } else {
-        cockpit(buf, &t, area, app);
+    match app.screen {
+        Screen::Missions => missions(buf, &t, area, app),
+        Screen::Dsky => sandbox(buf, &t, area, app),
+        Screen::Cockpit => cockpit(buf, &t, area, app),
     }
     if let Some(search) = &app.search {
         ReferencePanel::new(&t, &app.tables)
@@ -325,6 +375,47 @@ fn footer(app: &App) -> Vec<Hint<'static>> {
     } else {
         keys::footer(app.help, app.view)
     }
+}
+
+/// The mission select screen: header, the phases and briefing, and its keys; the too-small
+/// message below the cockpit's minimum.
+fn missions(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
+    if Mode::of(area.as_size()) == Mode::TooSmall {
+        TooSmall::new(t).render(area, buf);
+        return;
+    }
+    let [header, main, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let name = Pill::new(t, "APOLLOSIM")
+        .fg(t.crust)
+        .bg(t.mauve)
+        .outside(t.crust);
+    let x = header.x + 1;
+    let width = name.width();
+    name.render(Rect { x, ..header }.intersection(header), buf);
+    let stage = format!("mission select · v{}", env!("CARGO_PKG_VERSION"));
+    put(
+        buf,
+        header,
+        x + width + 1,
+        &stage,
+        Style::new().fg(t.subtext1),
+    );
+    let flavor = app.look.flavor.name();
+    let flavor_width = u16::try_from(flavor.chars().count()).unwrap_or(0);
+    let fx = header.right().saturating_sub(flavor_width + 1);
+    put(buf, header, fx, flavor, Style::new().fg(t.lavender));
+    MissionSelect::new(t, &PHASES, app.chosen).render_cached(main, buf, &mut app.art.borrow_mut());
+    let hints = if app.help {
+        keys::footer(true, app.view)
+    } else {
+        keys::SELECT_FOOTER.to_vec()
+    };
+    KeyHints::new(t, &hints).render(footer, buf);
 }
 
 /// The DSKY sandbox: one DSKY panel, centred, and the key hints (without the view switch, which
@@ -544,6 +635,16 @@ mod tests {
     use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use std::{cell::Cell, collections::VecDeque};
+
+    impl App {
+        /// The state the cockpit tests start from: the cockpit, not the mission select.
+        fn cockpit() -> App {
+            App {
+                screen: Screen::Cockpit,
+                ..App::default()
+            }
+        }
+    }
 
     /// One entry of a scripted session, at a given real time.
     enum Item {
@@ -1090,7 +1191,7 @@ mod tests {
     fn a_resize_changes_the_layout_on_the_next_frame() {
         let app = App {
             view: View::Dsky,
-            ..App::default()
+            ..App::cockpit()
         };
         let draw_at = |w, h| {
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -1215,7 +1316,7 @@ mod tests {
     fn every_binding_does_something() {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
-                let mut app = App::default();
+                let mut app = App::cockpit();
                 if binding.focus == keys::Focus::Dsky {
                     app.view = View::Dsky;
                 }
@@ -1254,7 +1355,7 @@ mod tests {
         }
         assert!(!content.contains("APS-20"));
         // PROG 00: the run shows lit digits that a blank display does not.
-        let blank = drawn(&App::default(), (160, 48));
+        let blank = drawn(&App::cockpit(), (160, 48));
         assert_ne!(
             terminal.backend().buffer(),
             blank.backend().buffer(),
@@ -1262,7 +1363,7 @@ mod tests {
         );
         let idle = App {
             dsky: MockAgc::p00().display,
-            ..App::default()
+            ..App::cockpit()
         };
         let idle = drawn(&idle, (160, 48));
         // Inside the DSKY panel, the run is exactly an idle display.
@@ -1282,7 +1383,7 @@ mod tests {
     fn flashing_verb_and_noun_blink_with_real_time() {
         let mut app = App {
             dsky: MockAgc::p00().display,
-            ..App::default()
+            ..App::cockpit()
         };
         app.dsky.verb = Pair::number(37).unwrap();
         app.dsky.noun = Pair::number(0).unwrap();
@@ -1516,7 +1617,7 @@ mod tests {
         let expected = drawn(
             &App {
                 dsky: agc.display,
-                ..App::default()
+                ..App::cockpit()
             },
             (160, 48),
         );
@@ -1695,6 +1796,160 @@ mod tests {
             ],
         );
         assert!(agc.keys.is_empty());
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Mission select (APS-71)
+    // -----------------------------------------------------------------------------------------
+
+    /// Runs `script` from the mission select screen at `size`: screen, stats, saved flavors and
+    /// the computer.
+    fn on_missions(
+        size: (u16, u16),
+        script: Vec<(Duration, Item)>,
+    ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>, MockAgc) {
+        let mut agc = fitted();
+        let (terminal, result, saved) =
+            drive(Screen::Missions, Look::default(), size, script, &mut agc);
+        (terminal, result, saved, agc)
+    }
+
+    /// The screen after keying `text` on the mission select screen at 160×48, without quitting.
+    fn missions_after(text: &str) -> Terminal<TestBackend> {
+        let mut script = typed(text, 0.0);
+        let (end, _) = script.pop().unwrap();
+        let last = script.last().map_or(end, |(at, _)| *at);
+        script.push((last + secs(0.1), Item::Stall(Duration::ZERO)));
+        on_missions((160, 48), script).0
+    }
+
+    /// The row of the phase list drawn highlighted: the one with the `▌` marker.
+    fn chosen_row(terminal: &Terminal<TestBackend>) -> String {
+        rows(terminal)
+            .into_iter()
+            .find(|r| r.contains("│ ▌ "))
+            .expect("a chosen phase")
+    }
+
+    #[test]
+    fn the_simulator_starts_on_the_mission_select_screen() {
+        let (terminal, stats, ..) = on_missions((160, 48), quit_at(0.5));
+        let content = screen(&terminal);
+        for part in [
+            "mission select · v",
+            "Earthrise",
+            "Mission phases",
+            "Powered descent — Sea of Tranquility",
+            "alarms 1201 · 1202",
+        ] {
+            assert!(content.contains(part), "{part}");
+        }
+        assert!(chosen_row(&terminal).contains("05  Powered descent"));
+        let footer = rows(&terminal).pop().unwrap();
+        assert_eq!(
+            footer.trim_end(),
+            " ↑↓ select   ⏎ launch   t theme   ? help   q quit"
+        );
+        // Nothing flies here.
+        assert_eq!(stats.unwrap().steps, 0);
+    }
+
+    #[test]
+    fn arrows_and_k_j_choose_without_wrapping() {
+        assert!(chosen_row(&missions_after("↓")).contains("06  Lunar surface"));
+        assert!(chosen_row(&missions_after("↓↑")).contains("05  Powered descent"));
+        assert!(chosen_row(&missions_after("jjk")).contains("06  Lunar surface"));
+        assert!(chosen_row(&missions_after("↑↑↑↑↑↑")).contains("01  Launch"));
+        assert!(chosen_row(&missions_after("jjjjjjjj")).contains("09  Transearth"));
+        let briefing = screen(&missions_after("↓"));
+        assert!(briefing.contains("Lunar surface — Tranquility Base"));
+        assert!(!briefing.contains("alarms 1201"));
+    }
+
+    #[test]
+    fn enter_launches_the_descent_into_the_cockpit_with_the_clock_at_zero() {
+        // Ten seconds on the screen, then Enter, then quit on the next frame.
+        let (terminal, stats, ..) = on_missions(
+            (160, 48),
+            vec![
+                (secs(10.0), press(KeyCode::Enter)),
+                (secs(10.01), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(stats.unwrap().steps <= 1, "the clock starts at launch");
+        let content = screen(&terminal);
+        assert!(content.contains("pre-flight · v"), "the cockpit");
+        assert!(content.contains("MET 000:00:00"));
+        assert!(!content.contains("Mission phases"));
+        // Then the clock runs.
+        let (_, stats, ..) = on_missions(
+            (160, 48),
+            vec![
+                (secs(10.0), press(KeyCode::Enter)),
+                (secs(11.0), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(stats.unwrap().steps >= 49);
+    }
+
+    #[test]
+    fn enter_on_a_phase_coming_soon_does_nothing() {
+        let after = missions_after("↓⏎");
+        assert!(screen(&after).contains("Mission phases"));
+        assert!(chosen_row(&after).contains("06  Lunar surface"));
+        assert_eq!(
+            after.backend().buffer(),
+            missions_after("↓").backend().buffer()
+        );
+    }
+
+    #[test]
+    fn on_the_select_screen_no_key_reaches_the_computer() {
+        let (_, stats, _, agc) = on_missions((160, 48), typed("v3n +-p/r\t", 1.5));
+        assert!(agc.keys.is_empty());
+        assert_eq!(stats.unwrap().steps, 0, "space does not start the clock");
+        // Clicks neither.
+        let (_, _, _, agc) = on_missions(
+            (160, 48),
+            vec![
+                (secs(0.1), click(120, 30)),
+                (secs(0.2), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(agc.keys.is_empty());
+        // The screen is the same as without those keys.
+        assert_eq!(
+            missions_after("v3n +-p/r\t").backend().buffer(),
+            missions_after("").backend().buffer()
+        );
+    }
+
+    #[test]
+    fn theme_help_and_quit_work_on_the_select_screen() {
+        let (_, _, saved, _) = on_missions((160, 48), typed("t", 0.5));
+        assert_eq!(saved, [Flavor::Mocha.next()]);
+        let help = missions_after("?");
+        let content = screen(&help);
+        assert!(content.contains("Mission select"));
+        assert!(content.contains("Choose a mission phase"));
+        // Under the help, the arrows and Enter do nothing.
+        let under = missions_after("?↓⏎?");
+        assert!(chosen_row(&under).contains("05  Powered descent"));
+        assert!(screen(&under).contains("Mission phases"));
+        // Esc closes the help first, then quits.
+        let (_, result, ..) = on_missions((160, 48), typed("?⎋", 0.5));
+        assert!(result.is_ok());
+        let (_, result, ..) = on_missions((160, 48), vec![(secs(0.1), press(KeyCode::Esc))]);
+        assert!(result.is_ok(), "Esc quits");
+    }
+
+    #[test]
+    fn the_select_screen_adapts_to_the_terminal() {
+        let (terminal, ..) = on_missions((120, 36), quit_at(0.2));
+        let content = screen(&terminal);
+        assert!(content.contains("Mission phases") && !content.contains("Earthrise"));
+        let (terminal, ..) = on_missions((119, 36), quit_at(0.2));
+        assert!(screen(&terminal).contains("Terminal too small"));
     }
 
     #[test]
