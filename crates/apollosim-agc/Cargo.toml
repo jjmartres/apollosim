@@ -13,6 +13,10 @@ categories = ["simulation"]
 
 [dependencies]
 
+[dev-dependencies]
+# The Luminary099 rope, to run the emulator on the flight software (path only: not published).
+apollosim-rope = { path = "../apollosim-rope" }
+
 [lints]
 workspace = true
 

@@ -1328,6 +1328,14 @@ implementation, so that the flight software executes faithfully.
 - All basic and extracode instructions, with memory-cycle-accurate timing.
 - Unit tests cover every instruction, including edge cases (−0, overflow).
 
+**Notes:** `apollosim-agc::emulator` follows the Virtual AGC assembly language manual (SRC-04):
+- A and Q are 16 bits; L is 15 (as corrected in the manual).
+- Like the hardware's B register, INDEX forms the next instruction ahead, and an interrupt may
+  come between them (it waits in BRUPT). yaAGC delays the interrupt instead.
+- DV follows the manual's ten worked examples; a divisor not larger than the dividend gives ±37777.
+- A smoke test checks that Luminary099 executes its GOJAM entry from the rope (SRC-30) and settles
+  into its idle loop.
+
 ### APS-83 · [Story] Memory banking, counters and interrupts
 
 | Field | Value |
