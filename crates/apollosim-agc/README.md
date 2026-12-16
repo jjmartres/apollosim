@@ -30,8 +30,13 @@ AGC emulator (`emulator`, APS-80, in progress):
   channels 15 (KEYRUPT1) and 32 (PRO).
 - `spacecraft::Spacecraft` (APS-86): the LM's sensors and effectors on the counters and
   channels, and the Apollo 11 rendezvous radar CDU jitter.
-- The rope is passed in as banks of words: this crate does not depend on `apollosim-rope`
-  except in its tests.
+- `luminary::Luminary` (APS-87): Luminary099 from `apollosim-rope`, started, its DAP data loaded
+  (V48), then LM-5's prelaunch erasable load (SRC-26, IMU compensation left out), the LM and CSM
+  state vectors, the landing REFSMMAT, mass, TLAND and clock written from a `Descent`. The
+  simulated Moon does not rotate: once P63 has set the landing site, it is put back on the
+  simulation's +X axis and the lunar rotation vector held at zero while a landing program runs.
+- DOWNRUPT comes every 20 ms (the telemetry's pace), and keys pressed together reach the program
+  0.15 s apart (APS-87).
 
 DSKY display model (`dsky`):
 - `Display` holds what the Apollo 11 LM DSKY shows:

@@ -8,6 +8,10 @@
 //! - **INDEX**: it adds to the word it fetches into B.
 //! - **Interrupts**: one is taken between two instructions, saving Z in ZRUPT and B in BRUPT;
 //!   RESUME puts them back.
+//! - **DOWNRUPT**: every 20 ms, when the telemetry has taken the two downlink words (channels
+//!   34 and 35), whether or not the program wrote them (APS-87). Deviation from [SRC-31], which
+//!   sends the next one 20 ms after both channels are written: the telemetry's pace is its own
+//!   [SRC-01 `FRESH_START_AND_RESTART.agc` STARTSUB: "NEXT 20MS DOWNRUPT"].
 //!
 //! Source: [SRC-04 assembly language manual, "Central registers", "Memory map", "Interrupt
 //! processing" and the notes on each instruction]. Where the manual is silent (a ±0 quotient,
@@ -179,6 +183,8 @@ pub struct Cpu {
     restart_light: bool,
     /// Words written to channel 10, the DSKY relays, not yet taken by the display.
     relay_words: VecDeque<u16>,
+    /// When the next DOWNRUPT is due, in memory cycles.
+    downrupt_at: u64,
 }
 
 /// The most relay words kept for the display; older ones are dropped.
@@ -238,6 +244,8 @@ impl Alarm {
 pub const NEWJOB: u16 = 0o67;
 /// Clock pulses (1.024 MHz) per memory cycle.
 const PULSES_PER_CYCLE: u64 = 12;
+/// The telemetry's pace, a pair of downlink words every 20 ms, in memory cycles.
+const DOWNRUPT_CYCLES: u64 = 1_707;
 /// Clock pulses per scaler count (1/3200 s).
 const SCALER_PULSES: u64 = 320;
 
@@ -299,6 +307,7 @@ impl Cpu {
             restarts: 0,
             restart_light: false,
             relay_words: VecDeque::new(),
+            downrupt_at: DOWNRUPT_CYCLES,
         };
         // Channels 30–33 are inverted (a 0 bit is a signal present): no signal, except the
         // stable member's temperature in its limits (channel 30 bit 15).
@@ -335,6 +344,10 @@ impl Cpu {
     pub fn step(&mut self) -> u32 {
         if let Some(alarm) = self.tick() {
             self.alarm(alarm);
+        }
+        if self.cycles >= self.downrupt_at {
+            self.downrupt_at += DOWNRUPT_CYCLES;
+            self.request(Interrupt::Downlink);
         }
         let cycles = if let Some((address, sequence)) = self.counts.pop_front() {
             self.unprogrammed(address, sequence);
@@ -1152,7 +1165,10 @@ impl Cpu {
             6 => self.a = combine(self, self.read_channel(channel), |a, b| a ^ b),
             _ => {
                 // EDRUPT: an interrupt taken now, to the interrupt requested if any, else to
-                // address 0 (as in Virtual AGC).
+                // address 0 (as in Virtual AGC). BRUPT keeps the EDRUPT word itself: resumed
+                // without its EXTEND, it is a TC to its own address, where Luminary puts the
+                // EXTEND (MAKERUPT), so the EDRUPT runs again after the interrupt it was taken
+                // for.
                 let vector = Interrupt::ALL
                     .into_iter()
                     .find(|interrupt| self.pending & interrupt.bit() != 0)
@@ -1162,7 +1178,7 @@ impl Cpu {
                     });
                 self.in_rupt = true;
                 self.erasable[0][usize::from(reg::ZRUPT)] = self.z;
-                self.erasable[0][usize::from(reg::BRUPT)] = 0o7000;
+                self.erasable[0][usize::from(reg::BRUPT)] = 0o7000 | channel;
                 self.z = vector;
                 self.fetch();
                 return 3;

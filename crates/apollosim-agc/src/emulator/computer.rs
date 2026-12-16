@@ -7,11 +7,13 @@
 //! - **Spacecraft**: sensors in and commands out through the counters and channels, as
 //!   [`super::spacecraft`] describes (APS-86).
 //! - **Keys**: a keycode goes to channel 15 with KEYRUPT1; PRO holds channel 32 bit 14 low
-//!   (pressed) for a quarter of a second.
+//!   (pressed) for a quarter of a second. Keys pressed together wait their turn, 0.15 s apart,
+//!   a brisk typist's pace: the program reads one keycode at a time (APS-87).
 //!
 //! Sources: [SRC-04 "Developer details", DSKY relay words]; the light wiring as in the Virtual
 //! AGC DSKY (yaDSKY2) and engine [SRC-31].
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use super::cpu::{Cpu, Fixed, Interrupt};
@@ -26,6 +28,8 @@ const KEYCODE: u16 = 0o15;
 const PRO: u16 = 0o20000;
 /// How long a PRO press holds the discrete, in memory cycles (0.25 s).
 const PRO_CYCLES: u64 = 21_333;
+/// The least time between two keys, 0.15 s, in memory cycles.
+const KEY_CYCLES: u64 = 12_800;
 /// The RSET keycode.
 const RSET: u8 = 0o22;
 
@@ -40,6 +44,10 @@ pub struct Computer {
     elapsed: u128,
     /// When the PRO press ends, in memory cycles.
     pro_until: Option<u64>,
+    /// Keys waiting their turn.
+    keys: VecDeque<Input>,
+    /// When the next key may go, in memory cycles.
+    next_key: u64,
     /// The LM's side of the wiring.
     pub(super) spacecraft: Spacecraft,
 }
@@ -54,6 +62,8 @@ impl Computer {
             rows: [0; 16],
             elapsed: 0,
             pro_until: None,
+            keys: VecDeque::new(),
+            next_key: 0,
             spacecraft: Spacecraft::default(),
         }
     }
@@ -96,8 +106,36 @@ impl Computer {
                 let channel = self.cpu.channel(0o32);
                 self.cpu.set_channel(0o32, channel | PRO);
             }
+            if !self.keys.is_empty() {
+                self.press();
+            }
         }
         self.refresh();
+    }
+
+    /// Presses the next waiting key, if its turn has come.
+    fn press(&mut self) {
+        if self.cpu.cycles() < self.next_key {
+            return;
+        }
+        let Some(input) = self.keys.pop_front() else {
+            return;
+        };
+        self.next_key = self.cpu.cycles() + KEY_CYCLES;
+        match input {
+            Input::Keycode(code) => {
+                if code == RSET {
+                    self.cpu.put_out_restart_light();
+                }
+                self.cpu.set_channel(KEYCODE, u16::from(code & 0o37));
+                self.cpu.request(Interrupt::Key1);
+            }
+            Input::Pro => {
+                let channel = self.cpu.channel(0o32);
+                self.cpu.set_channel(0o32, channel & !PRO);
+                self.pro_until = Some(self.cpu.cycles() + PRO_CYCLES);
+            }
+        }
     }
 
     /// Updates the display from the relay words and the light channels.
@@ -181,20 +219,8 @@ fn digit(bits: u16) -> Digit {
 
 impl Agc for Computer {
     fn key(&mut self, input: Input) {
-        match input {
-            Input::Keycode(code) => {
-                if code == RSET {
-                    self.cpu.put_out_restart_light();
-                }
-                self.cpu.set_channel(KEYCODE, u16::from(code & 0o37));
-                self.cpu.request(Interrupt::Key1);
-            }
-            Input::Pro => {
-                let channel = self.cpu.channel(0o32);
-                self.cpu.set_channel(0o32, channel & !PRO);
-                self.pro_until = Some(self.cpu.cycles() + PRO_CYCLES);
-            }
-        }
+        self.keys.push_back(input);
+        self.press();
     }
 
     fn display(&self) -> &Display {

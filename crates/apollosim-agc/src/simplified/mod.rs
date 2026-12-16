@@ -238,13 +238,16 @@ impl Agc for Lgc {
     }
 
     fn reference(&self) -> Reference {
-        Reference {
-            verbs: pinball::VERBS,
-            nouns: nouns::NOUNS,
-            programs: pinball::PROGRAMS,
-        }
+        REFERENCE
     }
 }
+
+/// The verbs, nouns and programs of this computer: Luminary099's, those it implements.
+pub(crate) const REFERENCE: Reference = Reference {
+    verbs: pinball::VERBS,
+    nouns: nouns::NOUNS,
+    programs: pinball::PROGRAMS,
+};
 
 #[cfg(test)]
 mod tests {

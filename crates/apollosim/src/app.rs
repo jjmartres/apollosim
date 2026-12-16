@@ -162,8 +162,8 @@ where
         app.elapsed = t;
         match &app.flight {
             Some(flight) => {
-                app.dsky = *flight.lgc.display();
-                app.tables = flight.lgc.reference();
+                app.dsky = *flight.display();
+                app.tables = flight.agc().reference();
             }
             None => {
                 app.dsky = *agc.display();
@@ -515,6 +515,9 @@ impl App {
             KeyCode::Char('a') if !self.help => self.options.alarms = !self.options.alarms,
             KeyCode::Char('b') if !self.help => self.options.boulders = !self.options.boulders,
             KeyCode::Char('f') if !self.help => self.options.fuel = self.options.fuel.next(),
+            KeyCode::Char('c') if !self.help => {
+                self.options.computer = self.options.computer.next()
+            }
             KeyCode::Char('l') if !self.help => self.resume_flight(),
             _ => match keys::action(code, self.view) {
                 Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
@@ -682,6 +685,7 @@ fn missions(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
         ("a", "alarms", if o.alarms { "on" } else { "off" }),
         ("b", "boulders", if o.boulders { "on" } else { "off" }),
         ("f", "fuel margin", o.fuel.name()),
+        ("c", "computer", o.computer.name()),
     ];
     if app.saved.is_some() {
         options.push(("l", "saved flight", &saved));
@@ -831,7 +835,7 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
                 .sky(sky(get), &catalogue)
                 .shadow()
                 .dust(actual, get);
-        if let Some(burn) = &flight.lgc.burn {
+        if let Some(burn) = flight.simplified().and_then(|lgc| lgc.burn.as_ref()) {
             let [x, y, z] = burn.landing.site;
             view = view.site(Vec3::new(x, y, z));
         }
@@ -922,8 +926,13 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     x += width + 1;
     let mut stage = match &app.flight {
         Some(flight) => format!(
-            "Apollo 11 · powered descent · P{:02}{}",
-            flight.lgc.program,
+            "Apollo 11 · powered descent · P{:02}{}{}",
+            flight.program(),
+            if flight.luminary().is_some() {
+                " · Luminary099"
+            } else {
+                ""
+            },
             if flight.is_replay() { " · REPLAY" } else { "" }
         ),
         None => format!("pre-flight · v{}", env!("CARGO_PKG_VERSION")),
@@ -1063,7 +1072,7 @@ mod tests {
     use apollosim_agc::io::Sensors;
     use apollosim_agc::mock::{MockAgc, Step};
     use apollosim_agc::simplified::Lgc;
-    use apollosim_sim::scenario::FuelMargin;
+    use apollosim_sim::scenario::{ComputerChoice, FuelMargin};
     use apollosim_sim::time::{MAX_CATCH_UP, STEP};
     use apollosim_tui::theme::Flavor;
     use crossterm::event::{KeyEvent, KeyModifiers};
@@ -2392,28 +2401,41 @@ mod tests {
     #[test]
     fn the_options_are_chosen_on_the_select_screen_and_flown() {
         let content = screen(&missions_after(""));
-        for part in ["a alarms off", "b boulders on", "f fuel margin Apollo 11"] {
+        for part in [
+            "a alarms off",
+            "b boulders on",
+            "f fuel margin Apollo 11",
+            "c computer simplified",
+        ] {
             assert!(content.contains(part), "{part}");
         }
-        let content = screen(&missions_after("abff"));
-        for part in ["a alarms on", "b boulders off", "f fuel margin very tight"] {
+        let content = screen(&missions_after("abffc"));
+        for part in [
+            "a alarms on",
+            "b boulders off",
+            "f fuel margin very tight",
+            "c computer Luminary099",
+        ] {
             assert!(content.contains(part), "{part}");
         }
         let mut app = App {
             chosen: FIRST,
             ..App::default()
         };
-        for c in ['a', 'b', 'f', 'f', 'f'] {
+        for c in ['a', 'b', 'f', 'f', 'f', 'c', 'c', 'c'] {
             app.select_key(KeyCode::Char(c));
         }
         app.select_key(KeyCode::Enter);
         let options = Options {
             alarms: true,
             boulders: false,
+            computer: ComputerChoice::Luminary099,
             ..Options::default()
         };
         assert_eq!(app.flight().options(), options);
         assert!(!app.flight().sim.terrain().has_boulders());
+        // Luminary099 flies it: the status line says so, the computer is up and idle in P63.
+        assert!(app.flight().luminary().is_some());
     }
 
     #[test]
@@ -2485,7 +2507,7 @@ mod tests {
                 app.flight.as_mut().unwrap().key(input);
             }
         }
-        assert_eq!(app.flight().lgc.display().verb.text(), "16");
+        assert_eq!(app.flight().display().verb.text(), "16");
     }
 
     #[test]
@@ -2540,7 +2562,7 @@ mod tests {
         let flight = app.flight.as_mut().unwrap();
         while !done(flight) {
             flight.step();
-            let d = *flight.lgc.display();
+            let d = *flight.display();
             if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
                 flight.key(Key::Pro.input());
             }
@@ -2656,7 +2678,7 @@ mod tests {
         });
         app.flight_file = Some(path.clone());
         app.type_key(KeyCode::Char('m'));
-        fly_until(&mut app, |f| f.lgc.program == 64);
+        fly_until(&mut app, |f| f.program() == 64);
         app.type_key(KeyCode::Char('w'));
         let get = app.flight().get();
         let notice = app.notice.clone().unwrap();

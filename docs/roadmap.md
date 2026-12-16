@@ -1478,6 +1478,35 @@ fly the full descent, so that I am flying with the real flight software.
 - P63 → P64 → P66 → P68 run from the original code, with a successful landing.
 - Program alarms 1201/1202 occur when cycle stealing is enabled.
 
+**Notes:** `c` on the mission select screen chooses the computer (`Options::computer`, saved
+with the flight); `apollosim-agc::emulator::Luminary` sets Luminary099 up for the descent:
+
+- Start: a cold start, RSET, then V48 (DAP data, no CSM docked).
+- LM-5's prelaunch erasable load (SRC-26), without the IMU compensation: the simulated IMU is
+  perfect.
+- Uplinks:
+  - the LM state vector from the simulation (just rectified), and a CSM 60 NM up, overhead;
+  - the landing REFSMMAT (identity: the stable member is the simulation frame, site on +X,
+    downrange on +Z);
+  - the mass, TLAND (PDI + 12:35) and the clock (TIME2/TIME1 at the ground elapsed time).
+- The simulated Moon does not rotate (APS-41): once GUIDINIT has run, LAND goes back on +X at
+  its radius and WM stays zero while P63–P68 run.
+
+Flown in `crates/apollosim-sim/tests/luminary099.rs`:
+
+- Nominal flight: P63 (N61, R60's V50N18, V99N62, N63), P64 (N64), P65, P66 (ATT HOLD, a ROD
+  click and the hand controller), then P68 (N43), to a nominal landing with no alarm and no
+  restart.
+- With the rendezvous radar's cycle stealing, V16N68 in P63 raises 1202 as on Apollo 11; the
+  computer recovers and flies on.
+
+Emulator fixes found on the way:
+
+- EDRUPT taken for a pending interrupt keeps its own word in BRUPT, so it runs again on RESUME;
+  this is Luminary's MAKERUPT, at the end of every DAP pass.
+- The throttle command stops at FMAXODD.
+- DOWNRUPT every 20 ms brings the load to about 80% in P63, near the flight's.
+
 ### APS-88 · [Story] Emulator debugging tools
 
 | Field | Value |

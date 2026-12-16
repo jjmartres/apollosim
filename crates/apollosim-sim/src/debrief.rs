@@ -177,7 +177,7 @@ pub fn score(outcome: Outcome, distance: f64, fuel: f64, speed: f64) -> u8 {
 mod tests {
     use super::*;
     use crate::scenario::{Options, START};
-    use apollosim_agc::{Agc, dsky::Key};
+    use apollosim_agc::dsky::Key;
 
     #[test]
     fn the_profile_is_in_time_order_and_falls() {
@@ -220,7 +220,7 @@ mod tests {
         assert!(flight.trace()[0].get == START.as_secs_f64());
         while flight.at_rest().is_none() {
             flight.step();
-            let display = *flight.lgc.display();
+            let display = *flight.display();
             if display.flashing && (display.verb.text() == "99" || display.noun.text() == "64") {
                 flight.key(Key::Pro.input());
             }

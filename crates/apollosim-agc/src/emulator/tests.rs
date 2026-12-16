@@ -1028,6 +1028,23 @@ fn edrupt_vectors_to_a_requested_interrupt() {
     assert_eq!(cpu.peek(reg::BRUPT), 0o7000);
 }
 
+#[test]
+fn edrupt_runs_again_after_the_interrupt_it_was_taken_for() {
+    // Luminary099's MAKERUPT: EXTEND at 7754, EDRUPT MAKERUPT (0o7754) after it. Here the
+    // EDRUPT is at 4001, T4 pending, and the T4 vector resumes at once.
+    let mut program = vec![EXTEND, 0o7754];
+    program.resize(0o20, 0);
+    program.push(RESUME);
+    let mut cpu = agc(&program, &[]);
+    cpu.request(Interrupt::T4);
+    run(&mut cpu, 2);
+    assert_eq!(cpu.z(), Interrupt::T4.vector() + 1);
+    assert_eq!(cpu.peek(reg::BRUPT), 0o7754, "the EDRUPT word");
+    // Resumed without its EXTEND, the EDRUPT word is TC MAKERUPT.
+    run(&mut cpu, 2);
+    assert_eq!(cpu.z(), 0o7755);
+}
+
 // ----- counters and timers -----
 
 /// A program that loops on INCR X; TCF 4000, neither alarming the TC trap.
@@ -1188,8 +1205,8 @@ fn the_rupt_lock_catches_an_endless_interrupt_and_no_interrupt() {
     let time = until_alarm(&mut cpu, 1.0).expect("rupt lock");
     assert!((0.14..=0.3).contains(&time), "{time} s");
     assert_eq!(cpu.channel(0o77), Alarm::RuptLock.bit());
-    // A program that never takes an interrupt.
-    let mut cpu = looping();
+    // A program that never takes an interrupt: INHINT, then the loop.
+    let mut cpu = agc(&[4, incr(X), tcf(0o4001)], &[]);
     until_alarm(&mut cpu, 1.0).expect("no interrupt");
     assert_eq!(cpu.channel(0o77), Alarm::RuptLock.bit());
 }
@@ -1200,6 +1217,8 @@ fn interrupted(newjob: bool) -> Cpu {
     let work = if newjob { ca(NEWJOB) } else { incr(X) };
     fixed[2][..4].copy_from_slice(&[ca(0o4100), ts(reg::TIME3), work, tcf(0o4002)]);
     fixed[2][0o14..0o17].copy_from_slice(&[ca(0o4100), ts(reg::TIME3), RESUME]);
+    // DOWNRUPT, every 20 ms, only resumes.
+    fixed[2][0o40] = RESUME;
     fixed[2][0o100] = 0o37777;
     Cpu::new(fixed)
 }
@@ -1243,4 +1262,22 @@ fn a_gojam_clears_the_outputs_and_keeps_where_it_was() {
     assert!(cpu.restart_light());
     run(&mut cpu, 3);
     assert!(!cpu.restart_light());
+}
+
+#[test]
+fn downrupt_comes_every_20_ms() {
+    // INHINT (the request stays pending), then a loop (CA A, not to trip the TC trap).
+    let mut cpu = agc(&[4, 0o30000, tcf(0o4001)], &[]);
+    let mut at = vec![];
+    while at.len() < 3 {
+        cpu.step();
+        if cpu.requested(Interrupt::Downlink) {
+            at.push(cpu.cycles());
+            cpu.restart();
+        }
+    }
+    // The first 20 ms after power on; a GOJAM does not stop the telemetry.
+    assert!((1_707..1_712).contains(&at[0]), "{at:?}");
+    assert!((1_700..1_712).contains(&(at[1] - at[0])), "{at:?}");
+    assert!((1_700..1_712).contains(&(at[2] - at[1])), "{at:?}");
 }

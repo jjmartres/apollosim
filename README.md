@@ -50,9 +50,10 @@ The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — pres
   reticle and its degree graduations, the lunar surface rendered in Unicode braille.
 - **Flight instruments** — FDAI attitude ball, altitude / altitude-rate tapes,
   fuel, thrust, mission event timer.
-- **Real flight software** — the long-term goal is to run the original
-  *Luminary099* (LM) and *Comanche055* (CM) programs on an AGC emulator, using the
-  source published in [jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11).
+- **Real flight software** — the powered descent can be flown with the original *Luminary099*
+  (LM) program running on an AGC emulator, built from the source published in
+  [jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11); *Comanche055* (CM) is the
+  long-term goal.
 - **Traceable to the record** — values, procedures and alarms come from primary sources (flight
   software, mission report, LM handbooks, Lunar Surface Journal), listed in
   [`docs/sources.md`](docs/sources.md).
@@ -111,8 +112,17 @@ No state is shown by colour alone:
 The simulator starts on the mission select screen: `↑`/`↓` (or `k`/`j`) choose a phase of
 Apollo 11 and `Enter` launches it. Only the powered descent can be flown so far; the other phases
 are marked "coming soon". Before launching it, `a` turns the Apollo 11 program alarms on or off,
-`b` the boulder fields around the site, and `f` cycles the fuel margin (Apollo 11's load, 300 lb
-or 600 lb less).
+`b` the boulder fields around the site, `f` cycles the fuel margin (Apollo 11's load, 300 lb
+or 600 lb less), and `c` chooses the computer: the simplified one, or *Luminary099*, the Apollo 11
+flight software itself, on the AGC emulator.
+
+With Luminary099 the computer asks what the real one asked. PRO the flashing V06N61 (landing
+site and time); at V50N25 R1 00014, ENTR skips the fine alignment (the platform is perfect); at
+V50N18, PRO lets the computer turn the LM to the ignition attitude, then ENTR accepts it; PRO the
+flashing V99 to ignite. P64 and P65 fly themselves; ATT HOLD and a rate-of-descent click start
+P66, where the hand controller holds the attitude. Once down, V37E68E selects P68. With the alarms
+on, the rendezvous radar steals the computer's time, as on Apollo 11: key V16N68 in P63 and the
+1202 alarms follow.
 
 The descent starts at GET 102:23:05, ten minutes before powered descent initiation, on the
 mission report's orbit, with LM-5's masses and the computer in P63. Answer PRO (`p`) when the

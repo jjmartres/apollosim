@@ -50,7 +50,9 @@ It holds:
   world ten minutes before PDI (GET 102:23:05) from SRC-08's PDI point, target and LM-5 masses,
   with the simplified computer in P63, the event log and CAPCOM; `Flight::step` advances them
   together; `rod` and `rhc` take the crew's clicks for one step. Options: the Apollo 11 alarms,
-  the boulder fields, the fuel margin (`FuelMargin`). A flight records its inputs by step
+  the boulder fields, the fuel margin (`FuelMargin`), the computer (`ComputerChoice`: the
+  simplified one or Luminary099 on the emulator, APS-87; `Flight::display`, `program`, `alarms`
+  read either). A flight records its inputs by step
   (`Recording`: options, seed, keys, control changes) and a one-second trace (`Sample`);
   `Flight::replaying` flies a recording again, to the bit. `Recording::to_text` and `from_text`
   write and read it as versioned text (a saved flight); `Flight::resume` flies it to its last

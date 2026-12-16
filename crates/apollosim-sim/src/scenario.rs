@@ -28,7 +28,8 @@ use std::time::Duration;
 
 use apollosim_agc::{
     Agc,
-    dsky::{Input, Key},
+    dsky::{Display, Input, Key},
+    emulator::{Descent, Luminary},
     io::{Clicks, Crew, Deflection, ModeControl},
     simplified::{Lgc, StateVector, coast},
     trig::{asin, cos, sin},
@@ -122,21 +123,90 @@ impl FuelMargin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// The Apollo 11 computer load: the descent workload and the rendezvous radar stealing its
-    /// time, so that a monitor verb overloads it (APS-32).
+    /// time, so that a monitor verb overloads it (APS-32); with Luminary099, the rendezvous
+    /// radar CDUs' cycle stealing (APS-86).
     pub alarms: bool,
     /// The boulder fields around the site and West crater.
     pub boulders: bool,
     /// The descent propellant.
     pub fuel: FuelMargin,
+    /// The computer that flies it.
+    pub computer: ComputerChoice,
 }
 
 impl Default for Options {
-    /// Apollo 11 as flown: the boulders and the full load; the alarms off.
+    /// Apollo 11 as flown: the boulders and the full load; the alarms off; the simplified
+    /// computer.
     fn default() -> Self {
         Options {
             alarms: false,
             boulders: true,
             fuel: FuelMargin::Apollo11,
+            computer: ComputerChoice::Simplified,
+        }
+    }
+}
+
+/// The computer that flies the descent (APS-87).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComputerChoice {
+    /// The simplified Lunar Guidance Computer (`apollosim_agc::simplified`).
+    #[default]
+    Simplified,
+    /// Luminary099, the Apollo 11 flight software, on the emulator (`apollosim_agc::emulator`).
+    Luminary099,
+}
+
+impl ComputerChoice {
+    /// Its name on the mission select screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            ComputerChoice::Simplified => "simplified",
+            ComputerChoice::Luminary099 => "Luminary099",
+        }
+    }
+
+    /// The other one.
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            ComputerChoice::Simplified => ComputerChoice::Luminary099,
+            ComputerChoice::Luminary099 => ComputerChoice::Simplified,
+        }
+    }
+
+    /// Its word in a saved flight.
+    fn word(self) -> &'static str {
+        match self {
+            ComputerChoice::Simplified => "simplified",
+            ComputerChoice::Luminary099 => "luminary099",
+        }
+    }
+}
+
+/// The landing time loaded into Luminary099 (TLAND): 12 min 35 s after PDI, Apollo 11's
+/// planned powered descent [SRC-08].
+pub const LANDING: Duration = Duration::from_secs(PDI.as_secs() + 755);
+
+/// The computer flying: the simplified one or Luminary099.
+#[derive(Clone, Debug)]
+enum Computer {
+    Simplified(Box<Lgc>),
+    Luminary(Box<Luminary>),
+}
+
+impl Computer {
+    fn agc(&self) -> &dyn Agc {
+        match self {
+            Computer::Simplified(lgc) => lgc.as_ref(),
+            Computer::Luminary(luminary) => luminary.as_ref(),
+        }
+    }
+
+    fn agc_mut(&mut self) -> &mut dyn Agc {
+        match self {
+            Computer::Simplified(lgc) => lgc.as_mut(),
+            Computer::Luminary(luminary) => luminary.as_mut(),
         }
     }
 }
@@ -232,8 +302,12 @@ impl Recording {
             FuelMargin::VeryTight => "very-tight",
         };
         let mut text = format!(
-            "{HEADER}\noptions alarms={} boulders={} fuel={fuel}\nseed {}\nsteps {}\n",
-            o.alarms, o.boulders, self.seed, self.steps
+            "{HEADER}\noptions alarms={} boulders={} fuel={fuel} computer={}\nseed {}\nsteps {}\n",
+            o.alarms,
+            o.boulders,
+            o.computer.word(),
+            self.seed,
+            self.steps
         );
         for (at, act) in &self.acts {
             let line = match act {
@@ -289,10 +363,18 @@ impl Recording {
             "very-tight" => FuelMargin::VeryTight,
             v => return Err(format!("line {n}: fuel={v}")),
         };
+        // Absent from flights saved before APS-87: the simplified computer.
+        let computer = match words.iter().find(|(k, _)| *k == "computer") {
+            None => ComputerChoice::Simplified,
+            Some((_, "simplified")) => ComputerChoice::Simplified,
+            Some((_, "luminary099")) => ComputerChoice::Luminary099,
+            Some((_, v)) => return Err(format!("line {n}: computer={v}")),
+        };
         let options = Options {
             alarms: flag("alarms")?,
             boulders: flag("boulders")?,
             fuel,
+            computer,
         };
         let (n, seed) = field("seed")?;
         let seed = number(&seed, n)?;
@@ -456,8 +538,8 @@ const SAMPLE_EVERY: u64 = 50;
 pub struct Flight {
     /// The simulated world; its clock reads the ground elapsed time.
     pub sim: Simulation<Lm>,
-    /// The simplified Lunar Guidance Computer.
-    pub lgc: Lgc,
+    /// The computer flying it.
+    computer: Computer,
     /// What happened, with CAPCOM's call-outs.
     pub events: EventLog,
     capcom: Capcom,
@@ -513,17 +595,35 @@ impl Flight {
             .inner_mut()
             .0
             .set_auto_trim(false);
-        let mut lgc = if options.alarms {
-            Lgc::apollo11_alarms()
-        } else {
-            Lgc::new()
+        let position = [start.position.x, start.position.y, start.position.z];
+        let velocity = [start.velocity.x, start.velocity.y, start.velocity.z];
+        let computer = match options.computer {
+            ComputerChoice::Simplified => {
+                let mut lgc = if options.alarms {
+                    Lgc::apollo11_alarms()
+                } else {
+                    Lgc::new()
+                };
+                lgc.navigation.set_mass(start.masses.total());
+                lgc.navigation.load(StateVector {
+                    position,
+                    velocity,
+                    epoch: Duration::ZERO,
+                });
+                Computer::Simplified(Box::new(lgc))
+            }
+            ComputerChoice::Luminary099 => {
+                let mut luminary = Luminary::apollo11(&Descent {
+                    position,
+                    velocity,
+                    get: START.as_secs_f64(),
+                    mass: start.masses.total(),
+                    landing: LANDING.as_secs_f64(),
+                });
+                luminary.set_radar_cdu_jitter(options.alarms);
+                Computer::Luminary(Box::new(luminary))
+            }
         };
-        lgc.navigation.set_mass(start.masses.total());
-        lgc.navigation.load(StateVector {
-            position: [start.position.x, start.position.y, start.position.z],
-            velocity: [start.velocity.x, start.velocity.y, start.velocity.z],
-            epoch: Duration::ZERO,
-        });
         // The descent configuration: the computer in control, attitude in AUTO, the engine
         // armed under the computer's throttle.
         *sim.crew_mut() = Crew {
@@ -536,7 +636,7 @@ impl Flight {
         let crew = *sim.crew();
         let mut flight = Flight {
             sim,
-            lgc,
+            computer,
             events: EventLog::new(),
             capcom: Capcom::new(),
             options,
@@ -561,7 +661,7 @@ impl Flight {
             Key::Digit(3),
             Key::Entr,
         ] {
-            flight.lgc.key(key.input());
+            flight.computer.agc_mut().key(key.input());
         }
         flight.observe();
         flight.sample();
@@ -599,6 +699,51 @@ impl Flight {
         self.sim.met()
     }
 
+    /// The computer flying, to read it.
+    pub fn agc(&self) -> &dyn Agc {
+        self.computer.agc()
+    }
+
+    /// What the DSKY shows.
+    pub fn display(&self) -> &Display {
+        self.computer.agc().display()
+    }
+
+    /// The program running, 0 if none.
+    pub fn program(&self) -> u8 {
+        match &self.computer {
+            Computer::Simplified(lgc) => lgc.program,
+            Computer::Luminary(luminary) => luminary
+                .program()
+                .and_then(|p| u8::try_from(p).ok())
+                .unwrap_or(0),
+        }
+    }
+
+    /// The last three program alarm codes, oldest first.
+    pub fn alarms(&self) -> [u16; 3] {
+        match &self.computer {
+            Computer::Simplified(lgc) => lgc.alarms,
+            Computer::Luminary(luminary) => luminary.alarms(),
+        }
+    }
+
+    /// The simplified computer, when it flies.
+    pub fn simplified(&self) -> Option<&Lgc> {
+        match &self.computer {
+            Computer::Simplified(lgc) => Some(lgc),
+            Computer::Luminary(_) => None,
+        }
+    }
+
+    /// Luminary099, when it flies.
+    pub fn luminary(&self) -> Option<&Luminary> {
+        match &self.computer {
+            Computer::Simplified(_) => None,
+            Computer::Luminary(luminary) => Some(luminary),
+        }
+    }
+
     /// A DSKY key, to the computer, recorded; ignored in a replay.
     pub fn key(&mut self, input: Input) {
         if self.script.is_none() {
@@ -611,7 +756,7 @@ impl Flight {
         self.recording
             .acts
             .push((self.recording.steps, Act::Key(input)));
-        self.lgc.key(input);
+        self.computer.agc_mut().key(input);
     }
 
     /// The crew's switches, read by the computer and the vehicle at each step.
@@ -658,7 +803,7 @@ impl Flight {
             self.recording.acts.push((n, Act::Crew(crew)));
             self.last_crew = crew;
         }
-        self.sim.step(&mut self.lgc);
+        self.sim.step(self.computer.agc_mut());
         self.recording.steps += 1;
         let crew = self.sim.crew_mut();
         crew.rod_clicks = 0;
@@ -689,7 +834,7 @@ impl Flight {
     fn observe(&mut self) {
         let dps = &self.sim.model().inner().inner().0;
         let observation = Observation::new(
-            self.lgc.display(),
+            self.computer.agc().display(),
             dps.is_on(),
             dps.low_level(),
             self.sim.touchdown().lunar_contact(),
@@ -698,7 +843,7 @@ impl Flight {
         self.events.observe(met, &observation);
         let situation = Situation {
             observation,
-            alarm: latest_alarm(self.lgc.alarms),
+            alarm: latest_alarm(self.alarms()),
             thrust: self.sim.commands().thrust,
         };
         for callout in self.capcom.step(met, &situation) {
@@ -814,8 +959,8 @@ mod tests {
     fn the_flight_starts_at_102_23_05_in_p63() {
         let flight = Flight::apollo11(Options::default());
         assert_eq!(flight.get().to_string(), "102:23:05");
-        assert_eq!(flight.lgc.program, 63);
-        assert_eq!(flight.lgc.display().prog.text(), "63");
+        assert_eq!(flight.program(), 63);
+        assert_eq!(flight.display().prog.text(), "63");
         assert_eq!(flight.options(), Options::default());
         assert!(flight.sim.terrain().has_boulders());
         let smooth = Flight::apollo11(Options {
@@ -832,7 +977,7 @@ mod tests {
     fn fly(flight: &mut Flight) -> (f64, Duration) {
         loop {
             flight.step();
-            let d = *flight.lgc.display();
+            let d = *flight.display();
             if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
                 flight.key(Key::Pro.input());
             }
@@ -842,7 +987,7 @@ mod tests {
             assert!(
                 flight.get().elapsed() < PDI + Duration::from_secs(1_000),
                 "no landing: P{}",
-                flight.lgc.program
+                flight.program()
             );
         }
         let s = flight.sim.state();
@@ -893,6 +1038,7 @@ mod tests {
             alarms: true,
             boulders: false,
             fuel: FuelMargin::VeryTight,
+            ..Options::default()
         };
         let mut flight = Flight::apollo11(options);
         let (distance, _) = fly(&mut flight);
@@ -917,7 +1063,7 @@ mod tests {
             // Through ignition, then V16N68 as Aldrin keyed it.
             while flight.get().elapsed() < PDI + Duration::from_secs(60) {
                 flight.step();
-                let d = *flight.lgc.display();
+                let d = *flight.display();
                 if d.flashing && d.verb.text() == "99" {
                     flight.key(Key::Pro.input());
                 }
@@ -937,7 +1083,7 @@ mod tests {
             for _ in 0..3_000 {
                 flight.step();
             }
-            let alarm = latest_alarm(flight.lgc.alarms);
+            let alarm = latest_alarm(flight.alarms());
             if alarms {
                 assert!(matches!(alarm, Some(0o1201 | 0o1202)), "{alarm:?}");
                 let kinds: Vec<_> = flight.events.events().map(|e| e.kind).collect();
@@ -955,15 +1101,19 @@ mod tests {
     fn until(flight: &mut Flight, done: impl Fn(&Flight) -> bool) {
         while !done(flight) {
             flight.step();
-            let d = *flight.lgc.display();
+            let d = *flight.display();
             if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
                 flight.key(Key::Pro.input());
             }
             assert!(
                 flight.get().elapsed() < PDI + Duration::from_secs(1_000),
                 "P{} {:?}",
-                flight.lgc.program,
-                flight.lgc.burn.map(|b| (b.redesignation, b.vdgvert))
+                flight.program(),
+                flight
+                    .simplified()
+                    .unwrap()
+                    .burn
+                    .map(|b| (b.redesignation, b.vdgvert))
             );
         }
     }
@@ -972,9 +1122,14 @@ mod tests {
     fn the_crew_redesignates_then_flies_p66() {
         let mut flight = Flight::apollo11(Options::default());
         // P64, the crew's PRO answered: redesignation permitted.
-        until(&mut flight, |f| f.lgc.burn.is_some_and(|b| b.redesignation));
-        assert_eq!(flight.lgc.program, 64);
-        let site = |f: &Flight| f.lgc.burn.unwrap().landing.site;
+        until(&mut flight, |f| {
+            f.simplified()
+                .unwrap()
+                .burn
+                .is_some_and(|b| b.redesignation)
+        });
+        assert_eq!(flight.program(), 64);
+        let site = |f: &Flight| f.simplified().unwrap().burn.unwrap().landing.site;
         let before = site(&flight);
         // Five clicks to the right, one per step, then the next guidance passes.
         for _ in 0..5 {
@@ -990,12 +1145,12 @@ mod tests {
         let after = site(&flight);
         assert!(after[1] > before[1] + 50.0, "{before:?} {after:?}");
         // P65, then ATT HOLD and a DESCENT- click: P66.
-        until(&mut flight, |f| f.lgc.program == 65);
+        until(&mut flight, |f| f.program() == 65);
         flight.crew_mut().mode_control = ModeControl::AttitudeHold;
         flight.rod(-1);
-        until(&mut flight, |f| f.lgc.program == 66);
+        until(&mut flight, |f| f.program() == 66);
         flight.step();
-        let vd = |f: &Flight| f.lgc.burn.unwrap().vdgvert;
+        let vd = |f: &Flight| f.simplified().unwrap().burn.unwrap().vdgvert;
         let v0 = vd(&flight);
         flight.rod(1);
         // Taken at the next guidance pass.
@@ -1009,22 +1164,22 @@ mod tests {
     /// ROD clicks in P65; `steps` steps in all.
     fn piloted(flight: &mut Flight, steps: u64) {
         for i in 0..steps {
-            let d = *flight.lgc.display();
+            let d = *flight.display();
             if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
                 flight.key(Key::Pro.input());
             }
-            let burn = flight.lgc.burn;
-            if flight.lgc.program == 64 && burn.is_some_and(|b| b.redesignation) && i % 100 == 0 {
+            let burn = flight.simplified().unwrap().burn;
+            if flight.program() == 64 && burn.is_some_and(|b| b.redesignation) && i % 100 == 0 {
                 flight.rhc(Clicks {
                     roll: 1,
                     ..Clicks::default()
                 });
             }
-            if flight.lgc.program == 65 {
+            if flight.program() == 65 {
                 flight.crew_mut().mode_control = ModeControl::AttitudeHold;
                 flight.rod(-1);
             }
-            if flight.lgc.program == 66 && i % 250 == 0 {
+            if flight.program() == 66 && i % 250 == 0 {
                 flight.rod(1);
             }
             flight.step();
@@ -1082,7 +1237,7 @@ mod tests {
             replay.step();
         }
         assert_eq!(bits(&replay), bits(&flight));
-        assert_eq!(replay.lgc.display(), flight.lgc.display());
+        assert_eq!(replay.display(), flight.display());
         assert_eq!(replay.trace(), flight.trace());
         assert_eq!(
             replay.recording(),
@@ -1118,6 +1273,7 @@ mod tests {
                 alarms: true,
                 boulders: false,
                 fuel: FuelMargin::VeryTight,
+                computer: ComputerChoice::Luminary099,
             },
             seed: u64::MAX,
             steps: 900,
@@ -1131,7 +1287,8 @@ mod tests {
         let text = recording.to_text();
         assert!(
             text.starts_with(
-                "apollosim-flight 1\noptions alarms=true boulders=false fuel=very-tight\n"
+                "apollosim-flight 1\noptions alarms=true boulders=false fuel=very-tight \
+                 computer=luminary099\n"
             ),
             "{text}"
         );
@@ -1154,7 +1311,11 @@ mod tests {
     #[test]
     fn a_bad_saved_flight_says_why() {
         let good = "apollosim-flight 1\noptions alarms=false boulders=true fuel=apollo11\nseed 7\nsteps 10\n";
-        assert!(Recording::from_text(good).is_ok());
+        // Saved before APS-87, without the computer: the simplified one.
+        let old = Recording::from_text(good).unwrap();
+        assert_eq!(old.options.computer, ComputerChoice::Simplified);
+        let simplified = good.replace("apollo11\n", "apollo11 computer=simplified\n");
+        assert_eq!(Recording::from_text(&simplified), Ok(old));
         let crew = "crew 5 abort=0 abort_stage=0 engine_armed=1 auto_throttle=1 lgc=1 pgncs=1 mode=auto rod=0 clicks=0,0,0 rhc=0,0,0";
         assert!(Recording::from_text(&format!("{good}{crew}\n")).is_ok());
         for (text, why) in [
@@ -1170,6 +1331,10 @@ mod tests {
             (
                 &good.replace("fuel=apollo11", "fuel=lots"),
                 "line 2: fuel=lots",
+            ),
+            (
+                &good.replace("fuel=apollo11", "fuel=apollo11 computer=hal"),
+                "line 2: computer=hal",
             ),
             (&good.replace(" fuel=apollo11", ""), "line 2: missing fuel"),
             (
@@ -1222,8 +1387,8 @@ mod tests {
         assert_eq!(flight.recording().get(), flight.get());
         assert!(!resumed.is_replay(), "the player's again");
         assert_eq!(bits(&resumed), bits(&flight));
-        assert_eq!(resumed.lgc.display(), flight.lgc.display());
-        assert_eq!(resumed.lgc.program, flight.lgc.program);
+        assert_eq!(resumed.display(), flight.display());
+        assert_eq!(resumed.program(), flight.program());
         assert!(resumed.events.events().eq(flight.events.events()));
         assert_eq!(resumed.trace(), flight.trace());
         assert_eq!(resumed.recording(), flight.recording());
