@@ -12,9 +12,11 @@
 //! simulated LM exactly as fast as the computer expects. The mass is held within the computer's
 //! descent range [SRC-01 `LODESCNT`, `HIDESCNT`; SRC-26 `HIASCENT`].
 //!
+//! Once staged (APS-102) the ascent fits and the computer's ascent range [SRC-01 `LOASCENT`;
+//! SRC-26 `HIASCENT`] take over.
+//!
 //! Simplifications: principal axes along the body axes (products of inertia neglected); the rate
-//! of change of the inertia neglected; the descent configuration throughout (no staging yet). The
-//! LM-5 mass properties (SRC-17) are not checked yet.
+//! of change of the inertia neglected. The LM-5 mass properties (SRC-17) are not checked yet.
 
 use std::{f64::consts::FRAC_PI_4, time::Duration};
 
@@ -48,14 +50,44 @@ const FITS: [(f64, f64, f64); 3] = [
 /// The angular acceleration one jet gives about P (X), Q (Y) and R (Z), rad/s², for a vehicle of
 /// `mass` kilograms held within [`MASS_MIN`]..=[`MASS_MAX`]: the computer's 1JACC.
 pub fn one_jet_acceleration(mass: f64) -> Vec3 {
-    let m = mass.clamp(MASS_MIN, MASS_MAX);
-    let [p, q, r] = FITS.map(|(a, b, c)| FRAC_PI_4 * (a * MASS_SCALE / (m + c * MASS_SCALE) + b));
+    jet_acceleration(&FITS, mass.clamp(MASS_MIN, MASS_MAX))
+}
+
+/// The lowest ascent-stage mass of the computer's ascent range, kg (`LOASCENT`) [SRC-01].
+pub const ASCENT_MASS_MIN: f64 = 2_200.0;
+/// The highest, kg: the ascent stage after staging (`HIASCENT`, pad load) [SRC-26].
+pub const ASCENT_MASS_MAX: f64 = 5_023.6;
+
+/// The ascent fits (A, B, C) for P, Q and R, scaled as [`FITS`] [SRC-01 `AOSTASK_AND_AOSJOB.agc`,
+/// `INERCONA/B/C`, ascent].
+const ASCENT_FITS: [(f64, f64, f64); 3] = [
+    (0.006_544_385_2, 0.000_032, -0.006_923),
+    (0.003_578_435_4, 0.162_862, 0.002_588),
+    (0.005_694_663_1, 0.009_312, -0.023_608),
+];
+
+/// [`one_jet_acceleration`] for the ascent stage alone, its mass held within
+/// [`ASCENT_MASS_MIN`]..=[`ASCENT_MASS_MAX`].
+pub fn ascent_one_jet_acceleration(mass: f64) -> Vec3 {
+    jet_acceleration(&ASCENT_FITS, mass.clamp(ASCENT_MASS_MIN, ASCENT_MASS_MAX))
+}
+
+fn jet_acceleration(fits: &[(f64, f64, f64); 3], m: f64) -> Vec3 {
+    let [p, q, r] = fits.map(|(a, b, c)| FRAC_PI_4 * (a * MASS_SCALE / (m + c * MASS_SCALE) + b));
     Vec3::new(p, q, r)
 }
 
 /// The principal moments of inertia about X, Y and Z, kg·m², for a vehicle of `mass` kilograms.
 pub fn inertia(mass: f64) -> Vec3 {
-    let j = one_jet_acceleration(mass);
+    moments(one_jet_acceleration(mass))
+}
+
+/// [`inertia`] for the ascent stage alone.
+pub fn ascent_inertia(mass: f64) -> Vec3 {
+    moments(ascent_one_jet_acceleration(mass))
+}
+
+fn moments(j: Vec3) -> Vec3 {
     Vec3::new(
         ONE_JET_TORQUE / j.x,
         ONE_JET_TORQUE / j.y,
@@ -67,12 +99,21 @@ pub fn inertia(mass: f64) -> Vec3 {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RigidBody<M> {
     inner: M,
+    staged: bool,
 }
 
 impl<M> RigidBody<M> {
     /// `inner`, its torque turning the vehicle.
     pub fn new(inner: M) -> Self {
-        RigidBody { inner }
+        RigidBody {
+            inner,
+            staged: false,
+        }
+    }
+
+    /// Takes the ascent stage's inertia from now on (APS-102).
+    pub fn set_staged(&mut self, staged: bool) {
+        self.staged = staged;
     }
 
     /// The model whose torque turns the vehicle.
@@ -93,7 +134,11 @@ impl<M: Model> Model for RigidBody<M> {
         if mass <= 0.0 {
             return d;
         }
-        let i = inertia(mass);
+        let i = if self.staged {
+            ascent_inertia(mass)
+        } else {
+            inertia(mass)
+        };
         let w = state.rates;
         let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
         let net = d.torque - w.cross(momentum);
@@ -317,5 +362,51 @@ mod tests {
             ..State::default()
         };
         assert_eq!(lm.gravity(&above), crate::moon::gravity(above.position));
+    }
+
+    #[test]
+    fn the_ascent_stage_turns_faster_and_follows_its_own_fits() {
+        // The ascent stage at lift-off, 4,888 kg: lighter, so each jet turns it faster.
+        let a = ascent_one_jet_acceleration(4_888.0);
+        let d = one_jet_acceleration(15_000.0);
+        assert!(a.x > d.x && a.y > d.y && a.z > d.z, "{a:?} {d:?}");
+        // Held within the ascent range.
+        assert_eq!(
+            ascent_one_jet_acceleration(10_000.0),
+            ascent_one_jet_acceleration(ASCENT_MASS_MAX)
+        );
+        assert_eq!(
+            ascent_one_jet_acceleration(1_000.0),
+            ascent_one_jet_acceleration(ASCENT_MASS_MIN)
+        );
+        let i = ascent_inertia(4_000.0);
+        assert!((i.y * ascent_one_jet_acceleration(4_000.0).y - ONE_JET_TORQUE).abs() < 1e-6);
+        // A staged rigid body uses them.
+        let state = State {
+            masses: Masses {
+                dry: 4_000.0,
+                ..Masses::default()
+            },
+            ..State::default()
+        };
+        let torque = Spin(Vec3::new(0.0, 100.0, 0.0));
+        let mut body = RigidBody::new(torque);
+        let descent = body.derivative(Duration::ZERO, &state).angular_acceleration;
+        body.set_staged(true);
+        let ascent = body.derivative(Duration::ZERO, &state).angular_acceleration;
+        assert!((ascent.y - 100.0 / i.y).abs() < 1e-12);
+        assert!(ascent.y != descent.y);
+    }
+
+    /// A constant torque.
+    struct Spin(Vec3);
+
+    impl Model for Spin {
+        fn derivative(&self, _met: Duration, _state: &State) -> Derivative {
+            Derivative {
+                torque: self.0,
+                ..Derivative::default()
+            }
+        }
     }
 }

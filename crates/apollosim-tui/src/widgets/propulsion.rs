@@ -8,6 +8,10 @@
 //! on its ENG scale [SRC-10]. The RCS QUANTITY indicator shows each system's fuel and oxidizer
 //! together, in percent [SRC-10 §2.4.3.3].
 //!
+//! In the ascent (APS-102) the panel shows the ascent engine: its propellant on the FUEL and
+//! OXIDIZER rows (a simplification: one percentage of the load for both, where the LM read the
+//! ascent tanks on other gauges), and its thrust, all or nothing: the engine has no throttle.
+//!
 //! [`log_lines`] turns the simulation's [`Event`]s into [`Timeline`](super::Timeline) entries.
 
 use apollosim_agc::dsky::Light;
@@ -62,6 +66,8 @@ pub struct PropulsionReading {
     pub rcs: [f64; 2],
     /// The DES QTY warning light.
     pub des_qty: bool,
+    /// The ascent engine's reading (APS-102).
+    pub ascent: bool,
 }
 
 impl PropulsionReading {
@@ -88,6 +94,21 @@ impl PropulsionReading {
             thrust: [commanded * 100.0, actual * 100.0],
             rcs,
             des_qty,
+            ascent: false,
+        }
+    }
+
+    /// The ascent engine's reading (APS-102): `propellant` percent of the load left, `on`
+    /// whether it burns, the RCS quantities `rcs`.
+    pub fn ascent(propellant: f64, on: bool, rcs: [f64; 2]) -> Self {
+        let thrust = if on { 100.0 } else { 0.0 };
+        Self {
+            quantities: Some([propellant; 2]),
+            monitor: QuantityMonitor::default(),
+            thrust: [thrust; 2],
+            rcs,
+            des_qty: false,
+            ascent: true,
         }
     }
 }
@@ -116,7 +137,11 @@ impl Widget for PropulsionPanel<'_> {
         let r = &self.reading;
         let row = |k: u16| (k < clip.height).then(|| Rect::new(clip.x, clip.y + k, clip.width, 1));
         if let Some(a) = row(0) {
-            let header = format!("DPS QTY {}", r.monitor.name());
+            let header = if r.ascent {
+                "APS QTY".to_owned()
+            } else {
+                format!("DPS QTY {}", r.monitor.name())
+            };
             put(buf, a, a.x, a.y, &header, Style::new().fg(t.subtext0));
         }
         let propellant = if r.des_qty { t.yellow } else { t.green };
@@ -175,6 +200,16 @@ impl LogLine {
 /// program changes and the engine as information, contact as good news; CAPCOM call-outs read
 /// "CAPCOM: …", the Go calls as good news, the fuel calls as cautions.
 pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine> {
+    log_lines_of(events, "Descent")
+}
+
+/// The lines of an ascent's `events` (APS-102): as [`log_lines`], the engine the ascent
+/// engine.
+pub fn ascent_log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine> {
+    log_lines_of(events, "Ascent")
+}
+
+fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -> Vec<LogLine> {
     events
         .into_iter()
         .map(|e| {
@@ -197,8 +232,8 @@ pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine
                     let state = if on { "on" } else { "off" };
                     (format!("{name} light {state}"), tone)
                 }
-                EventKind::Engine(true) => ("Descent engine on".to_owned(), Tone::Info),
-                EventKind::Engine(false) => ("Descent engine off".to_owned(), Tone::Info),
+                EventKind::Engine(true) => (format!("{engine} engine on"), Tone::Info),
+                EventKind::Engine(false) => (format!("{engine} engine off"), Tone::Info),
                 EventKind::DescentQuantity => ("DES QTY low level".to_owned(), Tone::Alarm),
                 EventKind::Contact => ("Lunar contact".to_owned(), Tone::Good),
                 EventKind::Capcom(callout) => {
@@ -212,7 +247,8 @@ pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine
                         | Callout::CopyContact
                         | Callout::StayForT1
                         | Callout::GoForFraMauro
-                        | Callout::AntaresGoForLanding => Tone::Good,
+                        | Callout::AntaresGoForLanding
+                        | Callout::CopyInsertion => Tone::Good,
                         Callout::Fuel(_)
                         | Callout::LowLevel
                         | Callout::WorkaroundBeforeTig
@@ -223,7 +259,11 @@ pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine
                         | Callout::CopyP64
                         | Callout::SiteUpdate
                         | Callout::GoAt(_)
-                        | Callout::ThrottleDownAt => Tone::Info,
+                        | Callout::ThrottleDownAt
+                        | Callout::AscentGo(_)
+                        | Callout::AscentLookingGood
+                        | Callout::MightyFine
+                        | Callout::TrimResiduals => Tone::Info,
                     };
                     (format!("CAPCOM: {}", callout.text()), tone)
                 }
@@ -322,6 +362,25 @@ mod tests {
         ));
         assert!(off.contains("DPS QTY OFF") && off.matches("---").count() == 2);
         assert!(!off.contains("40%"));
+    }
+
+    #[test]
+    fn the_ascent_shows_the_ascent_engine_all_or_nothing() {
+        let on = PropulsionReading::ascent(62.0, true, [80.0, 81.0]);
+        assert_eq!(on.thrust, [100.0; 2]);
+        assert_eq!(on.quantities, Some([62.0; 2]));
+        assert!(!on.des_qty);
+        assert_eq!(
+            PropulsionReading::ascent(62.0, false, [80.0; 2]).thrust,
+            [0.0; 2]
+        );
+        let s = text(on);
+        assert!(
+            s.contains("APS QTY") && s.contains("62%") && s.contains("100%"),
+            "{s}"
+        );
+        let lines = ascent_log_lines(descent_log().events());
+        assert!(lines.iter().any(|l| l.text == "Ascent engine on"));
     }
 
     #[test]

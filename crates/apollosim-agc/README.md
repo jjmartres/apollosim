@@ -35,6 +35,10 @@ AGC emulator (`emulator`, APS-80, in progress):
   state vectors, the landing REFSMMAT, mass, TLAND and clock written from a `Descent`. The
   simulated Moon does not rotate: once P63 has set the landing site, it is put back on the
   simulation's +X axis and the lunar rotation vector held at zero while a landing program runs.
+  `Luminary::apollo11_ascent(&Surface)` (APS-102): the same start for the ascent, the LM at rest
+  on the site (its state vector's epoch TIG − 29.9 s, when the ignition sequence starts
+  average-G), the CSM overhead, APSFLAG set, the ascent stage's mass and TIG loaded; WM is held
+  at zero while P12 runs.
 - `debug::Location` and `Computer` breakpoints, `halt`, `resume` and `single_step` (APS-88): a
   halted computer runs nothing and its mission time waits; single steps run ahead of it.
 - DOWNRUPT comes every 20 ms (the telemetry's pace), and keys pressed together reach the program
@@ -175,6 +179,20 @@ Simplified Lunar Guidance Computer (`simplified`):
   - simplifications: no P67; the hand-controller rate command works in ATT HOLD only; N43 takes
     the guidance frame's across axis as north and downrange as west; touchdown detection is
     APS-45.
+- P12, powered ascent guidance (`Ascent`; Luminary099 `P12`, `ASCENT_GUIDANCE`,
+  `BURN_BABY_BURN` P12TABLE; APS-102): V37E12E with a state vector and a mass; V06N33 flashes
+  the time of ignition (loadable), PRO; V06N76 flashes the targets, reset to VINJNOM 5,509.5 ft/s
+  and RDOTDNOM 19.5 ft/s (loadable: the crew keys the PAD's), PRO; the DSKY blanks at TIG − 35 s,
+  V06N74 from TIG − 30 s (time from ignition, yaw and pitch after the vertical rise), V99N74 from
+  TIG − 5 s until PRO; ENGINE ON at TIG (no ullage), then V06N63. The vertical rise lasts until
+  the altitude rate passes 40 ft/s; then each navigation cycle the time to go comes from the
+  rocket equation (APSVEX 3,030 m/s, the measured acceleration) and linear radial and
+  out-of-plane accelerations bring the altitude to HINJECT (60,000 ft) and the rates to the
+  targets; under 4 s to go the cutoff is scheduled and the attitude held. The autopilot takes the
+  ascent stage's jet accelerations (APSFLAG) and the mass monitor the ascent engine's exhaust
+  velocity, from ignition. Simplifications: the target plane is the stable member's X–Z plane
+  (the landing REFSMMAT's), not the CSM's orbit plane; the guidance keeps Luminary's intent, not
+  its equations.
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);
@@ -215,11 +233,14 @@ Simplified Lunar Guidance Computer (`simplified`):
   | N01 | the word at the address keyed first, in R3 (octal) | the next word | the one after |
   | N07 | ECADR of the word (octal) | ones for the bits | 1 to set or 0 to reset |
   | N09 | alarm code 1 (octal) | alarm code 2 (octal) | alarm code 3 (octal) |
+  | N33 | time of ignition, hours | minutes | seconds (0XX.XX) |
   | N36 | clock hours | minutes | seconds (0XX.XX) |
   | N60 | horizontal velocity (XXXX.X ft/s) | altitude rate (XXXX.X ft/s) | computed altitude (XXXXX. ft) |
   | N63 | absolute velocity | altitude rate | computed altitude |
   | N64 | LPD time left and LPD angle (D1D2, D4D5) | altitude rate | computed altitude |
   | N68 | slant range (XXXX.X nmi) | time to go (MM SS) | LR minus computed altitude (ft) |
+  | N74 | time from ignition (MM SS) | yaw after vertical rise (XXX.XX°) | pitch after vertical rise (XXX.XX°) |
+  | N76 | desired horizontal velocity (XXXX.X ft/s) | desired radial velocity | crossrange (XXXX.X nmi) |
 
 - Erasable words (APS-113), for N01 and N07: MODREG (1011) is the program checked, loaded
   without changing PROG, as Luminary099 does; FLAGWRD9 (105) bit 400 is LETABORT, which P63IGN

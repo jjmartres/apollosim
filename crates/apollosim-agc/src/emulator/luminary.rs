@@ -21,6 +21,14 @@
 //! runs. The guidance then flies to the simulation's site with the surface at rest, as the world
 //! is.
 //!
+//! **Ascent** (APS-102): the same start, the LM at rest on the site, the CSM overhead, the
+//! ascent stage alone for the DAP (APSFLAG, as the crew's V48 before lift-off), its mass, and the
+//! time of ignition TIG loaded. The LM's state vector is uplinked at rest with its epoch 29.9 s
+//! before TIG: the time to which P12's ignition sequence integrates it before SERVICER starts, so
+//! that the integration (free fall, SURFFLAG clear) has nothing to do and average-G starts at
+//! rest on the site. P12's earlier integration to TIG, for its first displays, falls 29.9 s. WM
+//! is zeroed while P12 runs, as in the landing programs.
+//!
 //! Addresses come from Luminary099's `ERASABLE_ASSIGNMENTS.agc` [SRC-01], checked against the
 //! pad load table's.
 
@@ -239,6 +247,27 @@ const WM: u16 = 0o2324;
 const LAND: u16 = 0o3634;
 /// TIME2 and TIME1, the computer clock.
 const TIME2: u16 = 0o24;
+/// FLGWRD10, with APSFLAG (bit 13): the ascent stage alone.
+const FLGWRD10: u16 = 0o106;
+/// APSFLAG's bit.
+const APSFLAG: u16 = 0o10000;
+/// TIG, double, cs at 2^28.
+const TIG: u16 = 0o3441;
+/// What TIG less 29.9 s is: when the ignition sequence starts average-G (D29.9SEC).
+const SERVICER_LEAD: f64 = 29.9;
+
+/// Where the LM stands before the ascent (APS-102), in the simulation frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    /// Position, metres.
+    pub position: [f64; 3],
+    /// Ground elapsed time at the start, seconds.
+    pub get: f64,
+    /// Time of ignition, ground elapsed seconds.
+    pub tig: f64,
+    /// The ascent stage's mass, kg.
+    pub mass: f64,
+}
 
 /// Where the LM is and what it weighs, in the simulation frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,6 +299,21 @@ impl Luminary {
     /// `descent` written.
     #[must_use]
     pub fn apollo11(descent: &Descent) -> Self {
+        let mut luminary = Self::started();
+        luminary.load(descent);
+        luminary
+    }
+
+    /// Luminary099 started and loaded for the ascent from `surface` (APS-102).
+    #[must_use]
+    pub fn apollo11_ascent(surface: &Surface) -> Self {
+        let mut luminary = Self::started();
+        luminary.load_ascent(surface);
+        luminary
+    }
+
+    /// Luminary099 started, its DAP data loaded.
+    fn started() -> Self {
         let rope = apollosim_rope::Rope::luminary099();
         let mut luminary = Self {
             computer: Computer::new(Box::new(*rope.banks())),
@@ -288,7 +332,6 @@ impl Luminary {
             luminary.computer.key(key.input());
             luminary.idle(1.0);
         }
-        luminary.load(descent);
         luminary
     }
 
@@ -363,6 +406,49 @@ impl Luminary {
 
     /// Writes the pad loads and the uplinks.
     fn load(&mut self, descent: &Descent) {
+        self.pad_load();
+        // The state vectors, just rectified: the LM's, and the CSM's on a circular orbit 60
+        // nautical miles up, in the LM's plane, overhead.
+        self.write_state(RRECTLEM, descent.position, descent.velocity, descent.get);
+        let (position, velocity) = csm_overhead(descent.position, descent.velocity);
+        self.write_state(RRECTCSM, position, velocity, descent.get);
+        // Mass, landing time, clock.
+        self.write_mass(descent.mass);
+        self.write_dp(TLAND, descent.landing * 100.0 / 268_435_456.0);
+        self.write_clock(descent.get);
+    }
+
+    /// Writes the pad loads and the uplinks for the ascent (APS-102).
+    fn load_ascent(&mut self, surface: &Surface) {
+        self.pad_load();
+        self.write(FLGWRD10, self.read(FLGWRD10) | APSFLAG);
+        self.write_state(
+            RRECTLEM,
+            surface.position,
+            [0.0; 3],
+            surface.tig - SERVICER_LEAD,
+        );
+        // The CSM overhead, flying downrange (+Z).
+        let (position, velocity) = csm_overhead(surface.position, [0.0, 0.0, 1.0]);
+        self.write_state(RRECTCSM, position, velocity, surface.get);
+        self.write_mass(surface.mass);
+        self.write_dp(TIG, surface.tig * 100.0 / 268_435_456.0);
+        self.write_clock(surface.get);
+    }
+
+    fn write_mass(&mut self, mass: f64) {
+        self.write(LEMMASS, dp(mass / 65536.0)[0]);
+        self.write_dp(MASS, mass / 65536.0);
+    }
+
+    fn write_clock(&mut self, get: f64) {
+        let centiseconds = (get * 100.0).round() as u32;
+        self.write(TIME2, ((centiseconds >> 14) & 0o37777) as u16);
+        self.write(TIME2 + 1, (centiseconds & 0o37777) as u16);
+    }
+
+    /// The pad loads, the flags and the landing alignment.
+    fn pad_load(&mut self) {
         for &(_, address, words) in PAD_LOAD {
             for (i, &word) in words.iter().enumerate() {
                 self.write(address + i as u16, word);
@@ -377,18 +463,6 @@ impl Luminary {
                 self.write_dp(REFSMMAT + 6 * row + 2 * column, one);
             }
         }
-        // The state vectors, just rectified: the LM's, and the CSM's on a circular orbit 60
-        // nautical miles up, in the LM's plane, overhead.
-        self.write_state(RRECTLEM, descent.position, descent.velocity, descent.get);
-        let (position, velocity) = csm_overhead(descent.position, descent.velocity);
-        self.write_state(RRECTCSM, position, velocity, descent.get);
-        // Mass, landing time, clock.
-        self.write(LEMMASS, dp(descent.mass / 65536.0)[0]);
-        self.write_dp(MASS, descent.mass / 65536.0);
-        self.write_dp(TLAND, descent.landing * 100.0 / 268_435_456.0);
-        let centiseconds = (descent.get * 100.0).round() as u32;
-        self.write(TIME2, ((centiseconds >> 14) & 0o37777) as u16);
-        self.write(TIME2 + 1, (centiseconds & 0o37777) as u16);
     }
 
     /// A permanent state vector (position m, velocity m/s, epoch s) at `base`, just rectified:
@@ -434,6 +508,12 @@ impl Luminary {
     /// After a step: puts LAND on the simulation's site once GUIDINIT has run, and keeps WM at
     /// zero, while a landing program runs.
     fn adapt_to_a_still_moon(&mut self) {
+        if self.program() == Some(12) {
+            for i in 0..6 {
+                self.write(WM + i, 0);
+            }
+            return;
+        }
         // P70 and P71 keep LAND: Apollo 14's workaround loads 71 into MODREG mid-descent (APS-113).
         let landing = matches!(self.program(), Some(63..=68 | 70 | 71));
         if !landing {

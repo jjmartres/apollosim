@@ -18,6 +18,7 @@ use apollosim_agc::{
 };
 
 use crate::{
+    aps::Aps,
     attitude::RigidBody,
     dps::Dps,
     dynamics::{Coast, Model, rk4},
@@ -33,9 +34,9 @@ use crate::{
     touchdown::Touchdown,
 };
 
-/// The lunar module in flight: the descent engine and the jets side by side, around the Moon, their
-/// torques turning the vehicle.
-pub type Lm = RigidBody<Gravity<(Dps, Rcs)>>;
+/// The lunar module in flight: the descent engine, the ascent engine and the jets side by side,
+/// around the Moon, their torques turning the vehicle.
+pub type Lm = RigidBody<Gravity<(Dps, (Aps, Rcs))>>;
 
 /// The seed of a simulation built with [`Simulation::default`].
 pub const DEFAULT_SEED: u64 = 0x0A11_0011;
@@ -55,6 +56,8 @@ pub struct Simulation<M: Model = Coast> {
     crew: Crew,
     touchdown: Touchdown,
     abort_fault: bool,
+    on_surface: bool,
+    staged: bool,
 }
 
 impl Default for Simulation<Coast> {
@@ -80,6 +83,8 @@ impl<M: Model> Simulation<M> {
             crew: Crew::default(),
             touchdown: Touchdown::default(),
             abort_fault: false,
+            on_surface: false,
+            staged: false,
         }
     }
 
@@ -95,6 +100,18 @@ impl<M: Model> Simulation<M> {
         let before = self.state;
         if !self.touchdown.landed() {
             self.state = rk4(&self.model, self.met.elapsed(), &before, STEP);
+        }
+        if self.on_surface {
+            // On its pads (APS-102): the vehicle stays put until the thrust lifts it.
+            let up = before.position * (1.0 / before.position.norm());
+            if self.state.velocity.dot(up) > 0.0 {
+                self.on_surface = false;
+            } else {
+                self.state = State {
+                    masses: self.state.masses,
+                    ..before
+                };
+            }
         }
         self.met.step();
         if self
@@ -129,6 +146,26 @@ impl<M: Model> Simulation<M> {
     #[must_use]
     pub fn abort_fault(&self) -> bool {
         self.abort_fault
+    }
+
+    /// The same simulation with the vehicle standing on the surface (APS-102): held where it is
+    /// until a thrust lifts it.
+    pub fn on_the_surface(mut self) -> Self {
+        self.on_surface = true;
+        self.touchdown.set_ascending();
+        self
+    }
+
+    /// Whether the vehicle still stands on the surface.
+    #[must_use]
+    pub fn on_surface(&self) -> bool {
+        self.on_surface
+    }
+
+    /// Whether the LM has staged.
+    #[must_use]
+    pub fn staged(&self) -> bool {
+        self.staged
     }
 
     /// The same simulation on `terrain` (APS-72: the boulder option).
@@ -206,6 +243,35 @@ impl<M: Model> Simulation<M> {
     /// The touchdown watch: LUNAR CONTACT, rest and the outcome.
     pub fn touchdown(&self) -> &Touchdown {
         &self.touchdown
+    }
+
+    /// The ascent engine cut off: the flight ends in an orbit or short of one (APS-102).
+    pub fn insertion(&mut self, orbit: bool) {
+        self.touchdown.insertion(&self.state, &self.terrain, orbit);
+    }
+}
+
+impl Simulation<Lm> {
+    /// Stages the LM (APS-102: ABORT STAGE): the descent stage, `descent_structure` kg and its
+    /// propellant, stays behind; the descent engine is safed, the ascent engine armed (ENGINE ARM
+    /// at ASC). Once only.
+    pub fn stage(&mut self, descent_structure: f64) {
+        if self.staged {
+            return;
+        }
+        self.staged = true;
+        let masses = &mut self.state.masses;
+        masses.dry = (masses.dry - descent_structure).max(0.0);
+        masses.descent = 0.0;
+        let engines = self.model.inner_mut().inner_mut();
+        engines.0.safe();
+        engines.1.0.arm();
+        self.model.set_staged(true);
+    }
+
+    /// Safes the descent engine: ENGINE ARM away from DES, as on the surface before lift-off.
+    pub fn safe_descent_engine(&mut self) {
+        self.model.inner_mut().inner_mut().0.safe();
     }
 }
 
@@ -300,9 +366,9 @@ mod tests {
         assert!(end.rates.x > 0.0, "{:?}", end.rates);
         assert!(end.masses.rcs[0] < start.masses.rcs[0]);
         assert!(end.masses.rcs[1] < start.masses.rcs[1]);
-        let gauges = sim.model().inner().inner().1.quantities(&end);
+        let gauges = sim.model().inner().inner().1.1.quantities(&end);
         assert!(gauges[0] < 100.0 && gauges[1] < 100.0, "{gauges:?}");
-        assert!(sim.model().inner().inner().1.firing().fires(15));
+        assert!(sim.model().inner().inner().1.1.firing().fires(15));
         // APS-108: the outer gimbal follows the roll, and the force-free jets give no pulses.
         let imu = sim.sensors().imu;
         assert_eq!(imu.cdu, crate::imu::gimbal_angles(end.attitude));
@@ -1481,5 +1547,64 @@ mod tests {
         // APS-108: aligned and still, the IMU reads nothing.
         assert_eq!(sim.sensors().imu, apollosim_agc::io::Imu::default());
         assert_eq!(*sim.imu(), crate::imu::Imu::default());
+    }
+
+    /// Eagle on the surface before lift-off (APS-102): the ascent stage, 10,776.6 lb, over the
+    /// descent stage with its 770 lb of propellant.
+    fn on_the_pad() -> Simulation<Lm> {
+        const LB: f64 = 0.453_592_37;
+        let state = State {
+            position: Vec3::new(LANDING_SITE_RADIUS, 0.0, 0.0),
+            masses: Masses {
+                dry: (5_223.6 + 4_606.6) * LB,
+                descent: 770.0 * LB,
+                ascent: 5_238.0 * LB,
+                rcs: [157.5 * LB, 157.5 * LB],
+            },
+            ..State::default()
+        };
+        let mut sim = Simulation::new(state, Lm::default(), 7).on_the_surface();
+        sim.safe_descent_engine();
+        sim
+    }
+
+    #[test]
+    fn without_staging_the_lm_stays_on_the_surface() {
+        let mut sim = on_the_pad();
+        let start = *sim.state();
+        let mut agc = Recorder::default();
+        for _ in 0..200 {
+            sim.step(&mut agc);
+        }
+        assert_eq!(sim.commands().engine, Engine::On);
+        assert!(sim.on_surface() && !sim.staged());
+        assert_eq!(sim.state().position, start.position);
+        assert_eq!(sim.state().masses, start.masses, "neither engine fired");
+    }
+
+    #[test]
+    fn staging_leaves_the_descent_stage_and_the_ascent_engine_lifts_off() {
+        const LB: f64 = 0.453_592_37;
+        let mut sim = on_the_pad();
+        sim.stage(4_606.6 * LB);
+        sim.stage(4_606.6 * LB);
+        let m = sim.state().masses;
+        assert!(
+            (m.total() / LB - 10_776.6).abs() < 0.1,
+            "{}",
+            m.total() / LB
+        );
+        assert_eq!(m.descent, 0.0);
+        assert!(sim.staged());
+        let mut agc = Recorder::default();
+        for _ in 0..100 {
+            sim.step(&mut agc);
+        }
+        assert!(!sim.on_surface());
+        let s = sim.state();
+        assert!(s.position.x > LANDING_SITE_RADIUS + 1.0, "{:?}", s.position);
+        assert!(s.masses.ascent < 5_238.0 * LB);
+        assert!(sim.model().inner().inner().0.safed());
+        assert!(sim.model().inner().inner().1.0.is_on());
     }
 }

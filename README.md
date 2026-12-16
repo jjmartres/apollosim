@@ -146,6 +146,17 @@ addresses, and it schedules the throttle-up and the guidance at TIG only if the 
 +2,800 ft landing site update at 108:04:49.8 (`u` turns it off). The debrief charts the flight
 against Apollo 14's.
 
+Phase 07 of Apollo 11, the ascent to orbit, starts at Tranquility Base at GET 124:18:00, four
+minutes before the time of ignition, the LM at rest with the ascent stage's masses and the
+computer in P12. PRO the flashing V06N33 (TIG 124:22:00); at the flashing V06N76 load the PAD's
+insertion targets, `V25N76E +55349E +00322E +00017E` (5,534.9 ft/s, 32.2 ft/s up, 1.7 n.mi.
+crossrange), and PRO; the DSKY blanks 35 s before TIG and shows the countdown on V06N74; at the
+flashing V99 press ABORT STAGE (`S`) and PRO, as Aldrin did. Staging leaves the descent stage on
+the surface and arms the ascent engine, which has no throttle. P12 rises vertically to 40 ft/s,
+pitches over and steers to 60,000 ft; at insertion the engine cuts off and the debrief gives the
+insertion and the orbit against Apollo 11's (60,300 ft, 32 ft/s, 5,537 ft/s; 47.3 by 9.5 n.mi.).
+Without ABORT STAGE the ascent engine stays disarmed and the LM stays on the surface.
+
 With Luminary099 the computer asks what the real one asked. PRO the flashing V06N61 (landing
 site and time); at V50N25 R1 00014, ENTR skips the fine alignment (the platform is perfect); at
 V50N18, PRO lets the computer turn the LM to the ignition attitude, then ENTR accepts it; PRO the

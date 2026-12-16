@@ -25,6 +25,7 @@
 //! - [`math`]: vectors and quaternions built from exactly rounded operations only, so a run is
 //!   bit-identical on every platform.
 
+pub mod aps;
 pub mod attitude;
 pub mod capcom;
 pub mod debrief;
@@ -32,6 +33,7 @@ pub mod dps;
 pub mod dynamics;
 pub mod events;
 pub mod imu;
+pub mod insertion;
 pub mod math;
 pub mod mission;
 pub mod moon;

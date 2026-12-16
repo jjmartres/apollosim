@@ -27,9 +27,17 @@
 //!   110:31:31 (9 %). Where a line calls several values, the first is placed at its time.
 //!   The low-level light's 5.6 % (110:31:59.6) is left out: slosh lit it early [SRC-32 §8.8.3].
 //!
-//! The score is a game rule, not a historical one: see [`score`].
+//! Apollo 11's ascent (APS-102) is drawn from [SRC-38] and [SRC-08]: lift-off at 124:22:00.8;
+//! the crew's call-outs "36 feet per second up" at 124:22:09, "150 up … 9000" at 124:23:37,
+//! "170 up … 14,000" at 124:24:06 and "185" at 124:24:38 [SRC-38]; the insertion at the shutdown,
+//! 124:29:17, at 60,300 ft and 32 ft/s, with 402 lb of the 5,238 lb of ascent propellant left
+//! [SRC-08 table 5-V, §5.6 and the mass properties]. Where a line calls several values, the
+//! first is placed at its time.
+//!
+//! The score is a game rule, not a historical one: see [`score`] and [`ascent_score`].
 
 use crate::{
+    insertion::Insertion,
     mission::{self, Mission},
     moon::LANDING_SITE_RADIUS,
     scenario::{Flight, FuelMargin, descent_loaded, masses},
@@ -113,6 +121,37 @@ pub const FUEL_14: [(f64, f64); 6] = [
 
 /// One foot, m.
 const FT: f64 = 0.3048;
+
+/// Apollo 11's ascent profile.
+pub const APOLLO11_ASCENT: Profile = Profile {
+    altitude: &ALTITUDE_ASCENT,
+    rate: &RATE_ASCENT,
+    fuel: &FUEL_ASCENT,
+};
+
+/// Apollo 11's ascent altitude, ft, by GET (s) [SRC-38, SRC-08].
+pub const ALTITUDE_ASCENT: [(f64, f64); 4] = [
+    (get(124, 22, 0) + 0.8, 0.0),
+    (get(124, 23, 37), 9_000.0),
+    (get(124, 24, 6), 14_000.0),
+    (get(124, 29, 17), 60_300.0),
+];
+
+/// Apollo 11's ascent altitude rate, ft/s, by GET (s) [SRC-38, SRC-08].
+pub const RATE_ASCENT: [(f64, f64); 5] = [
+    (get(124, 22, 9), 36.0),
+    (get(124, 23, 37), 150.0),
+    (get(124, 24, 6), 170.0),
+    (get(124, 24, 38), 185.0),
+    (get(124, 29, 17), 32.0),
+];
+
+/// Apollo 11's ascent propellant, percent of the load, by GET (s): full at lift-off, 402 of
+/// 5,238 lb at the shutdown [SRC-08].
+pub const FUEL_ASCENT: [(f64, f64); 2] = [
+    (get(124, 22, 0) + 0.8, 100.0),
+    (get(124, 29, 17), 402.0 / 5_238.0 * 100.0),
+];
 
 /// GET in seconds from hours, minutes and seconds.
 const fn get(h: u32, m: u32, s: u32) -> f64 {
@@ -250,6 +289,14 @@ pub const FUEL_12: [(f64, f64); 6] = [
 /// `mission`'s descent propellant, percent of the load: at PDI (this simulation's initial load),
 /// then its profile's points.
 pub fn fuel_profile(mission: Mission) -> Vec<(f64, f64)> {
+    fuel_profile_of(mission, false)
+}
+
+/// The propellant points of `mission`'s descent, or of its ascent when `ascent` (APS-102).
+pub fn fuel_profile_of(mission: Mission, ascent: bool) -> Vec<(f64, f64)> {
+    if let Some(a) = mission.ascent().filter(|_| ascent) {
+        return a.profile.fuel.to_vec();
+    }
     let d: &mission::Descent = mission.descent();
     let pdi = masses(d, FuelMargin::Apollo11).descent / descent_loaded(d) * 100.0;
     let mut points = vec![(d.pdi.as_secs_f64(), pdi)];
@@ -272,11 +319,28 @@ pub struct Debrief {
     pub speed: Option<f64>,
     /// Out of 100; `None` while in flight.
     pub score: Option<u8>,
+    /// In an ascent, the insertion once the engine has cut off (APS-102).
+    pub insertion: Option<Insertion>,
 }
 
 impl Debrief {
     /// The debrief of `flight` as it is now.
     pub fn of(flight: &Flight) -> Self {
+        if let Some(ascent) = flight.options().ascent() {
+            let s = flight.sim.state();
+            let assessment = flight.sim.touchdown().assessment();
+            let outcome = assessment.map(|a| a.outcome);
+            let insertion = flight.insertion();
+            return Debrief {
+                target: "insertion target",
+                outcome,
+                distance: 0.0,
+                fuel: s.masses.ascent / (ascent.ascent_propellant * 0.453_592_37) * 100.0,
+                speed: None,
+                score: outcome.map(|o| ascent_score(o, insertion.as_ref())),
+                insertion,
+            };
+        }
         let s = flight.sim.state();
         let up = s.position * (1.0 / s.position.norm());
         let target = up - crate::math::Vec3::new(1.0, 0.0, 0.0);
@@ -293,6 +357,7 @@ impl Debrief {
             fuel,
             speed,
             score: outcome.map(|o| score(o, distance, fuel, speed.unwrap_or(0.0))),
+            insertion: None,
         }
     }
 }
@@ -314,6 +379,22 @@ pub fn score(outcome: Outcome, distance: f64, fuel: f64, speed: f64) -> u8 {
         + 20.0 * share(fuel / 10.0)
         + 10.0 * share(1.0 - speed.abs() / 10.0);
     // At most 100: the cast cannot truncate.
+    total.round() as u8
+}
+
+/// The ascent's score, out of 100: a game rule. Nothing short of an orbit; else 40 for the
+/// orbit, up to 25 for the altitude (25 at 60,000 ft, nothing 5,000 ft off), up to 25 for the
+/// horizontal velocity (25 at Apollo 11's target, 5,534.9 ft/s, nothing 50 ft/s off), up to 10
+/// for the propellant left (10 at 7.7 %, Apollo 11's, or more).
+pub fn ascent_score(outcome: Outcome, insertion: Option<&Insertion>) -> u8 {
+    let (Outcome::Orbit, Some(i)) = (outcome, insertion) else {
+        return 0;
+    };
+    let share = |x: f64| x.clamp(0.0, 1.0);
+    let total = 40.0
+        + 25.0 * share(1.0 - (i.altitude - 60_000.0).abs() / 5_000.0)
+        + 25.0 * share(1.0 - (i.horizontal - 5_534.9).abs() / 50.0)
+        + 10.0 * share(i.propellant / (402.0 / 5_238.0 * 100.0));
     total.round() as u8
 }
 
@@ -343,6 +424,44 @@ mod tests {
         let fuel = fuel_profile(Mission::Apollo11);
         assert!((fuel[0].1 - 98.5).abs() < 0.5, "{fuel:?}");
         assert!((fuel[4].1 - 4.23).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_ascent_profile_rises_in_time_order() {
+        let p = Mission::Apollo11.ascent().unwrap().profile;
+        for series in [p.altitude, p.rate, p.fuel] {
+            assert!(series.windows(2).all(|w| w[0].0 < w[1].0), "{series:?}");
+        }
+        assert!(p.altitude.windows(2).all(|w| w[0].1 < w[1].1));
+        assert!(p.rate.iter().all(|&(_, r)| r > 0.0));
+        assert_eq!(fuel_profile_of(Mission::Apollo11, true), p.fuel);
+        assert_eq!(
+            fuel_profile_of(Mission::Apollo12, true),
+            fuel_profile(Mission::Apollo12)
+        );
+    }
+
+    #[test]
+    fn the_ascent_score_rule() {
+        let perfect = Insertion {
+            get: 0.0,
+            altitude: 60_000.0,
+            radial: 32.0,
+            horizontal: 5_534.9,
+            apolune: 45.0,
+            perilune: 9.0,
+            propellant: 8.0,
+        };
+        assert_eq!(ascent_score(Outcome::Orbit, Some(&perfect)), 100);
+        let off = Insertion {
+            altitude: 65_000.0,
+            horizontal: 5_600.0,
+            propellant: 0.0,
+            ..perfect
+        };
+        assert_eq!(ascent_score(Outcome::Orbit, Some(&off)), 40);
+        assert_eq!(ascent_score(Outcome::NoOrbit, Some(&perfect)), 0);
+        assert_eq!(ascent_score(Outcome::Crash, None), 0);
     }
 
     #[test]

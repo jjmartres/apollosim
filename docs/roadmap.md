@@ -1746,7 +1746,13 @@ orbit, so that Eagle can go home.
 - The debrief compares the ascent with Apollo 11's.
 
 **Notes:** the ascent's numbers (lift-off time, burn time, insertion orbit) come from SRC-08.
-The ascent stage's mass properties are a known gap to fill first.
+The ascent stage's mass properties are a known gap to fill first. Settled in `specs/102-ascent`:
+the lift-off mass (10,776.6 lb) less the ascent propellant (5,238 lb) and the RCS left after the
+landing gives the ascent dry mass; the descent stage left behind is the landed mass less the
+lift-off mass; the PAD (SRC-38) gives TIG 124:22:00 and N76 55349 00322 +0017, keyed by the crew
+at the flashing V06N76. Luminary099's P12 runs with the LM's state vector uplinked at rest, its
+epoch 29.9 s before TIG, and WM held at zero; both computers reach the insertion within the
+tolerances.
 
 ### APS-103 · [Story] Rendezvous with Columbia
 

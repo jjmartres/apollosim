@@ -152,13 +152,21 @@ pub const PHASES: [Phase; 9] = [
         "Safe the lander after touchdown, confirm the landing site and stay for the \
          surface activities.",
     ),
-    soon(
-        "07",
-        "Ascent to orbit",
-        "LM · P12",
-        "Ascent to orbit — leaving the Moon",
-        "Fire the ascent engine from the descent stage and climb back to lunar orbit.",
-    ),
+    Phase {
+        number: "07",
+        name: "Ascent to orbit",
+        programs: "LM · P12",
+        heading: "Ascent to orbit — leaving Tranquility Base",
+        briefing: "P12 counts down to TIG 124:22:00. PRO at V06N33; at V06N76 load the PAD, \
+                   V25N76E +55349E +00322E +00017E, and PRO; at V99 press ABORT STAGE (S) and \
+                   PRO. The ascent engine has no throttle: P12 steers to 60,000 ft.",
+        flight: Some(Flight {
+            difficulty: 2,
+            // Lift-off 124:22:00.8 to insertion 124:29:17 [SRC-08].
+            minutes: 7,
+            alarms: &[],
+        }),
+    },
     soon(
         "08",
         "Rendezvous & docking",
@@ -179,6 +187,18 @@ pub const PHASES: [Phase; 9] = [
 /// The index of the phase chosen first: the first that can be flown.
 pub const FIRST: usize = 4;
 
+/// The index of the ascent to orbit (APS-102), flown on Apollo 11 only.
+pub const ASCENT: usize = 6;
+
+/// The ascent as a phase still to come, for the missions that do not fly it yet.
+const ASCENT_SOON: Phase = soon(
+    "07",
+    "Ascent to orbit",
+    "LM · P12",
+    "Ascent to orbit — leaving the Moon",
+    "Fire the ascent engine from the descent stage and climb back to lunar orbit.",
+);
+
 /// Apollo 12's phases: Apollo 11's, its descent to the Ocean of Storms.
 pub const PHASES_12: [Phase; 9] = {
     let mut phases = PHASES;
@@ -196,6 +216,7 @@ pub const PHASES_12: [Phase; 9] = {
             alarms: &[],
         }),
     };
+    phases[ASCENT] = ASCENT_SOON;
     phases
 };
 
@@ -216,6 +237,7 @@ pub const PHASES_14: [Phase; 9] = {
             alarms: &[],
         }),
     };
+    phases[ASCENT] = ASCENT_SOON;
     phases
 };
 
@@ -301,6 +323,14 @@ impl Mission {
             Mission::Apollo11 => &APOLLO11,
             Mission::Apollo12 => &APOLLO12,
             Mission::Apollo14 => &APOLLO14,
+        }
+    }
+
+    /// Its ascent from the surface, when it can be flown (APS-102: Apollo 11 only).
+    pub fn ascent(self) -> Option<&'static Ascent> {
+        match self {
+            Mission::Apollo11 => Some(&APOLLO11_ASCENT),
+            Mission::Apollo12 | Mission::Apollo14 => None,
         }
     }
 
@@ -403,6 +433,78 @@ impl Descent {
     }
 }
 
+/// A lunar ascent: the surface before lift-off to orbit insertion (APS-102).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ascent {
+    /// The start of the scenario, ground elapsed time: about four minutes before TIG.
+    pub start: Duration,
+    /// The time of ignition, ground elapsed time (N33).
+    pub tig: Duration,
+    /// The insertion targets from the ascent PAD (N76): horizontal velocity, ft/s.
+    pub horizontal: f64,
+    /// Radial velocity at insertion, ft/s.
+    pub radial: f64,
+    /// Crossrange to correct, n.mi.
+    pub crossrange: f64,
+    /// The injection altitude above the site, ft (HINJECT).
+    pub altitude: f64,
+    /// The ascent stage without propellants at lift-off, lb.
+    pub ascent_dry: f64,
+    /// The ascent propellant loaded, lb.
+    pub ascent_propellant: f64,
+    /// The RCS propellant at lift-off, lb.
+    pub rcs: f64,
+    /// The descent stage left on the surface: structure, lb.
+    pub descent_structure: f64,
+    /// The descent propellant left in its tanks, lb.
+    pub descent_propellant: f64,
+    /// The flown ascent engine burn, lift-off to insertion.
+    pub burn: Duration,
+    /// The ascent propellant left at jettison, lb (no later ascent engine burn).
+    pub propellant_left: f64,
+    /// The flown insertion: altitude, ft.
+    pub flown_altitude: f64,
+    /// The flown insertion: radial velocity, ft/s.
+    pub flown_radial: f64,
+    /// The flown insertion: horizontal velocity, ft/s.
+    pub flown_horizontal: f64,
+    /// The orbit after trimming the residuals: apolune by perilune, n.mi.
+    pub orbit: (f64, f64),
+    /// The debrief's reference points.
+    pub profile: debrief::Profile,
+}
+
+impl Ascent {
+    /// The LM's mass at lift-off, lb.
+    pub fn lift_off_mass(&self) -> f64 {
+        self.ascent_dry + self.ascent_propellant + self.rcs
+    }
+}
+
+/// Apollo 11's ascent [SRC-08 §5.6, table 5-V and the mass properties; SRC-38 for the PAD and
+/// the times]. The ascent dry mass is what the lift-off mass leaves after the loaded propellants
+/// (research R1); the descent stage is the landed mass less the lift-off mass.
+pub const APOLLO11_ASCENT: Ascent = Ascent {
+    start: get(124, 18, 0),
+    tig: get(124, 22, 0),
+    horizontal: 5_534.9,
+    radial: 32.2,
+    crossrange: 1.7,
+    altitude: 60_000.0,
+    ascent_dry: 5_223.6,
+    ascent_propellant: 5_238.0,
+    rcs: 315.0,
+    descent_structure: 4_606.6,
+    descent_propellant: 770.0,
+    burn: Duration::from_secs(435),
+    propellant_left: 402.0,
+    flown_altitude: 60_300.0,
+    flown_radial: 32.0,
+    flown_horizontal: 5_537.0,
+    orbit: (47.3, 9.5),
+    profile: debrief::APOLLO11_ASCENT,
+};
+
 /// GET from hours, minutes and seconds.
 const fn get(h: u64, m: u64, s: u64) -> Duration {
     Duration::from_secs(h * 3600 + m * 60 + s)
@@ -494,6 +596,13 @@ mod tests {
 
     #[test]
     fn nine_phases_in_mission_order() {
+        let a = Mission::Apollo11.ascent().unwrap();
+        assert!((a.lift_off_mass() - 10_776.6).abs() < 1e-9);
+        assert!(
+            (a.lift_off_mass() + a.descent_structure + a.descent_propellant - 16_153.2).abs()
+                < 1e-9
+        );
+        assert!(Mission::Apollo12.ascent().is_none() && Mission::Apollo14.ascent().is_none());
         for (i, phase) in PHASES.iter().enumerate() {
             assert_eq!(phase.number, format!("{:02}", i + 1));
             assert!(!phase.name.is_empty() && !phase.briefing.is_empty());
@@ -559,11 +668,26 @@ mod tests {
     }
 
     #[test]
-    fn only_the_powered_descent_can_be_flown() {
-        let flyable: Vec<_> = PHASES.iter().filter(|p| p.flyable()).collect();
-        assert_eq!(flyable.len(), 1);
-        assert_eq!(flyable[0].name, "Powered descent");
+    fn the_descent_and_apollo_11_s_ascent_can_be_flown() {
+        let names = |phases: &[Phase]| -> Vec<&str> {
+            phases
+                .iter()
+                .filter(|p| p.flyable())
+                .map(|p| p.name)
+                .collect()
+        };
+        assert_eq!(names(&PHASES), ["Powered descent", "Ascent to orbit"]);
         assert_eq!(PHASES.iter().position(Phase::flyable), Some(FIRST));
+        assert_eq!(PHASES[ASCENT].number, "07");
+        for phases in [&PHASES_12, &PHASES_14] {
+            assert_eq!(names(phases), ["Powered descent"]);
+            assert_eq!(phases[ASCENT].name, "Ascent to orbit");
+        }
+        assert!(
+            PHASES[ASCENT]
+                .briefing
+                .contains("V25N76E +55349E +00322E +00017E")
+        );
     }
 
     #[test]

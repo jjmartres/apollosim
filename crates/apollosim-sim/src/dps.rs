@@ -109,6 +109,7 @@ pub struct Dps {
     low_level: bool,
     layout: MassLayout,
     clock_us: u64,
+    safed: bool,
 }
 
 /// Off, gimbal centred, the stand-in trim on, the placeholder layout.
@@ -124,6 +125,7 @@ impl Default for Dps {
             low_level: false,
             layout: MassLayout::default(),
             clock_us: 0,
+            safed: false,
         }
     }
 }
@@ -200,6 +202,21 @@ impl Dps {
     /// Whether the propellant low-level warning has latched.
     pub fn low_level(&self) -> bool {
         self.low_level
+    }
+
+    /// Safes the engine for good: ENGINE ARM away from DES, or the descent stage left behind
+    /// (APS-102). It stops at once and ignores ENGINE ON from then on.
+    pub fn safe(&mut self) {
+        self.safed = true;
+        self.on = false;
+        self.requests.clear();
+        self.target = 0.0;
+        self.thrust = 0.0;
+    }
+
+    /// Whether the engine is safed.
+    pub fn safed(&self) -> bool {
+        self.safed
     }
 
     /// Whether the stand-in trim loop drives the gimbal (else the computer's trim drives do).
@@ -286,7 +303,7 @@ impl Model for Dps {
         let seconds = dt.as_secs_f64();
         // Valves and throttle: the request takes effect after the lag, then the throttle travels.
         match commands.engine {
-            Engine::On => self.on = true,
+            Engine::On => self.on = !self.safed,
             Engine::Off => self.on = false,
             Engine::NoCommand => {}
         }

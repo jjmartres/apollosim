@@ -15,13 +15,13 @@ use apollosim_agc::{
     reference::Reference,
 };
 use apollosim_sim::{
-    debrief::{Debrief, fuel_profile},
+    debrief::{Debrief, fuel_profile_of},
     dps::RATED_THRUST,
     math::Vec3,
-    mission::FIRST,
+    mission::{ASCENT, FIRST},
     moon::sun,
     rcs,
-    scenario::{Flight, Options, Recording},
+    scenario::{Flight, FlightPhase, Options, Recording},
     simulation::Simulation,
     sky::{sky, stars},
     time::TimeControl,
@@ -34,7 +34,8 @@ use apollosim_tui::{
         ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, DebriefView, DebuggerPanel,
         Dsky, Entry, Fdai, FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect,
         Panel, Pill, Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor,
-        RateScale, ReferencePanel, TapeMeter, TapeReading, Timeline, blink_on, key_at, log_lines,
+        RateScale, ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on,
+        key_at, log_lines,
     },
 };
 
@@ -534,7 +535,15 @@ impl App {
             }
             KeyCode::Enter if !self.help => {
                 if phases[self.chosen].flyable() {
-                    let mut flight = Flight::new(self.options);
+                    let phase = if self.chosen == ASCENT {
+                        FlightPhase::Ascent
+                    } else {
+                        FlightPhase::Descent
+                    };
+                    let mut flight = Flight::new(Options {
+                        phase,
+                        ..self.options
+                    });
                     flight.crew_mut().mode_select_pgncs = self.switches.mode == ModeSelect::Pgncs;
                     self.flight = Some(Box::new(flight));
                     self.debrief = false;
@@ -862,8 +871,13 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
     name.render(Rect { x, ..header }.intersection(header), buf);
     let mission = flight.options().mission;
     let stage = format!(
-        "{} · powered descent · debrief · GET {}",
+        "{} · {} · debrief · GET {}",
         mission.name(),
+        if flight.options().ascent().is_some() {
+            "ascent to orbit"
+        } else {
+            "powered descent"
+        },
         flight.get()
     );
     put(
@@ -873,9 +887,11 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
         &stage,
         Style::new().fg(t.subtext1),
     );
-    let fuel = fuel_profile(mission);
+    let ascent = flight.options().ascent().is_some();
+    let fuel = fuel_profile_of(mission, ascent);
     DebriefView::new(t, flight.trace(), Debrief::of(flight), &fuel)
         .mission(mission)
+        .ascent(ascent)
         .replay(flight.is_replay())
         .render(main, buf);
     let hints = if app.help {
@@ -962,8 +978,15 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
     let commands = sim.commands();
     let sensors = sim.sensors();
     let dps = &sim.model().inner().inner().0;
+    let aps = &sim.model().inner().inner().1.0;
+    let ascent = flight.options().ascent();
     let get = flight.get().elapsed().as_secs_f64();
-    let actual = dps.thrust() / RATED_THRUST;
+    // The dust the engine raises: the descent engine's; the ascent engine's only at lift-off.
+    let actual = match ascent {
+        Some(_) if aps.is_on() && sim.on_surface() => 1.0,
+        Some(_) => 0.0,
+        None => dps.thrust() / RATED_THRUST,
+    };
     let mut pixels = app.pixels.borrow_mut();
     if let Some(window) = c.window {
         let panel = Panel::new(t, "CDR window")
@@ -1014,9 +1037,13 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
     )
     .render(pointer, buf, &mut pixels);
     let propulsion = instrument(buf, t, c.propulsion, "PROPULSION", t.peach);
-    PropulsionPanel::new(
-        t,
-        PropulsionReading::new(
+    let reading = match ascent {
+        Some(_) => PropulsionReading::ascent(
+            state.masses.ascent / apollosim_sim::aps::LOADED * 100.0,
+            aps.is_on(),
+            rcs::quantity(state.masses.rcs),
+        ),
+        None => PropulsionReading::new(
             &dps.propellant(state),
             s.monitor,
             commands.thrust,
@@ -1024,10 +1051,14 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
             rcs::quantity(state.masses.rcs),
             dps.low_level(),
         ),
-    )
-    .render(propulsion, buf);
+    };
+    PropulsionPanel::new(t, reading).render(propulsion, buf);
     let log = instrument(buf, t, c.log, "MISSION LOG", t.mauve);
-    let lines = log_lines(flight.events.events());
+    let lines = if ascent.is_some() {
+        ascent_log_lines(flight.events.events())
+    } else {
+        log_lines(flight.events.events())
+    };
     let shown = usize::from(log.height).div_ceil(2);
     let entries: Vec<Entry> = lines[lines.len().saturating_sub(shown)..]
         .iter()
@@ -1068,8 +1099,13 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     x += width + 1;
     let mut stage = match &app.flight {
         Some(flight) => format!(
-            "{} · powered descent · P{:02}{}{}",
+            "{} · {} · P{:02}{}{}",
             flight.options().mission.name(),
+            if flight.options().ascent().is_some() {
+                "ascent to orbit"
+            } else {
+                "powered descent"
+            },
             flight.program(),
             if flight.luminary().is_some() {
                 " · Luminary099"
@@ -2582,6 +2618,37 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
         terminal.draw(|f| draw(f, &app)).unwrap();
         assert!(screen(&terminal).contains("Apollo 12 · powered descent · P63"));
+    }
+
+    #[test]
+    fn apollo_11_s_ascent_is_launched_from_phase_07() {
+        let mut app = App {
+            chosen: FIRST,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Down);
+        app.select_key(KeyCode::Down);
+        app.select_key(KeyCode::Enter);
+        assert_eq!(app.flight().options().phase, FlightPhase::Ascent);
+        assert_eq!(app.flight().program(), 12);
+        assert!(app.flight().sim.on_surface());
+        assert_eq!(app.flight().get().to_string(), "124:18:00");
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(
+            content.contains("Apollo 11 · ascent to orbit · P12"),
+            "{content}"
+        );
+        assert!(content.contains("APS QTY"), "{content}");
+        // Apollo 12 does not fly it yet: Enter on its phase 07 launches nothing.
+        let mut app = App {
+            chosen: ASCENT,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Char('m'));
+        app.select_key(KeyCode::Enter);
+        assert!(app.flight.is_none());
     }
 
     #[test]

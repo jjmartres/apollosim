@@ -21,7 +21,7 @@ pub mod word;
 pub use computer::Computer;
 pub use cpu::{Alarm, Cpu, Fixed, Interrupt, NEWJOB, Sequence};
 pub use debug::Location;
-pub use luminary::{Descent, Luminary};
+pub use luminary::{Descent, Luminary, Surface};
 pub use spacecraft::Spacecraft;
 
 /// One memory cycle (MCT): 12 pulses of the 1.024 MHz clock, 11.71875 µs.

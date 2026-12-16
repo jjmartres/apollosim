@@ -1226,6 +1226,7 @@ fn draw_debrief(frame: &mut Frame, t: &Theme) {
         fuel: 3.6,
         speed: Some(1.9),
         score: Some(score(Outcome::Nominal, 214.0, 3.6, 1.9)),
+        insertion: None,
     };
     DebriefView::new(t, &trace, debrief, &fuel).render(main.inner(Margin::new(1, 0)), buf);
 }
