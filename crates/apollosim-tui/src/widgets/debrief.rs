@@ -1,11 +1,8 @@
-//! [`DebriefView`]: the debrief of a flight (APS-73): three charts of the flight against the
-//! Apollo 11 profile (altitude, altitude rate, descent propellant) and a summary with the score.
+//! [`DebriefView`]: the debrief of a flight (APS-73): three charts of the flight against its
+//! mission's profile (altitude, altitude rate, descent propellant) and a summary with the score.
 
 use apollosim_sim::{
-    debrief::{ALTITUDE, Debrief, RATE},
-    scenario::Sample,
-    time::SimClock,
-    touchdown::Outcome,
+    debrief::Debrief, mission::Mission, scenario::Sample, time::SimClock, touchdown::Outcome,
 };
 use ratatui::{
     buffer::Buffer,
@@ -30,10 +27,11 @@ pub struct DebriefView<'a> {
     debrief: Debrief,
     fuel: &'a [(f64, f64)],
     replay: bool,
+    mission: Mission,
 }
 
 impl<'a> DebriefView<'a> {
-    /// The debrief of a flight whose `trace` and `debrief` are given, against Apollo 11's
+    /// The debrief of a flight whose `trace` and `debrief` are given, against its mission's
     /// altitude and rate points and its propellant points `fuel`
     /// ([`apollosim_sim::debrief::fuel_profile`]).
     pub fn new(
@@ -48,7 +46,13 @@ impl<'a> DebriefView<'a> {
             debrief,
             fuel,
             replay: false,
+            mission: Mission::Apollo11,
         }
+    }
+
+    /// The mission flown, whose profile the flight is charted against (Apollo 11 by default).
+    pub fn mission(self, mission: Mission) -> Self {
+        Self { mission, ..self }
     }
 
     /// Says that the flight debriefed is a replay.
@@ -83,12 +87,17 @@ impl Widget for DebriefView<'_> {
         let [charts, summary] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(SUMMARY)]).areas(area);
         let rows = Layout::vertical([Constraint::Fill(1); 3]).split(charts);
-        let first = self.trace.first().map_or(ALTITUDE[0].0, |s| s.get);
+        let profile = self.mission.descent().profile;
+        let (reference_altitude, reference_rate) = (profile.altitude, profile.rate);
+        let first = self
+            .trace
+            .first()
+            .map_or(reference_altitude[0].0, |s| s.get);
         let last = self
             .trace
             .last()
             .map_or(first, |s| s.get)
-            .max(ALTITUDE[ALTITUDE.len() - 1].0);
+            .max(reference_altitude[reference_altitude.len() - 1].0);
         let x = [first, last];
         let series = |f: fn(&Sample) -> f64| -> Vec<(f64, f64)> {
             self.trace.iter().map(|s| (s.get, f(s))).collect()
@@ -105,15 +114,15 @@ impl Widget for DebriefView<'_> {
             (
                 "ALTITUDE · ft",
                 &altitude,
-                &ALTITUDE[..],
-                range(&altitude, &ALTITUDE, [0.0, 1_000.0]),
+                reference_altitude,
+                range(&altitude, reference_altitude, [0.0, 1_000.0]),
                 t.sapphire,
             ),
             (
                 "ALTITUDE RATE · ft/s",
                 &rate,
-                &RATE[..],
-                range(&rate, &RATE, [-10.0, 10.0]),
+                reference_rate,
+                range(&rate, reference_rate, [-10.0, 10.0]),
                 t.lavender,
             ),
             (
@@ -125,13 +134,24 @@ impl Widget for DebriefView<'_> {
             ),
         ];
         for ((title, own, theirs, y, accent), &row) in charts.into_iter().zip(rows.iter()) {
-            chart(t, buf, row, title, accent, own, theirs, x, y);
+            chart(
+                t,
+                buf,
+                row,
+                title,
+                accent,
+                own,
+                theirs,
+                x,
+                y,
+                self.mission.name(),
+            );
         }
         self.summary(buf, summary);
     }
 }
 
-/// One chart: the flight `own` as a line, Apollo 11 `theirs` as dots, over `x` and `y`.
+/// One chart: the flight `own` as a line, the `mission`'s `theirs` as dots, over `x` and `y`.
 #[allow(clippy::too_many_arguments)]
 fn chart(
     t: &Theme,
@@ -143,6 +163,7 @@ fn chart(
     theirs: &[(f64, f64)],
     x: [f64; 2],
     y: [f64; 2],
+    mission: &str,
 ) {
     let panel = Panel::new(t, title).accent(accent);
     let inner = panel.block().inner(area);
@@ -156,7 +177,7 @@ fn chart(
             .style(Style::new().fg(accent))
             .data(own),
         Dataset::default()
-            .name("Apollo 11")
+            .name(mission)
             .marker(Marker::Dot)
             .graph_type(GraphType::Scatter)
             .style(Style::new().fg(t.yellow))
@@ -209,7 +230,11 @@ impl DebriefView<'_> {
         let rows = [
             ("OUTCOME", outcome.to_owned(), tone),
             ("SCORE", score, t.mauve),
-            ("FROM TARGET", format!("{:.0} m", d.distance), t.text),
+            (
+                &*format!("FROM {}", d.target.to_uppercase()),
+                format!("{:.0} m", d.distance),
+                t.text,
+            ),
             ("PROPELLANT", format!("{:.1} %", d.fuel), t.text),
             ("TOUCHDOWN", speed, t.text),
         ];
@@ -240,7 +265,7 @@ impl DebriefView<'_> {
             inner,
             x,
             y.saturating_add(1),
-            "•  Apollo 11",
+            &format!("•  {}", self.mission.name()),
             Style::new().fg(t.yellow),
         );
         put(
@@ -248,7 +273,10 @@ impl DebriefView<'_> {
             inner,
             x,
             y.saturating_add(2),
-            "   SRC-06, SRC-08",
+            match self.mission {
+                Mission::Apollo11 => "   SRC-06, SRC-08",
+                Mission::Apollo12 => "   SRC-32, SRC-33",
+            },
             Style::new().fg(t.subtext0),
         );
     }
@@ -258,7 +286,7 @@ impl DebriefView<'_> {
 mod tests {
     use super::*;
     use crate::widgets::test_support::stays_inside;
-    use apollosim_sim::debrief::{fuel_profile, score};
+    use apollosim_sim::debrief::{ALTITUDE, fuel_profile, score};
 
     fn trace() -> Vec<Sample> {
         (0..=1_400)
@@ -277,6 +305,7 @@ mod tests {
 
     fn landed() -> Debrief {
         Debrief {
+            target: "target",
             outcome: Some(Outcome::Nominal),
             distance: 120.0,
             fuel: 6.1,
@@ -297,10 +326,38 @@ mod tests {
     }
 
     #[test]
+    fn apollo12_is_charted_against_its_own_profile() {
+        let t = Theme::default();
+        let start = Mission::Apollo12.descent().start().as_secs_f64();
+        let trace: Vec<Sample> = trace()
+            .into_iter()
+            .map(|s| Sample {
+                get: s.get - ALTITUDE[0].0 + 600.0 + start,
+                ..s
+            })
+            .collect();
+        let fuel = fuel_profile(Mission::Apollo12);
+        let area = Rect::new(0, 0, 160, 46);
+        let mut buf = Buffer::empty(area);
+        let debrief = Debrief {
+            target: "Surveyor III",
+            ..landed()
+        };
+        DebriefView::new(&t, &trace, debrief, &fuel)
+            .mission(Mission::Apollo12)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for part in ["FROM SURVEYOR III", "Apollo 12", "SRC-32, SRC-33", "110:10"] {
+            assert!(s.contains(part), "{part}\n{s}");
+        }
+        assert!(!s.contains("Apollo 11"), "{s}");
+    }
+
+    #[test]
     fn three_charts_and_the_summary() {
         let t = Theme::default();
         let trace = trace();
-        let fuel = fuel_profile();
+        let fuel = fuel_profile(Mission::Apollo11);
         let area = Rect::new(0, 0, 160, 46);
         let mut buf = Buffer::empty(area);
         DebriefView::new(&t, &trace, landed(), &fuel).render(area, &mut buf);
@@ -332,7 +389,7 @@ mod tests {
     fn in_flight_and_in_a_replay() {
         let t = Theme::default();
         let trace = trace();
-        let fuel = fuel_profile();
+        let fuel = fuel_profile(Mission::Apollo11);
         let area = Rect::new(0, 0, 120, 30);
         let mut buf = Buffer::empty(area);
         let flying = Debrief {
@@ -366,7 +423,7 @@ mod tests {
     fn drawing_is_fast() {
         let t = Theme::default();
         let trace = trace();
-        let fuel = fuel_profile();
+        let fuel = fuel_profile(Mission::Apollo11);
         let area = Rect::new(0, 0, 160, 46);
         let mut buf = Buffer::empty(area);
         let runs = 200;
@@ -382,7 +439,7 @@ mod tests {
     #[test]
     fn stays_inside_its_area() {
         let trace = trace();
-        let fuel = fuel_profile();
+        let fuel = fuel_profile(Mission::Apollo11);
         stays_inside(|t, area, buf| {
             DebriefView::new(t, &trace, landed(), &fuel).render(area, buf);
         });

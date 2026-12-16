@@ -1685,8 +1685,9 @@ that I can try the first pinpoint landing.
   distance to Surveyor III.
 
 **Notes:** this runs on Luminary099, not on Apollo 12's Luminary116, and the debrief and the
-docs say so. How the update is entered depends on what Luminary099 offers, an uplink or a DSKY
-noun. The spec settles this from the listing (SRC-01).
+docs say so. Luminary099's Noun 69 is a spare (SRC-01), so the crew cannot key the update as
+Conrad and Bean did (V21N69, plus 04200 ft); the ground uplinks it instead, to either computer, at
+110:22:27, when it was entered on the day (SRC-32, SRC-33). Settled in `specs/106-apollo12`.
 
 ### APS-113 · [Story] Apollo 14 abort-switch workaround
 

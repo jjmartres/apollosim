@@ -12,7 +12,7 @@
 //! The art costs more than a frame: [`MissionSelect::render_cached`] keeps it in an [`ArtCache`]
 //! and repaints it only when the size or the flavor changes.
 
-use apollosim_sim::mission::Phase;
+use apollosim_sim::mission::{Mission, Phase};
 use ratatui::{
     buffer::{Buffer, Cell},
     layout::{Constraint, Layout, Margin, Rect},
@@ -34,7 +34,8 @@ pub const TALL_FROM: u16 = 46;
 /// The art's caption.
 const CAPTION: &str = "Earthrise · Apollo 8 · 24 Dec 1968";
 /// The line under the title.
-const SUBTITLE: (&str, &str) = ("Apollo 11", " · July 1969 · Luminary099 / Comanche055");
+/// What follows the mission's name and date in the subtitle: the flight software.
+const SOFTWARE: &str = "Luminary099 / Comanche055";
 /// What a phase that cannot be flown reads.
 pub const COMING_SOON: &str = "coming soon";
 
@@ -45,6 +46,7 @@ pub struct MissionSelect<'a> {
     phases: &'a [Phase],
     chosen: usize,
     options: &'a [Choice<'a>],
+    mission: Mission,
 }
 
 /// A difficulty option shown in the briefing of a phase that can be flown: its key, its name and
@@ -59,7 +61,13 @@ impl<'a> MissionSelect<'a> {
             phases,
             chosen,
             options: &[],
+            mission: Mission::Apollo11,
         }
+    }
+
+    /// The mission named in the subtitle (Apollo 11 by default).
+    pub fn mission(self, mission: Mission) -> Self {
+        Self { mission, ..self }
     }
 
     /// Lists the difficulty `options` under the briefing of a phase that can be flown.
@@ -134,14 +142,15 @@ impl MissionSelect<'_> {
             );
         }
         let bold = Style::new().fg(t.text).add_modifier(Modifier::BOLD);
-        put(buf, subtitle, subtitle.x, subtitle.y, SUBTITLE.0, bold);
-        let x = subtitle.x + u16::try_from(SUBTITLE.0.chars().count()).unwrap_or(0);
+        let name = self.mission.name();
+        put(buf, subtitle, subtitle.x, subtitle.y, name, bold);
+        let x = subtitle.x + u16::try_from(name.chars().count()).unwrap_or(0);
         put(
             buf,
             subtitle,
             x,
             subtitle.y,
-            SUBTITLE.1,
+            &format!(" · {} · {SOFTWARE}", self.mission.date()),
             Style::new().fg(t.overlay1),
         );
         self.list(buf, list, if tall { 2 } else { 1 });
@@ -287,8 +296,31 @@ impl MissionSelect<'_> {
         if phase.flight.is_none() {
             return;
         }
-        for (y, (key, name, value)) in (y.saturating_add(2)..inner.bottom()).zip(self.options) {
-            let x = put_span(buf, inner, inner.x, y, key, Style::new().fg(t.mauve));
+        // One column, or two side by side when the rows left are too few.
+        let top = y.saturating_add(2);
+        let rows = usize::from(inner.bottom().saturating_sub(top));
+        if rows == 0 {
+            return;
+        }
+        let per_column = if self.options.len() > rows {
+            self.options.len().div_ceil(2)
+        } else {
+            self.options.len()
+        };
+        let half = inner.width / 2;
+        for (i, (key, name, value)) in self.options.iter().enumerate() {
+            let (column, row) = (i / per_column.max(1), i % per_column.max(1));
+            let Ok(row) = u16::try_from(row) else { break };
+            let y = top.saturating_add(row);
+            if y >= inner.bottom() {
+                continue;
+            }
+            let x = if column == 0 {
+                inner.x
+            } else {
+                inner.x.saturating_add(half)
+            };
+            let x = put_span(buf, inner, x, y, key, Style::new().fg(t.mauve));
             let x = put_span(buf, inner, x + 1, y, name, body);
             put(buf, inner, x + 1, y, value, Style::new().fg(t.lavender));
         }
@@ -721,6 +753,25 @@ mod tests {
                 .replace("a alarms on", "           ")
                 .replace("f fuel margin tight", "                   ")
         );
+    }
+
+    #[test]
+    fn apollo12_names_its_mission_and_its_descent() {
+        use apollosim_sim::mission::PHASES_12;
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 160, 46);
+        let mut buf = Buffer::empty(area);
+        MissionSelect::new(&t, &PHASES_12, FIRST)
+            .mission(Mission::Apollo12)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for part in [
+            "Apollo 12 · November 1969 · Luminary099 / Comanche055",
+            "Powered descent — Ocean of Storms",
+            "Surveyor III",
+        ] {
+            assert!(s.contains(part), "{part}\n{s}");
+        }
     }
 
     #[test]

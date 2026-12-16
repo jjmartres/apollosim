@@ -18,7 +18,7 @@ use apollosim_sim::{
     debrief::{Debrief, fuel_profile},
     dps::RATED_THRUST,
     math::Vec3,
-    mission::{FIRST, PHASES},
+    mission::FIRST,
     moon::sun,
     rcs,
     scenario::{Flight, Options, Recording},
@@ -223,7 +223,7 @@ struct App {
     look: Look,
     /// The mission select screen, the cockpit or the DSKY sandbox.
     screen: Screen,
-    /// The phase chosen on the mission select screen, an index in [`PHASES`].
+    /// The phase chosen on the mission select screen, an index in the mission's phases.
     chosen: usize,
     /// The difficulty options chosen on the mission select screen.
     options: Options,
@@ -523,7 +523,8 @@ impl App {
     /// A key on the mission select screen: arrows choose, Enter launches a phase that can be
     /// flown; only theme, help and quit work besides, so that no key reaches the computer.
     fn select_key(&mut self, code: KeyCode) -> Flow {
-        let last = PHASES.len() - 1;
+        let phases = self.options.mission.phases();
+        let last = phases.len() - 1;
         match code {
             KeyCode::Up | KeyCode::Char('k') if !self.help => {
                 self.chosen = self.chosen.saturating_sub(1);
@@ -532,8 +533,8 @@ impl App {
                 self.chosen = (self.chosen + 1).min(last);
             }
             KeyCode::Enter if !self.help => {
-                if PHASES[self.chosen].flyable() {
-                    let mut flight = Flight::apollo11(self.options);
+                if phases[self.chosen].flyable() {
+                    let mut flight = Flight::new(self.options);
                     flight.crew_mut().mode_select_pgncs = self.switches.mode == ModeSelect::Pgncs;
                     self.flight = Some(Box::new(flight));
                     self.debrief = false;
@@ -547,6 +548,10 @@ impl App {
             KeyCode::Char('f') if !self.help => self.options.fuel = self.options.fuel.next(),
             KeyCode::Char('c') if !self.help => {
                 self.options.computer = self.options.computer.next()
+            }
+            KeyCode::Char('m') if !self.help => self.options.mission = self.options.mission.next(),
+            KeyCode::Char('u') if !self.help && self.options.mission.descent().update.is_some() => {
+                self.options.site_update = !self.options.site_update;
             }
             KeyCode::Char('l') if !self.help => self.resume_flight(),
             _ => match keys::action(code, self.view) {
@@ -815,11 +820,16 @@ fn missions(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
         ("b", "boulders", if o.boulders { "on" } else { "off" }),
         ("f", "fuel margin", o.fuel.name()),
         ("c", "computer", o.computer.name()),
+        ("m", "mission", o.mission.name()),
     ];
+    if o.mission.descent().update.is_some() {
+        options.push(("u", "site update", if o.site_update { "on" } else { "off" }));
+    }
     if app.saved.is_some() {
         options.push(("l", "saved flight", &saved));
     }
-    MissionSelect::new(t, &PHASES, app.chosen)
+    MissionSelect::new(t, o.mission.phases(), app.chosen)
+        .mission(o.mission)
         .options(&options)
         .render_cached(main, buf, &mut app.art.borrow_mut());
     let hints = if app.help {
@@ -850,8 +860,10 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
     let x = header.x + 1;
     let width = name.width();
     name.render(Rect { x, ..header }.intersection(header), buf);
+    let mission = flight.options().mission;
     let stage = format!(
-        "Apollo 11 · powered descent · debrief · GET {}",
+        "{} · powered descent · debrief · GET {}",
+        mission.name(),
         flight.get()
     );
     put(
@@ -861,8 +873,9 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
         &stage,
         Style::new().fg(t.subtext1),
     );
-    let fuel = fuel_profile();
+    let fuel = fuel_profile(mission);
     DebriefView::new(t, flight.trace(), Debrief::of(flight), &fuel)
+        .mission(mission)
         .replay(flight.is_replay())
         .render(main, buf);
     let hints = if app.help {
@@ -1055,7 +1068,8 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     x += width + 1;
     let mut stage = match &app.flight {
         Some(flight) => format!(
-            "Apollo 11 · powered descent · P{:02}{}{}",
+            "{} · powered descent · P{:02}{}{}",
+            flight.options().mission.name(),
             flight.program(),
             if flight.luminary().is_some() {
                 " · Luminary099"
@@ -1877,7 +1891,7 @@ mod tests {
             script.push((secs(t), press(code)));
         }
         // Tall enough for the DSKY's title to show above the help.
-        let (terminal, stats, saved) = run_sized(Look::default(), (160, 52), script);
+        let (terminal, stats, saved) = run_sized(Look::default(), (160, 54), script);
         let content = screen(&terminal);
         assert!(content.contains("◆ Help") && content.contains("PAUSED"));
         assert!(find(&terminal, "◆ DSKY · LGC").is_some(), "{content}");
@@ -2528,16 +2542,53 @@ mod tests {
     }
 
     #[test]
+    fn m_chooses_apollo_12_and_u_its_site_update() {
+        let content = screen(&missions_after("m"));
+        for part in [
+            "Apollo 12 · November 1969",
+            "m mission Apollo 12",
+            "u site update on",
+            "Powered descent — Ocean of Storms",
+        ] {
+            assert!(content.contains(part), "{part}\n{content}");
+        }
+        assert!(screen(&missions_after("mu")).contains("u site update off"));
+        assert!(screen(&missions_after("mm")).contains("Apollo 11 · July 1969"));
+        let mut app = App {
+            chosen: FIRST,
+            ..App::default()
+        };
+        // u does nothing for Apollo 11.
+        app.select_key(KeyCode::Char('u'));
+        assert!(app.options.site_update);
+        for c in ['m', 'u'] {
+            app.select_key(KeyCode::Char(c));
+        }
+        app.select_key(KeyCode::Enter);
+        let options = app.flight().options();
+        assert_eq!(
+            (options.mission, options.site_update),
+            (apollosim_sim::mission::Mission::Apollo12, false)
+        );
+        assert_eq!(app.flight().get().to_string(), "110:10:38");
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        assert!(screen(&terminal).contains("Apollo 12 · powered descent · P63"));
+    }
+
+    #[test]
     fn the_options_are_chosen_on_the_select_screen_and_flown() {
         let content = screen(&missions_after(""));
         for part in [
             "a alarms off",
             "b boulders on",
-            "f fuel margin Apollo 11",
+            "f fuel margin as flown",
             "c computer simplified",
+            "m mission Apollo 11",
         ] {
             assert!(content.contains(part), "{part}");
         }
+        assert!(!content.contains("site update"), "Apollo 11 has none");
         let content = screen(&missions_after("abffc"));
         for part in [
             "a alarms on",

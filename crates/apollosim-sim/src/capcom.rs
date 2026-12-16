@@ -21,6 +21,15 @@
 //! - engine shutdown after contact: "We copy you down, Eagle." 12 s later and the "Tranquility"
 //!   reply 21 s later [shutdown about 102:45:45, calls 102:45:57 and 102:46:06].
 //!
+//! Apollo 12 (APS-106) has its own script, Carr's words and delays in the Apollo 12 transcript
+//! [SRC-33]: the burn-time calls at 1:56, 3:15, 4:01, 6:03 and 8:00 [110:22:34 to 110:28:38,
+//! ignition 110:20:38]; "Copy P64" 6 s and "Go for landing" 34 s after P64 [110:29:11, 110:29:17,
+//! 110:29:45]; "Low level" 9 s and "30 seconds" 28 s after the low-level light [110:31:59.6,
+//! 110:32:09, 110:32:28]; "Copy Contact" at contact [110:32:36] and "You're stay for T1" 128 s
+//! after the shutdown [110:34:44]. The landing site update, keyed by the crew with Noun 69 on
+//! Apollo 12, is uplinked here, and CAPCOM says so (see [`crate::mission`]). The executive
+//! overflow answers are Apollo 11's: Apollo 12 had none.
+//!
 //! Simplifications: the flight controllers' judgment is a fixed delay; the crew's transmissions
 //! are not simulated (the "Tranquility" reply follows the shutdown call-out); Bingo is 94 s after
 //! the light, as the ALSJ commentary gives it, not recomputed from the propellant flow.
@@ -29,7 +38,7 @@ use std::time::Duration;
 
 use apollosim_agc::dsky::Light;
 
-use crate::{events::Observation, time::SimClock};
+use crate::{events::Observation, mission::Mission, time::SimClock};
 
 /// What CAPCOM watches, at one instant.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -62,6 +71,20 @@ pub enum Callout {
     CopyYouDown,
     /// The reply to "Tranquility Base here".
     Tranquility,
+    /// Apollo 12: the landing site update uplinked (adapted from the crew's Noun 69 entry).
+    SiteUpdate,
+    /// Apollo 12: the burn going well, at 2, 3, 4, 6 or 8 minutes.
+    LookingGood(u8),
+    /// Apollo 12: P64 seen on the downlink.
+    CopyP64,
+    /// Apollo 12: Go for landing.
+    IntrepidGoForLanding,
+    /// Apollo 12: the low-level light seen on the ground.
+    LowLevel,
+    /// Apollo 12: contact seen on the ground.
+    CopyContact,
+    /// Apollo 12: stay for the first lift-off opportunity.
+    StayForT1,
 }
 
 impl Callout {
@@ -82,6 +105,22 @@ impl Callout {
             Self::Tranquility => "Roger, Tranquility. We copy you on the ground. You got a bunch \
                                   of guys about to turn blue. We're breathing again. Thanks a lot."
                 .to_owned(),
+            Self::SiteUpdate => {
+                "Intrepid, Houston. Landing site update, plus 04200, uplinked.".to_owned()
+            }
+            Self::LookingGood(2) => "Intrepid, Houston. Looking good at 2.".to_owned(),
+            Self::LookingGood(3) => {
+                "Intrepid; Houston. Roger, you're looking good at three.".to_owned()
+            }
+            Self::LookingGood(4) => {
+                "Intrepid; Houston. You're Go at four. And Go past five.".to_owned()
+            }
+            Self::LookingGood(n) => format!("Intrepid, Houston. You're looking good at {n}."),
+            Self::CopyP64 => "Roger. Copy P64.".to_owned(),
+            Self::IntrepidGoForLanding => "Intrepid, Houston. Go for landing.".to_owned(),
+            Self::LowLevel => "Low level.".to_owned(),
+            Self::CopyContact => "Roger. Copy Contact.".to_owned(),
+            Self::StayForT1 => "Intrepid, Houston. You're stay for T1.".to_owned(),
         }
     }
 }
@@ -106,18 +145,57 @@ const LATER_ALARM: Duration = Duration::from_secs(6);
 const THROTTLE_DOWN: Duration = Duration::from_secs(5);
 /// Below this commanded thrust the engine has left the fixed throttle point (92.5%).
 const THROTTLED: f64 = 0.9;
-/// Burn times of the "looking great" calls, seconds, with the minute each one names.
-const BURN_CALLS: [(u64, u8); 3] = [(420, 7), (480, 8), (525, 9)];
-/// Delay of the Go for landing after P64 is selected.
-const GO_FOR_LANDING: Duration = Duration::from_secs(26);
-/// From the DES QTY light to the Bingo call.
-const BINGO: Duration = Duration::from_secs(94);
-/// Delays of the shutdown call-out and of the "Tranquility" reply.
-const DOWN: [Duration; 2] = [Duration::from_secs(12), Duration::from_secs(21)];
+/// One mission's call-outs: each with its delay, in seconds, after its trigger.
+struct Script {
+    /// Acknowledge the throttle down.
+    throttle_down: bool,
+    /// By burn time.
+    burn: &'static [(u64, Callout)],
+    /// After P64 is selected.
+    p64: &'static [(u64, Callout)],
+    /// After the DES QTY light; cancelled by contact.
+    low_level: &'static [(u64, Callout)],
+    /// After contact.
+    contact: &'static [(u64, Callout)],
+    /// After the engine shutdown on the surface.
+    shutdown: &'static [(u64, Callout)],
+}
+
+/// Apollo 11's: Go for landing 26 s after P64; the DES QTY light 94 s before Bingo, with calls
+/// 60 and 30 s before it; the shutdown call-out and the "Tranquility" reply 12 and 21 s after.
+const APOLLO11: Script = Script {
+    throttle_down: true,
+    burn: &[
+        (420, Callout::LookingGreat(7)),
+        (480, Callout::LookingGreat(8)),
+        (525, Callout::LookingGreat(9)),
+    ],
+    p64: &[(26, Callout::GoForLanding)],
+    low_level: &[(94 - 60, Callout::Fuel(60)), (94 - 30, Callout::Fuel(30))],
+    contact: &[],
+    shutdown: &[(12, Callout::CopyYouDown), (21, Callout::Tranquility)],
+};
+
+/// Apollo 12's [SRC-33].
+const APOLLO12: Script = Script {
+    throttle_down: false,
+    burn: &[
+        (116, Callout::LookingGood(2)),
+        (195, Callout::LookingGood(3)),
+        (241, Callout::LookingGood(4)),
+        (363, Callout::LookingGood(6)),
+        (480, Callout::LookingGood(8)),
+    ],
+    p64: &[(6, Callout::CopyP64), (34, Callout::IntrepidGoForLanding)],
+    low_level: &[(9, Callout::LowLevel), (28, Callout::Fuel(30))],
+    contact: &[(0, Callout::CopyContact)],
+    shutdown: &[(128, Callout::StayForT1)],
+};
 
 /// Mission Control's voice loop.
 #[derive(Clone, Debug, Default)]
 pub struct Capcom {
+    mission: Mission,
     last: Situation,
     ignition: Option<Duration>,
     alarm_answered: bool,
@@ -126,9 +204,19 @@ pub struct Capcom {
 }
 
 impl Capcom {
-    /// Nothing said yet.
-    pub fn new() -> Self {
-        Self::default()
+    /// Nothing said yet, `mission`'s script.
+    pub fn new(mission: Mission) -> Self {
+        Self {
+            mission,
+            ..Self::default()
+        }
+    }
+
+    fn script(&self) -> &'static Script {
+        match self.mission {
+            Mission::Apollo11 => &APOLLO11,
+            Mission::Apollo12 => &APOLLO12,
+        }
     }
 
     /// Reads `now` at `met` and returns the call-outs due, in order.
@@ -154,34 +242,46 @@ impl Capcom {
         if o.engine_on && !last.engine_on && self.ignition.is_none() {
             self.ignition = Some(t);
         }
-        if o.engine_on && self.last.thrust >= THROTTLED && now.thrust < THROTTLED {
+        let script = self.script();
+        let after = |s: u64| t + Duration::from_secs(s);
+        if script.throttle_down
+            && o.engine_on
+            && self.last.thrust >= THROTTLED
+            && now.thrust < THROTTLED
+        {
             self.once(t + THROTTLE_DOWN, Callout::ThrottleDown);
         }
         if let Some(t0) = self.ignition
             && o.engine_on
             && matches!(o.program, Some(63 | 64))
         {
-            for (burn, minute) in BURN_CALLS {
+            for &(burn, callout) in script.burn {
                 if t >= t0 + Duration::from_secs(burn) {
-                    self.once(t, Callout::LookingGreat(minute));
+                    self.once(t, callout);
                 }
             }
         }
         if o.program == Some(64) && last.program != Some(64) && o.engine_on {
-            self.once(t + GO_FOR_LANDING, Callout::GoForLanding);
+            for &(delay, callout) in script.p64 {
+                self.once(after(delay), callout);
+            }
         }
         if o.des_qty && !last.des_qty {
-            for left in [60, 30] {
-                let due = t + BINGO - Duration::from_secs(u64::from(left));
-                self.once(due, Callout::Fuel(left));
+            for &(delay, callout) in script.low_level {
+                self.once(after(delay), callout);
             }
         }
         if o.contact && !last.contact {
-            self.pending.retain(|(_, c)| !matches!(c, Callout::Fuel(_)));
+            self.pending
+                .retain(|(_, c)| !matches!(c, Callout::Fuel(_) | Callout::LowLevel));
+            for &(delay, callout) in script.contact {
+                self.once(after(delay), callout);
+            }
         }
         if o.contact && !o.engine_on && last.engine_on {
-            self.once(t + DOWN[0], Callout::CopyYouDown);
-            self.once(t + DOWN[1], Callout::Tranquility);
+            for &(delay, callout) in script.shutdown {
+                self.once(after(delay), callout);
+            }
         }
         self.last = *now;
         self.pending.sort_by_key(|&(due, _)| due);
@@ -207,7 +307,16 @@ mod tests {
     /// Runs `situation(t)` (t in seconds) for `seconds`, returning each call-out with its time,
     /// whole seconds.
     fn run(seconds: u64, situation: impl Fn(f64) -> Situation) -> Vec<(u64, Callout)> {
-        let mut capcom = Capcom::new();
+        run_for(Mission::Apollo11, seconds, situation)
+    }
+
+    /// [`run`] with `mission`'s script.
+    fn run_for(
+        mission: Mission,
+        seconds: u64,
+        situation: impl Fn(f64) -> Situation,
+    ) -> Vec<(u64, Callout)> {
+        let mut capcom = Capcom::new(mission);
         let mut clock = SimClock::default();
         let mut said = Vec::new();
         while clock.elapsed().as_secs() < seconds {
@@ -338,6 +447,56 @@ mod tests {
         );
         // Never without an ignition.
         assert!(run(600, |_| Situation::default()).is_empty());
+    }
+
+    #[test]
+    fn apollo12_has_carrs_calls() {
+        // Ignition at 10 s, P64 at 520 s, the low-level light at 690 s, contact at 720 s and
+        // shutdown at 721 s.
+        let said = run_for(Mission::Apollo12, 900, |t| {
+            let mut s = burning(if t >= 520.0 { 64 } else { 63 });
+            s.observation.engine_on = (10.0..721.0).contains(&t);
+            s.observation.des_qty = t >= 690.0;
+            s.observation.contact = t >= 720.0;
+            s.thrust = if t >= 400.0 { 0.6 } else { 0.925 };
+            s
+        });
+        assert_eq!(
+            said,
+            [
+                (126, Callout::LookingGood(2)),
+                (205, Callout::LookingGood(3)),
+                (251, Callout::LookingGood(4)),
+                (373, Callout::LookingGood(6)),
+                (490, Callout::LookingGood(8)),
+                (526, Callout::CopyP64),
+                (554, Callout::IntrepidGoForLanding),
+                (699, Callout::LowLevel),
+                (718, Callout::Fuel(30)),
+                (720, Callout::CopyContact),
+                (849, Callout::StayForT1),
+            ]
+        );
+        let texts: Vec<String> = said.iter().map(|(_, c)| c.text()).collect();
+        assert!(texts.iter().all(|t| !t.contains("Eagle")), "{texts:?}");
+        assert_eq!(
+            Callout::LookingGood(6).text(),
+            "Intrepid, Houston. You're looking good at 6."
+        );
+        assert!(Callout::SiteUpdate.text().contains("plus 04200"));
+        // Contact cancels the low-level calls not yet made.
+        let early = run_for(Mission::Apollo12, 800, |t| {
+            let mut s = burning(64);
+            s.observation.des_qty = t >= 10.0;
+            s.observation.contact = t >= 15.0;
+            s
+        });
+        assert!(
+            early
+                .iter()
+                .all(|(_, c)| !matches!(c, Callout::LowLevel | Callout::Fuel(_))),
+            "{early:?}"
+        );
     }
 
     #[test]

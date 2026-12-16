@@ -116,6 +116,16 @@ are marked "coming soon". Before launching it, `a` turns the Apollo 11 program a
 or 600 lb less), and `c` chooses the computer: the simplified one, or *Luminary099*, the Apollo 11
 flight software itself, on the AGC emulator.
 
+`m` chooses the mission: Apollo 11, or Apollo 12 and its pinpoint landing by Surveyor III in the
+Ocean of Storms. Apollo 12's descent starts at GET 110:10:38, ten minutes before PDI, from the
+Apollo 12 mission report's PDI state and LM-6's masses. The computer's navigation is 4,200 ft off
+downrange, as it was on the day; at 110:22:27 Houston uplinks the landing site update that
+corrects it, and the LM lands by the Surveyor (Intrepid landed 163 m from it). `u` turns the
+update off, to see the landing fall about 1.3 km short. Apollo 12 flew Luminary116, whose crew
+keyed the update as Noun 69; Luminary099 has no Noun 69, so here the ground uplinks it to either
+computer. The debrief charts the flight against Apollo 12's and gives the distance to
+Surveyor III.
+
 With Luminary099 the computer asks what the real one asked. PRO the flashing V06N61 (landing
 site and time); at V50N25 R1 00014, ENTR skips the fine alignment (the platform is perfect); at
 V50N18, PRO lets the computer turn the LM to the ignition attitude, then ENTR accepts it; PRO the

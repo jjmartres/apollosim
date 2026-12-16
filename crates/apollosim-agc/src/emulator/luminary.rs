@@ -261,6 +261,8 @@ pub struct Luminary {
     computer: Computer,
     /// Whether LAND has been put on the simulation's site since P63 started.
     landing_set: bool,
+    /// The ground's landing site updates so far, metres downrange (APS-106).
+    site_shift: f64,
 }
 
 impl Luminary {
@@ -272,6 +274,7 @@ impl Luminary {
         let mut luminary = Self {
             computer: Computer::new(Box::new(*rope.banks())),
             landing_set: false,
+            site_shift: 0.0,
         };
         luminary.idle(3.0);
         let v48 = [
@@ -405,6 +408,29 @@ impl Luminary {
         self.write_dp(base + 12, epoch * 100.0 / 268_435_456.0);
     }
 
+    /// The ground's landing site update (APS-106): moves LAND `downrange` metres downrange
+    /// (towards +Z, the landing REFSMMAT's downrange axis), keeping its radius. Apollo 12's crew
+    /// keyed this correction with Noun 69 in Luminary116; Luminary099's noun 69 is SPARE, so
+    /// the ground writes LAND, an uplinked quantity, instead. The shift also holds when LAND is
+    /// put back on the site after GUIDINIT. Returns whether a landing program took it at once.
+    pub fn uplink_landing_site(&mut self, downrange: f64) -> bool {
+        self.site_shift += downrange;
+        if !self.landing_set {
+            return false;
+        }
+        let land: Vec<f64> = (0..3).map(|i| self.read_dp(LAND + 2 * i)).collect();
+        let radius = land.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let (s, c) = turn(downrange / (radius * LAND_SCALE));
+        self.write_dp(LAND, land[0] * c - land[2] * s);
+        self.write_dp(LAND + 4, land[0] * s + land[2] * c);
+        true
+    }
+
+    /// The landing site LAND, stable member axes, metres.
+    pub fn landing_site(&self) -> [f64; 3] {
+        std::array::from_fn(|i| self.read_dp(LAND + 2 * i as u16) * LAND_SCALE)
+    }
+
     /// After a step: puts LAND on the simulation's site once GUIDINIT has run, and keeps WM at
     /// zero, while a landing program runs.
     fn adapt_to_a_still_moon(&mut self) {
@@ -417,9 +443,10 @@ impl Luminary {
         if wm_set && !self.landing_set {
             let land: Vec<f64> = (0..3).map(|i| self.read_dp(LAND + 2 * i)).collect();
             let radius = land.iter().map(|x| x * x).sum::<f64>().sqrt();
-            self.write_dp(LAND, radius);
+            let (s, c) = turn(self.site_shift / (radius * LAND_SCALE));
+            self.write_dp(LAND, radius * c);
             self.write_dp(LAND + 2, 0.0);
-            self.write_dp(LAND + 4, 0.0);
+            self.write_dp(LAND + 4, radius * s);
             self.landing_set = true;
         }
         if wm_set {
@@ -428,6 +455,14 @@ impl Luminary {
             }
         }
     }
+}
+
+/// LAND's scale: metres at 2^24 [SRC-01 `ERASABLE_ASSIGNMENTS.agc`].
+const LAND_SCALE: f64 = 16_777_216.0;
+
+/// The sine and cosine of `angle`, rad, with the crate's platform-exact functions.
+fn turn(angle: f64) -> (f64, f64) {
+    (crate::trig::sin(angle), crate::trig::cos(angle))
 }
 
 /// The lunar gravitational parameter the flight software uses, m³/s² [SRC-01 MUM].

@@ -207,9 +207,16 @@ pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine
                         | Callout::SameType(_)
                         | Callout::GoForLanding
                         | Callout::CopyYouDown
-                        | Callout::Tranquility => Tone::Good,
-                        Callout::Fuel(_) => Tone::Warn,
-                        Callout::ThrottleDown | Callout::LookingGreat(_) => Tone::Info,
+                        | Callout::Tranquility
+                        | Callout::IntrepidGoForLanding
+                        | Callout::CopyContact
+                        | Callout::StayForT1 => Tone::Good,
+                        Callout::Fuel(_) | Callout::LowLevel => Tone::Warn,
+                        Callout::ThrottleDown
+                        | Callout::LookingGreat(_)
+                        | Callout::LookingGood(_)
+                        | Callout::CopyP64
+                        | Callout::SiteUpdate => Tone::Info,
                     };
                     (format!("CAPCOM: {}", callout.text()), tone)
                 }
@@ -448,10 +455,21 @@ mod tests {
             Callout::GoForLanding,
             Callout::CopyYouDown,
             Callout::Tranquility,
+            Callout::IntrepidGoForLanding,
+            Callout::CopyContact,
+            Callout::StayForT1,
         ] {
             assert_eq!(line(c).1, Tone::Good);
         }
-        assert_eq!(line(Callout::LookingGreat(8)).1, Tone::Info);
+        for c in [
+            Callout::LookingGreat(8),
+            Callout::LookingGood(2),
+            Callout::CopyP64,
+            Callout::SiteUpdate,
+        ] {
+            assert_eq!(line(c).1, Tone::Info);
+        }
+        assert_eq!(line(Callout::LowLevel).1, Tone::Warn);
     }
 
     #[test]
