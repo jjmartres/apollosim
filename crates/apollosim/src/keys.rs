@@ -31,6 +31,8 @@ pub enum Action {
     Crew(Control),
     /// Opens the debrief of the flight (APS-73).
     Debrief,
+    /// Saves the flight (APS-74).
+    Save,
 }
 
 /// A crew control: a switch or a hand-controller click, acting on the flight.
@@ -158,6 +160,15 @@ pub const BINDINGS: &[Binding] = &[
         Any,
         &[Char('d')],
         Action::Debrief,
+    ),
+    bind(
+        "Mission",
+        "w",
+        "Save the flight (one slot); l resumes it on the mission select screen",
+        None,
+        Any,
+        &[Char('w')],
+        Action::Save,
     ),
     bind(
         "DSKY",
@@ -460,12 +471,13 @@ pub const REFERENCE_FOOTER: [Hint<'static>; 3] = [
 ];
 
 /// The mission select screen's own keys, listed first in the help (APS-71).
-pub const SELECT_ROWS: [(&str, &str); 2] = [
+pub const SELECT_ROWS: [(&str, &str); 3] = [
     (
         "↑↓ or k j",
         "Choose a mission phase (on the mission select screen)",
     ),
     ("Enter", "Launch it (phases coming soon cannot be launched)"),
+    ("l", "Resume the saved flight (w saves it in flight)"),
 ];
 
 /// The footer of the debrief (APS-73).

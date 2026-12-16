@@ -49,6 +49,7 @@ fn main() -> ExitCode {
             let launch = app::Start {
                 screen: options.screen,
                 alarms: options.apollo11_alarms,
+                flight_file: settings::flight_file(),
             };
             // The simplified Lunar Guidance Computer, idling in P00, or loaded as on Apollo 11.
             let mut lgc = if options.apollo11_alarms {

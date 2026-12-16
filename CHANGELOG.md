@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Save and resume (APS-74). `w` saves the flight in one slot, `flight.txt` next to the settings;
+  on the mission select screen the saved flight's GET is listed and `l` resumes it, the player at
+  the controls. The save is the flight's recording (`Recording::to_text`, versioned text, read
+  back by `from_text` with a one-line reason when it cannot be); `Flight::resume` flies it again
+  to its last step, so the simulation and the computer are restored to the bit (a 20-minute
+  flight in about 0.5 s in release). The header shows what happened until the next key.
+
 - Flight recorder, replay and debrief (APS-73). A flight records its options, seed, DSKY keys and
   every change of the crew's controls by step (`scenario::Recording`); `Flight::replaying` flies
   it again to the bit, the player's own inputs ignored, REPLAY in the header. A one-second trace

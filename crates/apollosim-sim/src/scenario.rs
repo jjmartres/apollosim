@@ -29,7 +29,7 @@ use std::time::Duration;
 use apollosim_agc::{
     Agc,
     dsky::{Input, Key},
-    io::{Clicks, Crew, ModeControl},
+    io::{Clicks, Crew, Deflection, ModeControl},
     simplified::{Lgc, StateVector, coast},
     trig::{asin, cos, sin},
 };
@@ -44,7 +44,7 @@ use crate::{
     simulation::{DEFAULT_SEED, Lm, Simulation},
     state::{Masses, State},
     terrain::Terrain,
-    time::SimClock,
+    time::{STEP, SimClock},
 };
 
 /// One foot, m.
@@ -219,6 +219,221 @@ pub struct Recording {
     pub acts: Vec<(u64, Act)>,
 }
 
+/// The first line of a saved flight, with the format's version (APS-74).
+const HEADER: &str = "apollosim-flight 1";
+
+impl Recording {
+    /// The recording as lines of text: what a saved flight holds (APS-74).
+    pub fn to_text(&self) -> String {
+        let o = self.options;
+        let fuel = match o.fuel {
+            FuelMargin::Apollo11 => "apollo11",
+            FuelMargin::Tight => "tight",
+            FuelMargin::VeryTight => "very-tight",
+        };
+        let mut text = format!(
+            "{HEADER}\noptions alarms={} boulders={} fuel={fuel}\nseed {}\nsteps {}\n",
+            o.alarms, o.boulders, self.seed, self.steps
+        );
+        for (at, act) in &self.acts {
+            let line = match act {
+                Act::Key(Input::Keycode(code)) => format!("key {at} keycode {code}"),
+                Act::Key(Input::Pro) => format!("key {at} pro"),
+                Act::Crew(c) => format!("crew {at} {}", crew_text(c)),
+            };
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text
+    }
+
+    /// The ground elapsed time it reaches.
+    pub fn get(&self) -> SimClock {
+        let flown = u32::try_from(self.steps).map_or(Duration::MAX, |n| STEP * n);
+        SimClock::at(START.saturating_add(flown))
+    }
+
+    /// Reads a recording written by [`Recording::to_text`], or says in one line why it cannot.
+    pub fn from_text(text: &str) -> Result<Recording, String> {
+        let mut lines = text
+            .lines()
+            .enumerate()
+            .map(|(i, l)| (i + 1, l.trim()))
+            .filter(|(_, l)| !l.is_empty());
+        match lines.next() {
+            Some((_, HEADER)) => {}
+            Some((_, l)) if l.starts_with("apollosim-flight ") => {
+                return Err(format!("unknown saved flight version: {l}"));
+            }
+            _ => return Err("not a saved flight".into()),
+        }
+        let mut field = |name: &str| -> Result<(usize, String), String> {
+            match lines.next() {
+                Some((n, l)) => match l.strip_prefix(name).and_then(|r| r.strip_prefix(' ')) {
+                    Some(rest) => Ok((n, rest.to_owned())),
+                    None => Err(format!("line {n}: expected {name}")),
+                },
+                None => Err(format!("missing {name}")),
+            }
+        };
+        let (n, options) = field("options")?;
+        let words = pairs(&options, n)?;
+        let flag = |name| match get(&words, name, n)? {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            v => Err(format!("line {n}: {name}={v}")),
+        };
+        let fuel = match get(&words, "fuel", n)? {
+            "apollo11" => FuelMargin::Apollo11,
+            "tight" => FuelMargin::Tight,
+            "very-tight" => FuelMargin::VeryTight,
+            v => return Err(format!("line {n}: fuel={v}")),
+        };
+        let options = Options {
+            alarms: flag("alarms")?,
+            boulders: flag("boulders")?,
+            fuel,
+        };
+        let (n, seed) = field("seed")?;
+        let seed = number(&seed, n)?;
+        let (n, steps) = field("steps")?;
+        let steps = number(&steps, n)?;
+        let mut acts: Vec<(u64, Act)> = vec![];
+        for (n, line) in lines {
+            let mut parts = line.splitn(3, ' ');
+            let (kind, at, rest) = (parts.next(), parts.next(), parts.next().unwrap_or(""));
+            let at: u64 = number(at.unwrap_or(""), n)?;
+            if at > steps || acts.last().is_some_and(|(last, _)| *last > at) {
+                return Err(format!("line {n}: step {at} out of order"));
+            }
+            let act = match (kind, rest) {
+                (Some("key"), "pro") => Act::Key(Input::Pro),
+                (Some("key"), rest) => match rest.strip_prefix("keycode ") {
+                    Some(code) => match number::<u8>(code, n)? {
+                        code @ 0..32 => Act::Key(Input::Keycode(code)),
+                        code => return Err(format!("line {n}: keycode {code}")),
+                    },
+                    None => return Err(format!("line {n}: key {rest}")),
+                },
+                (Some("crew"), rest) => Act::Crew(crew_from(rest, n)?),
+                _ => return Err(format!("line {n}: {line}")),
+            };
+            acts.push((at, act));
+        }
+        Ok(Recording {
+            options,
+            seed,
+            steps,
+            acts,
+        })
+    }
+}
+
+/// The crew's controls as `name=value` words.
+fn crew_text(c: &Crew) -> String {
+    // Every field named, so that a new one cannot be forgotten here.
+    let Crew {
+        abort,
+        abort_stage,
+        engine_armed,
+        auto_throttle,
+        lgc_in_control,
+        mode_select_pgncs,
+        mode_control,
+        rod_clicks,
+        rhc_clicks,
+        rhc,
+    } = *c;
+    let bit = u8::from;
+    let mode = match mode_control {
+        ModeControl::Off => "off",
+        ModeControl::AttitudeHold => "att-hold",
+        ModeControl::Auto => "auto",
+    };
+    format!(
+        "abort={} abort_stage={} engine_armed={} auto_throttle={} lgc={} pgncs={} mode={mode} \
+         rod={rod_clicks} clicks={},{},{} rhc={},{},{}",
+        bit(abort),
+        bit(abort_stage),
+        bit(engine_armed),
+        bit(auto_throttle),
+        bit(lgc_in_control),
+        bit(mode_select_pgncs),
+        rhc_clicks.pitch,
+        rhc_clicks.yaw,
+        rhc_clicks.roll,
+        rhc.roll,
+        rhc.pitch,
+        rhc.yaw,
+    )
+}
+
+/// The crew's controls from [`crew_text`]'s words, on line `n`.
+fn crew_from(text: &str, n: usize) -> Result<Crew, String> {
+    let words = pairs(text, n)?;
+    let bit = |name| match get(&words, name, n)? {
+        "1" => Ok(true),
+        "0" => Ok(false),
+        v => Err(format!("line {n}: {name}={v}")),
+    };
+    let three = |name| -> Result<[i32; 3], String> {
+        let v = get(&words, name, n)?;
+        let parts: Vec<i32> = v
+            .split(',')
+            .map(|x| number(x, n))
+            .collect::<Result<_, _>>()?;
+        parts
+            .try_into()
+            .map_err(|_| format!("line {n}: {name}={v}"))
+    };
+    let mode_control = match get(&words, "mode", n)? {
+        "off" => ModeControl::Off,
+        "att-hold" => ModeControl::AttitudeHold,
+        "auto" => ModeControl::Auto,
+        v => return Err(format!("line {n}: mode={v}")),
+    };
+    let [pitch, yaw, roll] = three("clicks")?;
+    let rhc = three("rhc")?;
+    Ok(Crew {
+        abort: bit("abort")?,
+        abort_stage: bit("abort_stage")?,
+        engine_armed: bit("engine_armed")?,
+        auto_throttle: bit("auto_throttle")?,
+        lgc_in_control: bit("lgc")?,
+        mode_select_pgncs: bit("pgncs")?,
+        mode_control,
+        rod_clicks: number(get(&words, "rod", n)?, n)?,
+        rhc_clicks: Clicks { pitch, yaw, roll },
+        rhc: Deflection {
+            roll: rhc[0],
+            pitch: rhc[1],
+            yaw: rhc[2],
+        },
+    })
+}
+
+/// The `name=value` words of a line `n`.
+fn pairs(text: &str, n: usize) -> Result<Vec<(&str, &str)>, String> {
+    text.split_whitespace()
+        .map(|w| w.split_once('=').ok_or(format!("line {n}: {w}")))
+        .collect()
+}
+
+/// The value of `name` among `words`, on line `n`.
+fn get<'a>(words: &[(&str, &'a str)], name: &str, n: usize) -> Result<&'a str, String> {
+    words
+        .iter()
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| *v)
+        .ok_or(format!("line {n}: missing {name}"))
+}
+
+/// A number on line `n`.
+fn number<T: std::str::FromStr>(text: &str, n: usize) -> Result<T, String> {
+    text.parse()
+        .map_err(|_| format!("line {n}: not a number: {text}"))
+}
+
 /// The flight every second, for the debrief (APS-73).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -271,6 +486,17 @@ impl Flight {
         let mut flight = Self::seeded(recording.options, recording.seed);
         let crew = flight.last_crew;
         flight.script = Some((recording.clone(), 0, crew));
+        flight
+    }
+
+    /// The recorded flight flown again to its last step, then the player's: the same state,
+    /// to the bit, as when it was recorded (APS-74).
+    pub fn resume(recording: &Recording) -> Self {
+        let mut flight = Self::replaying(recording);
+        for _ in 0..recording.steps {
+            flight.step();
+        }
+        flight.script = None;
         flight
     }
 
@@ -866,6 +1092,167 @@ mod tests {
         // After the recording, it flies on.
         replay.step();
         assert_eq!(replay.recording().steps, steps + 1);
+    }
+
+    #[test]
+    fn a_recording_reads_back_from_its_text() {
+        let crew = Crew {
+            abort_stage: true,
+            mode_select_pgncs: true,
+            mode_control: ModeControl::AttitudeHold,
+            rod_clicks: -3,
+            rhc_clicks: Clicks {
+                pitch: 1,
+                yaw: -2,
+                roll: 3,
+            },
+            rhc: Deflection {
+                roll: -42,
+                pitch: 7,
+                yaw: 0,
+            },
+            ..Crew::default()
+        };
+        let recording = Recording {
+            options: Options {
+                alarms: true,
+                boulders: false,
+                fuel: FuelMargin::VeryTight,
+            },
+            seed: u64::MAX,
+            steps: 900,
+            acts: vec![
+                (0, Act::Key(Key::Verb.input())),
+                (0, Act::Key(Input::Pro)),
+                (10, Act::Crew(crew)),
+                (900, Act::Crew(Crew::default())),
+            ],
+        };
+        let text = recording.to_text();
+        assert!(
+            text.starts_with(
+                "apollosim-flight 1\noptions alarms=true boulders=false fuel=very-tight\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(Recording::from_text(&text), Ok(recording.clone()));
+        for fuel in [FuelMargin::Apollo11, FuelMargin::Tight] {
+            let r = Recording {
+                options: Options {
+                    fuel,
+                    ..Options::default()
+                },
+                ..recording.clone()
+            };
+            assert_eq!(Recording::from_text(&r.to_text()), Ok(r));
+        }
+        // Blank lines and spaces at the ends are let through.
+        let loose = text.replace('\n', " \n\n");
+        assert_eq!(Recording::from_text(&loose), Ok(recording));
+    }
+
+    #[test]
+    fn a_bad_saved_flight_says_why() {
+        let good = "apollosim-flight 1\noptions alarms=false boulders=true fuel=apollo11\nseed 7\nsteps 10\n";
+        assert!(Recording::from_text(good).is_ok());
+        let crew = "crew 5 abort=0 abort_stage=0 engine_armed=1 auto_throttle=1 lgc=1 pgncs=1 mode=auto rod=0 clicks=0,0,0 rhc=0,0,0";
+        assert!(Recording::from_text(&format!("{good}{crew}\n")).is_ok());
+        for (text, why) in [
+            ("", "not a saved flight"),
+            ("hello", "not a saved flight"),
+            ("apollosim-flight 2\n", "unknown saved flight version"),
+            ("apollosim-flight 1\n", "missing options"),
+            ("apollosim-flight 1\nseed 1\n", "line 2: expected options"),
+            (
+                &good.replace("alarms=false", "alarms=no"),
+                "line 2: alarms=no",
+            ),
+            (
+                &good.replace("fuel=apollo11", "fuel=lots"),
+                "line 2: fuel=lots",
+            ),
+            (&good.replace(" fuel=apollo11", ""), "line 2: missing fuel"),
+            (
+                &good.replace("boulders=true", "boulders"),
+                "line 2: boulders",
+            ),
+            (&good.replace("seed 7", "seed x"), "line 3: not a number: x"),
+            (&good.replace("steps 10\n", ""), "missing steps"),
+            (
+                &format!("{good}key 11 pro\n"),
+                "line 5: step 11 out of order",
+            ),
+            (
+                &format!("{good}key 5 pro\nkey 4 pro\n"),
+                "line 6: step 4 out of order",
+            ),
+            (&format!("{good}key 1 keycode 40\n"), "line 5: keycode 40"),
+            (&format!("{good}key 1 enter\n"), "line 5: key enter"),
+            (&format!("{good}jump 1\n"), "line 5: jump 1"),
+            (&format!("{good}key x pro\n"), "line 5: not a number: x"),
+            (
+                &format!("{good}{}\n", crew.replace("mode=auto", "mode=up")),
+                "line 5: mode=up",
+            ),
+            (
+                &format!("{good}{}\n", crew.replace("abort=0", "abort=2")),
+                "line 5: abort=2",
+            ),
+            (
+                &format!("{good}{}\n", crew.replace("rhc=0,0,0", "rhc=0,0")),
+                "line 5: rhc=0,0",
+            ),
+            (
+                &format!("{good}{}\n", crew.replace("rod=0", "rod=a")),
+                "line 5: not a number: a",
+            ),
+        ] {
+            let error = Recording::from_text(text).unwrap_err();
+            assert!(error.starts_with(why), "{text:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_resumed_flight_is_the_saved_one_and_flies_on_the_same() {
+        let mut flight = Flight::apollo11(Options::default());
+        let steps = (PDI - START + Duration::from_secs(620)).as_millis() as u64 / 20;
+        piloted(&mut flight, steps);
+        let text = flight.recording().to_text();
+        let mut resumed = Flight::resume(&Recording::from_text(&text).unwrap());
+        assert_eq!(flight.recording().get(), flight.get());
+        assert!(!resumed.is_replay(), "the player's again");
+        assert_eq!(bits(&resumed), bits(&flight));
+        assert_eq!(resumed.lgc.display(), flight.lgc.display());
+        assert_eq!(resumed.lgc.program, flight.lgc.program);
+        assert!(resumed.events.events().eq(flight.events.events()));
+        assert_eq!(resumed.trace(), flight.trace());
+        assert_eq!(resumed.recording(), flight.recording());
+        // Both fly on alike under the same inputs.
+        piloted(&mut flight, 3_000);
+        piloted(&mut resumed, 3_000);
+        assert_eq!(bits(&resumed), bits(&flight));
+        assert_eq!(resumed.at_rest(), flight.at_rest());
+        // The player's inputs count after a resume.
+        resumed.key(Key::Rset.input());
+        assert_eq!(
+            resumed.recording().acts.len(),
+            flight.recording().acts.len() + 1
+        );
+    }
+
+    #[test]
+    #[ignore = "timing; run in release"]
+    fn a_twenty_minute_flight_resumes_quickly() {
+        let mut flight = Flight::apollo11(Options::default());
+        for _ in 0..60_000 {
+            flight.step();
+        }
+        let start = std::time::Instant::now();
+        let resumed = Flight::resume(flight.recording());
+        let took = start.elapsed();
+        println!("resume of 20 min: {took:?}");
+        assert_eq!(resumed.get(), flight.get());
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

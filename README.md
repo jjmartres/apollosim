@@ -100,7 +100,8 @@ then flies the LM down to the target. Or take over: in P64 the hand controller m
 point, in P65 ATT HOLD and a rate-of-descent click start P66. Ten seconds after the LM comes to
 rest, the debrief opens: altitude, altitude rate and propellant against Apollo 11's, and a score
 out of 100; `r` replays the flight exactly, `Esc` goes back to it (`d` opens it at any time).
-`Esc` leaves the flight for the mission select screen. In the cockpit:
+`w` saves the flight; on the mission select screen, `l` resumes it exactly where it was saved, to
+practise a phase again and again. `Esc` leaves the flight for the mission select screen. In the cockpit:
 
 | Key | Action |
 | --- | --- |
@@ -118,6 +119,7 @@ out of 100; `r` replays the flight exactly, `Esc` goes back to it (`d` opens it 
 | arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |
 | `m` / `x` / `o` | MODE SEL (LDG RADAR, PGNCS, AGS), X-POINTER SCALE (HI, LO), PRPLNT QTY MON (DES 1, DES 2, OFF) |
 | `A` / `S` | ABORT / ABORT STAGE |
+| `w` / `l` | Save the flight (one slot) / resume it, on the mission select screen |
 | `d` | Debrief: the flight against Apollo 11 and a score; there `r` replays it, `Esc` returns |
 | `q` or `Esc` | Quit (`Esc` leaves a flight first) |
 
@@ -184,6 +186,9 @@ colors = "256"    # auto (detected, the default), truecolor or 256
 - Without a file, the theme is Mocha.
 - A damaged file is ignored, with a warning after you quit.
 - Saving keeps any other key in the file, but not its comments.
+
+A saved flight (`w`) is `flight.txt` in the same folder: the options, the seed and the crew's
+inputs by step. Resuming flies them again, so the flight comes back exactly as it was.
 
 ## Development
 
