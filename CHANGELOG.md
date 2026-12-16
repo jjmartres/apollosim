@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Linux packages and a Homebrew formula (APS-92): each release attaches `.deb` and `.rpm`
+  packages for Linux x86_64 and ARM64, built from the archived binaries and smoke-tested
+  (`scripts/linux-packages.sh`); stable releases update the formula in the `jjmartres/homebrew-tap`
+  repository when the `HOMEBREW_TAP_TOKEN` secret is set (`scripts/homebrew-formula.sh`, from
+  `packaging/homebrew/apollosim.rb.in`). CI renders the formula and builds the packages.
+
 - crates.io and cargo-binstall (APS-91): the release workflow publishes `apollosim-agc`,
   `apollosim-sim`, `apollosim-tui` and `apollosim` after the smoke tests, when the
   `CARGO_REGISTRY_TOKEN` secret is set; `cargo binstall apollosim` fetches the release archive

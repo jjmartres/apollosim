@@ -23,6 +23,31 @@ bin-dir = "{ bin }{ binary-ext }"
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
 pkg-fmt = "zip"
 
+# Linux packages (APS-92): scripts/linux-packages.sh builds them from a release binary placed in
+# target/<target>/release/; cargo-deb and cargo-generate-rpm rewrite `target/release/` for the
+# target given.
+[package.metadata.deb]
+section = "games"
+extended-description = """\
+A terminal simulator of the Apollo missions, built around the Apollo Guidance Computer: fly the \
+Apollo 11 powered descent from PDI to touchdown with the DSKY and the crew's controls."""
+assets = [
+  ["target/release/apollosim", "usr/bin/", "755"],
+  ["../../README.md", "usr/share/doc/apollosim/README.md", "644"],
+  ["../../CHANGELOG.md", "usr/share/doc/apollosim/CHANGELOG.md", "644"],
+  ["../../LICENSE-MIT", "usr/share/doc/apollosim/LICENSE-MIT", "644"],
+  ["../../LICENSE-APACHE", "usr/share/doc/apollosim/LICENSE-APACHE", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/apollosim", dest = "/usr/bin/apollosim", mode = "755" },
+  { source = "../../README.md", dest = "/usr/share/doc/apollosim/README.md", mode = "644", doc = true },
+  { source = "../../CHANGELOG.md", dest = "/usr/share/doc/apollosim/CHANGELOG.md", mode = "644", doc = true },
+  { source = "../../LICENSE-MIT", dest = "/usr/share/licenses/apollosim/LICENSE-MIT", mode = "644" },
+  { source = "../../LICENSE-APACHE", dest = "/usr/share/licenses/apollosim/LICENSE-APACHE", mode = "644" },
+]
+
 [dependencies]
 apollosim-agc.workspace = true
 apollosim-sim.workspace = true

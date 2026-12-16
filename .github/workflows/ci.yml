@@ -68,6 +68,21 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo package --workspace --locked
       - run: scripts/check-binstall.sh
+      - name: Homebrew formula (APS-92)
+        run: |
+          mkdir sums
+          for t in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+            echo "$(echo "$t" | sha256sum | cut -d' ' -f1)  apollosim-v9.9.9-$t.tar.gz" > "sums/apollosim-v9.9.9-$t.sha256"
+          done
+          scripts/homebrew-formula.sh 9.9.9 sums > apollosim.rb
+          ruby -c apollosim.rb
+      - name: Linux packages (APS-92)
+        run: |
+          cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+          cargo build --release --locked -p apollosim
+          scripts/linux-packages.sh x86_64-unknown-linux-gnu target/release/apollosim dist
+          sha256sum -c dist/*.sha256
+          dpkg-deb -x dist/*.deb deb && deb/usr/bin/apollosim --version
 
   layering:
     name: Layering
