@@ -106,6 +106,7 @@ cargo deny check                             # dependency policy (section 7)
 scripts/coverage.sh                          # line coverage > 90% (see below)
 cargo package --workspace --allow-dirty      # every crate packages and builds (CI: Package)
 scripts/check-binstall.sh                    # binstall metadata = release archives
+scripts/demo.sh                              # re-record assets/demo.gif (vhs, ttyd, ffmpeg, font)
 ```
 
 - **Tests first** (constitution IV): unit tests for logic, snapshot tests for widgets, golden tests
@@ -322,6 +323,9 @@ Versions follow [Semantic Versioning](https://semver.org).
      to `jjmartres/homebrew-tap` (`Formula/apollosim.rb`). This needs the tap repository and a
      token that can push to it in the `HOMEBREW_TAP_TOKEN` secret; without it, the step is
      skipped with a notice;
+   - records the demo from the tagged sources (`scripts/demo.sh`, `demo/landing.tape`, the
+     reusable `demo.yml` workflow, with pinned VHS and font downloads) and attaches it as
+     `apollosim-demo.gif`;
    - then publishes `apollosim-agc`, `apollosim-sim`, `apollosim-tui` and `apollosim` to
      crates.io, in that order (`cargo publish --workspace`; `apollosim-rope` has
      `publish = false` until it holds code). This needs a crates.io API token with the

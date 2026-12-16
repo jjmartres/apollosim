@@ -16,6 +16,11 @@ around the **Apollo Guidance Computer (AGC)**.
 
 ## Preview
 
+![A saved flight resumed in P64, landed by the computer at ten times real time, then the debrief against Apollo 11](assets/demo.gif)
+
+> Recorded with [VHS](https://github.com/charmbracelet/vhs) by `scripts/demo.sh` from
+> `demo/landing.tape`; each release attaches a fresh recording.
+
 > Mock-ups of the target interface, rendered by `cargo run --example mockup`
 > (regenerate the images with `scripts/screenshots.sh`).
 

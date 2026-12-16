@@ -25,6 +25,8 @@ assemble() {
   cp site/*.html site/*.css site/*.js "$out/"
   # The page shows the light (Latte) and dark (Mocha) flavors.
   cp assets/screenshots/*-latte.png assets/screenshots/*-mocha.png "$out/screenshots/"
+  # The recorded demo (scripts/demo.sh).
+  cp assets/demo.gif "$out/"
 }
 
 case "$mode" in
