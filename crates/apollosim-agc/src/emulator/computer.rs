@@ -10,13 +10,17 @@
 //!   (pressed) for a quarter of a second. Keys pressed together wait their turn, 0.15 s apart,
 //!   a brisk typist's pace: the program reads one keycode at a time (APS-87).
 //!
+//! - **Debugging** (APS-88): breakpoints on fixed-memory words, halting, single steps; a
+//!   halted computer runs nothing until resumed, its mission time waiting.
+//!
 //! Sources: [SRC-04 "Developer details", DSKY relay words]; the light wiring as in the Virtual
 //! AGC DSKY (yaDSKY2) and engine [SRC-31].
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
 
 use super::cpu::{Cpu, Fixed, Interrupt};
+use super::debug::Location;
 use super::spacecraft::Spacecraft;
 use crate::Agc;
 use crate::dsky::{Digit, Display, Input, Light, Pair, Sign};
@@ -50,6 +54,12 @@ pub struct Computer {
     next_key: u64,
     /// The LM's side of the wiring.
     pub(super) spacecraft: Spacecraft,
+    /// Where the computer halts before running the instruction.
+    breakpoints: BTreeSet<Location>,
+    /// Whether the computer is halted.
+    halted: bool,
+    /// Where it was let go from, and after how many instructions: that breakpoint is passed.
+    passing: Option<(u64, Location)>,
 }
 
 impl Computer {
@@ -65,6 +75,9 @@ impl Computer {
             keys: VecDeque::new(),
             next_key: 0,
             spacecraft: Spacecraft::default(),
+            breakpoints: BTreeSet::new(),
+            halted: false,
+            passing: None,
         }
     }
 
@@ -91,26 +104,108 @@ impl Computer {
         self.spacecraft.jittering()
     }
 
-    /// Runs the processor until `elapsed` of mission time has passed since it started.
+    /// Where the instruction about to run was fetched from, if in fixed memory.
+    #[must_use]
+    pub fn location(&self) -> Option<Location> {
+        Location::of(&self.cpu)
+    }
+
+    /// The breakpoints, in address order.
+    #[must_use]
+    pub fn breakpoints(&self) -> &BTreeSet<Location> {
+        &self.breakpoints
+    }
+
+    /// Sets a breakpoint at `at`, or removes it if set; returns whether it is now set.
+    pub fn toggle_breakpoint(&mut self, at: Location) -> bool {
+        if self.breakpoints.remove(&at) {
+            false
+        } else {
+            self.breakpoints.insert(at)
+        }
+    }
+
+    /// Removes every breakpoint.
+    pub fn clear_breakpoints(&mut self) {
+        self.breakpoints.clear();
+    }
+
+    /// Whether the computer is halted, by [`Self::halt`] or at a breakpoint.
+    #[must_use]
+    pub fn halted(&self) -> bool {
+        self.halted
+    }
+
+    /// Halts the computer before its next instruction.
+    pub fn halt(&mut self) {
+        self.halted = true;
+    }
+
+    /// Lets the computer run again, past the breakpoint it is halted at.
+    pub fn resume(&mut self) {
+        self.halted = false;
+        self.pass();
+    }
+
+    /// Runs one instruction, with the counter cycles and interrupt entry that come before it, and
+    /// halts again; a halted computer's mission time is not advanced, so the steps run ahead of
+    /// it.
+    pub fn single_step(&mut self) {
+        self.halted = true;
+        let done = self.cpu.instructions();
+        while self.cpu.instructions() == done {
+            self.cycle();
+        }
+        self.pass();
+        self.refresh();
+    }
+
+    /// Marks the breakpoint at the current instruction, if any, as passed.
+    fn pass(&mut self) {
+        self.passing = self.location().map(|at| (self.cpu.instructions(), at));
+    }
+
+    /// Whether a breakpoint stops the computer before the next instruction.
+    fn at_breakpoint(&self) -> bool {
+        if self.breakpoints.is_empty() {
+            return false;
+        }
+        self.location().is_some_and(|at| {
+            self.breakpoints.contains(&at) && self.passing != Some((self.cpu.instructions(), at))
+        })
+    }
+
+    /// Runs the processor until `elapsed` of mission time has passed since it started, or until
+    /// it halts.
     fn run_to(&mut self, elapsed: u128) {
         // 1 MCT = 12 pulses of 1.024 MHz = 11718.75 ns.
         let due = u64::try_from(elapsed * 128 / 1_500_000).unwrap_or(u64::MAX);
-        while self.cpu.cycles() < due {
-            self.cpu.step();
-            self.spacecraft.tick(&mut self.cpu);
-            if self
-                .pro_until
-                .is_some_and(|until| self.cpu.cycles() >= until)
-            {
-                self.pro_until = None;
-                let channel = self.cpu.channel(0o32);
-                self.cpu.set_channel(0o32, channel | PRO);
+        while self.cpu.cycles() < due && !self.halted {
+            if self.at_breakpoint() {
+                self.halted = true;
+                break;
             }
-            if !self.keys.is_empty() {
-                self.press();
-            }
+            self.cycle();
         }
         self.refresh();
+    }
+
+    /// One step of the processor and of the wiring: an instruction, interrupt entry or counter
+    /// cycle; the spacecraft's counters; the PRO release and the next key.
+    fn cycle(&mut self) {
+        self.cpu.step();
+        self.spacecraft.tick(&mut self.cpu);
+        if self
+            .pro_until
+            .is_some_and(|until| self.cpu.cycles() >= until)
+        {
+            self.pro_until = None;
+            let channel = self.cpu.channel(0o32);
+            self.cpu.set_channel(0o32, channel | PRO);
+        }
+        if !self.keys.is_empty() {
+            self.press();
+        }
     }
 
     /// Presses the next waiting key, if its turn has come.
@@ -229,7 +324,9 @@ impl Agc for Computer {
 
     fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
         self.spacecraft.sense(&mut self.cpu, sensors);
-        self.elapsed += dt.as_nanos();
+        if !self.halted {
+            self.elapsed += dt.as_nanos();
+        }
         self.run_to(self.elapsed);
         self.spacecraft.command(&mut self.cpu)
     }

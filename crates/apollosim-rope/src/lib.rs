@@ -11,11 +11,18 @@
 //! assert_eq!(rope.word(2, 0), 0o00004);
 //! ```
 //!
+//! [`SourceMap::luminary099`] gives, for each word, the Luminary099 listing line that assembled
+//! it (APS-88).
+//!
 //! This crate sits at the bottom of the layering and depends on no other apollosim crate.
 //!
 //! [ADR 0002]: https://github.com/jjmartres/apollosim/blob/main/docs/adr/0002-rope-from-octal-listing.md
 
 use std::fmt;
+
+pub mod source;
+
+pub use source::{SourceLine, SourceMap};
 
 /// Name of this crate, as published in the workspace.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");

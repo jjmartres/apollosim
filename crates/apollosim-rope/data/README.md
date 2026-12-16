@@ -9,4 +9,11 @@ images 1590–1733 of the original listing ([SRC-30](../../../docs/sources.md#sr
 - **SHA-256**: `edad1f7d07f2ac9b35ac47a96b223cbbe96535c0ea1daf323e2e830a924abe93` (checked by the
   crate's tests).
 
-The file is kept byte for byte as upstream. See [ADR 0002](../../../docs/adr/0002-rope-from-octal-listing.md).
+The file is kept byte for byte as upstream.
+
+`Luminary099.map` is the source map: for each listing line that assembles to rope words, the bank
+and address, the words, the file, the line and the source text. It was extracted from the yaYUL
+assembly listing of Luminary099 published by the Virtual AGC project
+(<https://www.ibiblio.org/apollo/listings/Luminary099/>, [SRC-04](../../../docs/sources.md#src-04--virtual-agc-project)),
+from the public-domain Apollo source. The crate's tests check each of its 36,539 words against
+`Luminary099.binsource`. See [ADR 0002](../../../docs/adr/0002-rope-from-octal-listing.md).

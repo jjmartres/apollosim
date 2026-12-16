@@ -179,6 +179,8 @@ pub struct Cpu {
     watch: Watch,
     /// Hardware restarts (GOJAM) caused by an alarm.
     restarts: u32,
+    /// Instructions executed (interrupt entries and counter cycles left out).
+    instructions: u64,
     /// The DSKY's RESTART light, lit by an alarm's GOJAM.
     restart_light: bool,
     /// Words written to channel 10, the DSKY relays, not yet taken by the display.
@@ -305,6 +307,7 @@ impl Cpu {
             scaler: 0,
             watch: Watch::default(),
             restarts: 0,
+            instructions: 0,
             restart_light: false,
             relay_words: VecDeque::new(),
             downrupt_at: DOWNRUPT_CYCLES,
@@ -366,6 +369,7 @@ impl Cpu {
                 (is_transfer(word), is_transient(word))
             };
             let branched = std::mem::take(&mut self.watch.branched);
+            self.instructions += 1;
             let cycles = if extracode {
                 self.extended(word)
             } else {
@@ -406,6 +410,13 @@ impl Cpu {
     /// the next instruction.
     pub fn count(&mut self, counter: u16, sequence: Sequence) {
         self.counts.push_back((counter & 0o7777, sequence));
+    }
+
+    /// Instructions executed since the computer was made; interrupt entries and counter cycles
+    /// are not counted.
+    #[must_use]
+    pub fn instructions(&self) -> u64 {
+        self.instructions
     }
 
     /// Hardware restarts caused by an alarm since the computer was made.

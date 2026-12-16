@@ -145,6 +145,7 @@ practise a phase again and again. `Esc` leaves the flight for the mission select
 | `+` / `-` (DSKY focused) | DSKY sign keys |
 | Mouse click | Presses the DSKY key under the pointer |
 | `/` | Verb, noun and program reference, drawn from the computer's own tables: type to filter, arrows and page keys to scroll, `Esc` to close |
+| `g` | AGC debugger, with Luminary099: halted or running, the registers and banks, the listing around the instruction about to run (file and line). `s` single-steps, `space` halts or runs, `b` sets or removes a breakpoint on the current instruction, `:` one at an address (`32,2776`, `4020`) or a label (`P63LM`), `x` clears them, `Esc` closes and lets the computer run. A halted computer holds the flight still; a breakpoint opens the debugger |
 | `a` | Mode control: AUTO or ATT HOLD |
 | `]` / `[` | Rate-of-descent switch: one DESCENT+ (1 ft/s slower) or DESCENT− click |
 | arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |

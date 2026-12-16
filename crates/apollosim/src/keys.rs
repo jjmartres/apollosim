@@ -33,6 +33,8 @@ pub enum Action {
     Debrief,
     /// Saves the flight (APS-74).
     Save,
+    /// Opens the AGC debugger (APS-88).
+    Debug,
 }
 
 /// A crew control: a switch or a hand-controller click, acting on the flight.
@@ -426,6 +428,15 @@ pub const BINDINGS: &[Binding] = &[
     ),
     bind(
         "General",
+        "g",
+        "AGC debugger (Luminary099): registers, source line, breakpoints, single steps",
+        None,
+        Any,
+        &[Char('g')],
+        Action::Debug,
+    ),
+    bind(
+        "General",
         "?",
         "Show or hide this help",
         Some(("?", "help", 9, Any)),
@@ -462,6 +473,40 @@ pub const REFERENCE_FOOTER: [Hint<'static>; 3] = [
         key: "↑↓",
         label: "scroll",
         priority: 8,
+    },
+    Hint {
+        key: "esc",
+        label: "close",
+        priority: 9,
+    },
+];
+
+/// The footer while the debugger is open: its own keys (APS-88).
+pub const DEBUG_FOOTER: [Hint<'static>; 6] = [
+    Hint {
+        key: "s",
+        label: "step",
+        priority: 9,
+    },
+    Hint {
+        key: "space",
+        label: "halt/run",
+        priority: 9,
+    },
+    Hint {
+        key: "b",
+        label: "break here",
+        priority: 8,
+    },
+    Hint {
+        key: ":",
+        label: "break at",
+        priority: 7,
+    },
+    Hint {
+        key: "x",
+        label: "clear",
+        priority: 6,
     },
     Hint {
         key: "esc",
@@ -691,6 +736,7 @@ mod tests {
         }
         assert_eq!(action(Char('z'), View::Window), None);
         both(Char('d'), Action::Debrief);
+        both(Char('g'), Action::Debug);
         use KeyCode::{Down, Left, Right, Up};
         for (code, control) in [
             (Char('a'), Control::Mode),

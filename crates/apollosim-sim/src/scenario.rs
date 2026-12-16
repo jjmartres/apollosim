@@ -744,6 +744,21 @@ impl Flight {
         }
     }
 
+    /// Luminary099, when it flies, to debug it (APS-88).
+    pub fn luminary_mut(&mut self) -> Option<&mut Luminary> {
+        match &mut self.computer {
+            Computer::Simplified(_) => None,
+            Computer::Luminary(luminary) => Some(luminary),
+        }
+    }
+
+    /// Whether the computer is halted by its debugger: the flight then holds still.
+    #[must_use]
+    pub fn halted(&self) -> bool {
+        self.luminary()
+            .is_some_and(|luminary| luminary.computer().halted())
+    }
+
     /// A DSKY key, to the computer, recorded; ignored in a replay.
     pub fn key(&mut self, input: Input) {
         if self.script.is_none() {
@@ -779,7 +794,11 @@ impl Flight {
     }
 
     /// Advances the world, the computer, the log and CAPCOM by one step. Clicks are taken once.
+    /// A computer halted by its debugger holds the flight still (APS-88).
     pub fn step(&mut self) {
+        if self.halted() {
+            return;
+        }
         let n = self.recording.steps;
         if let Some((recording, next, crew)) = &mut self.script {
             let mut keys = vec![];
