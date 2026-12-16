@@ -159,6 +159,12 @@ impl Rope {
         &self.banks[bank]
     }
 
+    /// All the banks, 00 to 43 octal, for a computer to run.
+    #[must_use]
+    pub fn banks(&self) -> &[[u16; BANK_WORDS]; BANKS] {
+        &self.banks
+    }
+
     /// One word: `bank` 00 to 43 octal, `offset` 0000 to 1777 octal.
     ///
     /// # Panics

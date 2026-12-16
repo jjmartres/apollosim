@@ -9,6 +9,7 @@
 //! - [`Agc`]: the interface. Every computer implements it, and the rest of the simulator holds a
 //!   computer only through it.
 //! - [`dsky`]: the DSKY display and keys.
+//! - [`emulator`]: the cycle-level AGC that runs the Luminary099 rope (in progress, APS-80).
 //! - [`io`]: sensor data in, commands out, one step at a time.
 //! - [`mock`]: a stand-in computer for tests.
 //! - [`reference`]: the verbs, nouns and programs a computer understands, for the cheat sheet.
@@ -18,6 +19,7 @@
 //! The design is recorded in `docs/adr/0001-agc-trait.md`.
 
 pub mod dsky;
+pub mod emulator;
 pub mod io;
 pub mod mock;
 pub mod reference;

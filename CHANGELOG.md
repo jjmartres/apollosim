@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- AGC CPU core (APS-82): `apollosim-agc::emulator`, the Block II processor.
+  - Ones'-complement words, and A and Q on 16 bits.
+  - Banked erasable and fixed memory, with the superbank bit; I/O channels.
+  - All basic and extracode instructions, timed in memory cycles.
+  - INDEX through the B register, and interrupts with RESUME.
+  - Every instruction is unit-tested, including ±0, overflow and the manual's DV examples.
+  - From a GOJAM, Luminary099 runs its restart code and settles in its idle loop.
+
 - Core rope (APS-81, ADR 0002): `apollosim-rope` embeds the proofed octal listing of Luminary099
   (Virtual AGC `Luminary099.binsource`, public domain) and reads it into 36 banks of 1,024 words.
   Each bank is checked against its checksum word. The reference image has SHA-256 `a6492da9…5181`.

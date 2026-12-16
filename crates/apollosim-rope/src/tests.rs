@@ -57,6 +57,7 @@ fn known_words_of_luminary099() {
     // 4000, the GOJAM restart entry, is INHINT (00004).
     assert_eq!(rope.word(2, 0), 0o00004);
     assert_eq!(rope.word(2, 1), 0o34054);
+    assert_eq!(rope.banks()[2][0], 0o00004);
     assert_eq!(rope.bank(2)[..3], [0o00004, 0o34054, 0o56006]);
 }
 

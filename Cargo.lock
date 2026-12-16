@@ -75,6 +75,9 @@ dependencies = [
 [[package]]
 name = "apollosim-agc"
 version = "0.1.0-rc.1"
+dependencies = [
+ "apollosim-rope",
+]
 
 [[package]]
 name = "apollosim-rope"

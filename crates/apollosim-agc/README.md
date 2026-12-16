@@ -12,6 +12,18 @@ and a cycle-level emulator running Luminary099 (APS-80).
 
 The rule is enforced in CI by `scripts/check-layering.sh`.
 
+AGC emulator (`emulator`, APS-80, in progress):
+- `word`: 15-bit words, the 16-bit A and Q (overflow in the top bits), ones'-complement addition
+  with end-around carry, sign extension and overflow correction.
+- `cpu::Cpu` (APS-82):
+  - registers A, L, Q, EB, FB, Z and BB, and the editing registers CYR, SR, CYL and EDOP;
+  - erasable banks E0–E7, the 36 fixed banks with the superbank bit, and the 512 channels;
+  - every basic instruction and extracode, timed in memory cycles (11.72 µs);
+  - INDEX through the B register, as on the hardware;
+  - interrupts in priority order, with ZRUPT/BRUPT and RESUME.
+- The rope is passed in as banks of words: this crate does not depend on `apollosim-rope`
+  except in its tests.
+
 DSKY display model (`dsky`):
 - `Display` holds what the Apollo 11 LM DSKY shows:
   - PROG, VERB and NOUN (`Pair`);
