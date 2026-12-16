@@ -807,6 +807,25 @@ section.block {
   margin: 0.4rem 0 0;
 }
 
+.demo {
+  margin: 0 0 1.5rem;
+}
+
+.demo img {
+  /* height: auto keeps the aspect ratio; the width/height attributes only reserve the space. */
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--surface1);
+  border-radius: 10px;
+}
+
+.demo figcaption {
+  margin-top: 0.35rem;
+  color: var(--subtext0);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
 .shots {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
