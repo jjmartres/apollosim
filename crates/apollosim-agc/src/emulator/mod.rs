@@ -2,7 +2,8 @@
 //! (epic APS-80).
 //!
 //! - [`word`]: 15-bit words, the 16-bit accumulator and ones'-complement arithmetic.
-//! - [`cpu`]: registers, memory banks, channels, the instruction set and its timing (APS-82).
+//! - [`cpu`]: registers, memory banks, channels, the instruction set and its timing (APS-82);
+//!   the timers, counters stealing cycles, and the hardware alarms that restart it (APS-83).
 //!
 //! The rope itself comes from `apollosim-rope` (ADR 0002); the emulator takes it as banks of
 //! words, so this crate does not depend on it.
@@ -10,7 +11,7 @@
 pub mod cpu;
 pub mod word;
 
-pub use cpu::{Cpu, Fixed, Interrupt};
+pub use cpu::{Alarm, Cpu, Fixed, Interrupt, NEWJOB, Sequence};
 
 /// One memory cycle (MCT): 12 pulses of the 1.024 MHz clock, 11.71875 µs.
 pub const MCT_NANOS: u64 = 11_719;

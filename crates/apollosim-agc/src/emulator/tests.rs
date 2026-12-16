@@ -745,14 +745,13 @@ fn index_adds_to_the_next_instruction() {
 }
 
 #[test]
-fn an_indexed_tc_6_is_not_extend() {
-    // X = 6: INDEX X; TC 0 → TC 6, a real transfer to address 6.
+fn an_indexed_tc_6_is_extend() {
+    // X = 6: INDEX X; TC 0 → TC 6, which is EXTEND whatever formed it (as in Virtual AGC).
     let mut cpu = agc(&[index(X), tc(0)], &[]);
     cpu.set_erasable(0, usize::from(X), 6);
     run(&mut cpu, 2);
-    assert!(!cpu.extracode());
-    assert_eq!(cpu.z(), 0o7);
-    assert_eq!(cpu.q(), 0o4002);
+    assert!(cpu.extracode());
+    assert_eq!(cpu.z(), 0o4003);
 }
 
 #[test]
@@ -795,7 +794,7 @@ fn interrupts_save_z_and_b_and_resume() {
 #[test]
 fn interrupts_wait_for_inhint_overflow_extracode_and_priority() {
     let mut fixed = Box::new([[0; FIXED_WORDS]; FIXED_BANKS]);
-    fixed[2][..6].copy_from_slice(&[INHINT, RELINT, EXTEND, read(0o30), ad(reg::A), ts(X)]);
+    fixed[2][..6].copy_from_slice(&[INHINT, RELINT, ca(X), EXTEND, read(0o30), ts(X)]);
     fixed[2][0o10] = tcf(0o4010);
     fixed[2][0o14] = tcf(0o4014);
     let mut cpu = Cpu::new(fixed);
@@ -819,6 +818,16 @@ fn interrupts_wait_for_inhint_overflow_extracode_and_priority() {
     cpu.request(Interrupt::Key1);
     assert_eq!(run(&mut cpu, 1), 1, "overflow: EXTEND runs, no interrupt");
     assert_eq!(run(&mut cpu, 1), 2, "extracode pending: READ runs");
+    // No interrupt just before INHINT, RELINT or EXTEND.
+    let mut cpu = agc(&[ca(X), INHINT, RELINT, EXTEND, read(0o30), ca(X)], &[]);
+    run(&mut cpu, 1);
+    cpu.request(Interrupt::Key1);
+    assert_eq!(
+        run(&mut cpu, 4),
+        1 + 1 + 1 + 2,
+        "INHINT, RELINT, EXTEND, READ"
+    );
+    assert_eq!(run(&mut cpu, 1), 3, "then the interrupt");
 }
 
 #[test]
@@ -872,16 +881,366 @@ fn luminary099_starts_and_settles() {
         cpu.step();
     }
     assert_eq!(entry, [INHINT, ca(0o4054), xch(reg::BB), tcf(0o2667)]);
-    // With no timer counting yet, the restart ends in the Executive's idle loop: a few
-    // addresses, over and over.
-    while cpu.cycles() < 1_500_000 {
+    // Ten seconds of flight software with its timers running: the waitlist (T3RUPT), the
+    // DSKY and IMU cycle (T4RUPT every 120 ms), the DAP idler (T5RUPT every 100 ms), and no
+    // alarm restarting the computer.
+    let mut entries = [0_u32; 10];
+    while cpu.cycles() < 853_334 {
+        let before = cpu.in_interrupt();
+        cpu.step();
+        if !before && cpu.in_interrupt() {
+            let vector = cpu.z() - 1;
+            if let Some(i) = Interrupt::ALL.iter().position(|i| i.vector() == vector) {
+                entries[i] += 1;
+            }
+        }
+    }
+    assert_eq!(cpu.restarts(), 0);
+    assert_eq!(cpu.channel(0o77), 0);
+    let [_, t5, t3, t4, ..] = entries;
+    assert_eq!(t5, 100, "T5RUPT");
+    assert!(t3 > 0, "T3RUPT");
+    assert!((83..=100).contains(&t4), "T4RUPT {t4}");
+    assert_eq!(cpu.peek(reg::TIME1), 1000, "10 ms counts");
+}
+
+// ----- conformance with the Virtual AGC emulator -----
+
+#[test]
+fn bank_registers_read_sign_extended() {
+    // FB = bank 20 has bit 15 set: LXCH FB keeps it in L, CA FB extends it into A.
+    let mut cpu = agc(&[lxch(reg::FB), lxch(reg::FB), ca(reg::FB)], &[]);
+    // poke takes 16-bit words: bank 20 is 140000 sign-extended.
+    cpu.poke(reg::FB, 0o140000);
+    cpu.poke(reg::L, 0o36000);
+    run(&mut cpu, 1);
+    assert_eq!(cpu.l(), 0o40000);
+    assert_eq!(cpu.fixed_bank(), 0o17);
+    run(&mut cpu, 2);
+    assert_eq!(cpu.a(), 0o140000);
+}
+
+#[test]
+fn a_zero_quotient_is_plus_zero() {
+    // +0,+1 / −5: the quotient is +0 whatever the signs; the remainder keeps the dividend's.
+    let mut cpu = agc(&[EXTEND, dv(X)], &[]);
+    cpu.poke(reg::L, 1);
+    cpu.set_erasable(0, usize::from(X), 0o77772);
+    run(&mut cpu, 2);
+    assert_eq!(cpu.a(), 0);
+    assert_eq!(cpu.l(), 1);
+}
+
+#[test]
+fn ts_z_with_overflow_jumps_without_skipping() {
+    let mut cpu = agc(&[ts(reg::Z)], &[]);
+    cpu.poke(reg::A, 0o040123);
+    run(&mut cpu, 1);
+    assert_eq!(cpu.z(), 0o124, "to 0123, B fetched");
+    assert_eq!(cpu.a(), 1);
+}
+
+#[test]
+fn das_on_l_and_q_keeps_the_high_sum_in_l() {
+    // DAS L: the pair L,Q (address field 2, next to DDOUBL's 1).
+    let mut cpu = agc(&[das(reg::L)], &[]);
+    cpu.poke(reg::A, 3);
+    cpu.poke(reg::L, 4);
+    cpu.poke(reg::Q, 5);
+    run(&mut cpu, 1);
+    assert_eq!(cpu.q(), 4 + 5);
+    assert_eq!(cpu.l(), 3 + 4);
+    assert_eq!(cpu.a(), 0);
+}
+
+#[test]
+fn only_reading_instructions_leave_the_editing_registers_alone() {
+    // MASK, INDEX, MP and DV read CYR without cycling it again; CA does cycle it.
+    let mut cpu = agc(
+        &[mask(reg::CYR), index(reg::CYR), ca(0o4100), ca(reg::CYR)],
+        &[0, 0],
+    );
+    cpu.poke(reg::CYR, 2);
+    cpu.poke(reg::A, 0o77777);
+    run(&mut cpu, 1);
+    assert_eq!(cpu.peek(reg::CYR), 2);
+    run(&mut cpu, 2);
+    assert_eq!(cpu.peek(reg::CYR), 2);
+    run(&mut cpu, 1);
+    assert_eq!(cpu.a(), 2);
+    assert_eq!(cpu.peek(reg::CYR), 1);
+    // DIM of −0 writes nothing back: EDOP keeps it.
+    let mut cpu = agc(&[EXTEND, dim(reg::EDOP)], &[]);
+    cpu.set_erasable(0, usize::from(reg::EDOP), 0o77777);
+    run(&mut cpu, 2);
+    assert_eq!(cpu.erasable(0, usize::from(reg::EDOP)), 0o77777);
+}
+
+#[test]
+fn an_indexed_resume_resumes() {
+    // INDEX X (+0); INDEX 17 → RESUME, back to ZRUPT with BRUPT.
+    let mut cpu = agc(&[index(X), RESUME], &[]);
+    cpu.poke(reg::ZRUPT, 0o4101);
+    cpu.poke(reg::BRUPT, tcf(0o4000));
+    run(&mut cpu, 2);
+    assert_eq!(cpu.z(), 0o4101);
+    assert_eq!(cpu.b(), tcf(0o4000));
+}
+
+#[test]
+fn channels_13_33_and_77_take_writes_their_own_way() {
+    let mut cpu = agc(
+        &[
+            EXTEND,
+            write(0o13),
+            EXTEND,
+            write(0o33),
+            EXTEND,
+            write(0o77),
+        ],
+        &[],
+    );
+    cpu.set_channel(0o33, 0o1234);
+    cpu.poke(reg::A, MINUS_ZERO16);
+    run(&mut cpu, 2);
+    assert_eq!(cpu.channel(0o13), 0o43777, "trap enables are write-only");
+    cpu.poke(reg::A, 0);
+    run(&mut cpu, 2);
+    assert_eq!(
+        cpu.channel(0o33),
+        0o77234,
+        "the latches reset, the inputs kept"
+    );
+    cpu.set_channel(0o77, 0o24);
+    run(&mut cpu, 2);
+    assert_eq!(cpu.channel(0o77), 0, "the restart monitor resets");
+}
+
+#[test]
+fn edrupt_vectors_to_a_requested_interrupt() {
+    let mut cpu = agc(&[EXTEND, EDRUPT], &[]);
+    cpu.request(Interrupt::Key1);
+    cpu.request(Interrupt::T4);
+    run(&mut cpu, 1);
+    assert_eq!(run(&mut cpu, 1), 3);
+    assert_eq!(cpu.z(), Interrupt::T4.vector() + 1);
+    assert!(!cpu.requested(Interrupt::T4) && cpu.requested(Interrupt::Key1));
+    assert_eq!(cpu.peek(reg::BRUPT), 0o7000);
+}
+
+// ----- counters and timers -----
+
+/// A program that loops on INCR X; TCF 4000, neither alarming the TC trap.
+fn looping() -> Cpu {
+    agc(&[incr(X), tcf(0o4000)], &[])
+}
+
+/// Runs a counter sequence on X from `value`.
+fn counted(sequence: Sequence, value: u16) -> (Cpu, u16) {
+    let mut cpu = looping();
+    cpu.set_erasable(0, usize::from(X), value);
+    cpu.count(X, sequence);
+    assert_eq!(cpu.step(), 1, "a counter steals one memory cycle");
+    let x = word::correct(cpu.peek(X));
+    (cpu, x)
+}
+
+#[test]
+fn pinc_and_minc_count_in_ones_complement() {
+    assert_eq!(counted(Sequence::Pinc, 0).1, 1);
+    assert_eq!(counted(Sequence::Pinc, 0o77777).1, 1, "−0 + 1");
+    assert_eq!(counted(Sequence::Pinc, 0o37777).1, 0, "overflow leaves +0");
+    assert_eq!(counted(Sequence::Minc, 0).1, 0o77776);
+    assert_eq!(
+        counted(Sequence::Minc, 0o40000).1,
+        0o77777,
+        "overflow leaves −0"
+    );
+}
+
+#[test]
+fn pcdu_and_mcdu_count_in_twos_complement() {
+    assert_eq!(counted(Sequence::Pcdu, 0o77777).1, 0);
+    assert_eq!(counted(Sequence::Pcdu, 0o37777).1, 0o40000);
+    assert_eq!(counted(Sequence::Mcdu, 0).1, 0o77777);
+}
+
+#[test]
+fn dinc_diminishes_toward_zero() {
+    assert_eq!(counted(Sequence::Dinc, 3).1, 2);
+    assert_eq!(counted(Sequence::Dinc, 0o77774).1, 0o77775);
+    assert_eq!(counted(Sequence::Dinc, 0).1, 0);
+    assert_eq!(counted(Sequence::Dinc, 0o77777).1, 0o77777);
+    // On TIME6, ZOUT requests T6RUPT and disables the counter.
+    let mut cpu = looping();
+    cpu.set_channel(0o13, 0o40000);
+    cpu.count(reg::TIME6, Sequence::Dinc);
+    cpu.step();
+    assert!(cpu.requested(Interrupt::T6));
+    assert_eq!(cpu.channel(0o13), 0);
+}
+
+#[test]
+fn shinc_and_shanc_shift_serial_bits_in() {
+    assert_eq!(counted(Sequence::Shinc, 1).1, 2);
+    assert_eq!(counted(Sequence::Shanc, 1).1, 3);
+    // Shifting out of INLINK requests UPRUPT; out of RNRAD, RADARUPT.
+    for (counter, interrupt) in [(0o45, Interrupt::Uplink), (0o46, Interrupt::Radar)] {
+        let mut cpu = looping();
+        cpu.set_erasable(0, counter, 0o40000);
+        cpu.count(counter as u16, Sequence::Shinc);
+        cpu.step();
+        assert!(cpu.requested(interrupt));
+    }
+}
+
+#[test]
+fn timer_overflows_carry_or_interrupt() {
+    let mut cpu = looping();
+    for timer in [reg::TIME1, reg::TIME3, reg::TIME4, reg::TIME5] {
+        cpu.set_erasable(0, usize::from(timer), 0o37777);
+        cpu.count(timer, Sequence::Pinc);
+    }
+    run(&mut cpu, 5);
+    assert_eq!(cpu.peek(reg::TIME2), 1, "TIME1 carries into TIME2");
+    assert!(cpu.requested(Interrupt::T3));
+    assert!(cpu.requested(Interrupt::T4));
+    assert!(cpu.requested(Interrupt::T5));
+}
+
+#[test]
+fn the_timers_count_every_10_ms_in_their_phases() {
+    // 20 ms: TIME1 and TIME3 at 5 and 15 ms, TIME4 at 2.5 and 12.5, TIME5 at 10 and 20.
+    let mut cpu = looping();
+    while cpu.pulses() < 20 * 1024 {
         cpu.step();
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..20_000 {
-        seen.insert((cpu.bb(), cpu.z()));
+    run(&mut cpu, 8);
+    for timer in [reg::TIME1, reg::TIME3, reg::TIME4, reg::TIME5] {
+        assert_eq!(cpu.peek(timer), 2, "{timer:o}");
+    }
+    assert_eq!(cpu.channel(4), 64, "LOSCALAR: 1/3200 s");
+    assert_eq!(cpu.channel(3), 0);
+    // TIME6 counts down every 1/1600 s while channel 13 bit 15 enables it.
+    let mut cpu = looping();
+    cpu.set_erasable(0, usize::from(reg::TIME6), 3);
+    cpu.set_channel(0o13, 0o40000);
+    while !cpu.requested(Interrupt::T6) {
         cpu.step();
     }
-    assert!(seen.len() < 32, "{} addresses", seen.len());
-    assert!(!cpu.inhibited() && !cpu.in_interrupt());
+    let time = cpu.pulses() as f64 / 1_024_000.0;
+    assert!((0.0018..0.0032).contains(&time), "T6RUPT after {time} s");
+}
+
+#[test]
+fn hiscalar_counts_loscalar_overflows() {
+    let mut cpu = agc(&[tcf(0o4000)], &[]);
+    // 5.12 s; the TC trap restarts this loop, which leaves the scaler alone.
+    while cpu.pulses() < 5_243_000 {
+        cpu.step();
+    }
+    assert_eq!(cpu.channel(3), 1);
+    assert!(cpu.restarts() > 0);
+}
+
+// ----- hardware alarms -----
+
+/// Runs until an alarm restarts the computer, at most `seconds`; returns when, in seconds.
+fn until_alarm(cpu: &mut Cpu, seconds: f64) -> Option<f64> {
+    let limit = (seconds * 1_024_000.0) as u64;
+    while cpu.pulses() < limit {
+        cpu.step();
+        if cpu.restarts() > 0 {
+            return Some(cpu.pulses() as f64 / 1_024_000.0);
+        }
+    }
+    None
+}
+
+#[test]
+fn the_tc_trap_catches_a_loop_of_transfers() {
+    let mut cpu = agc(&[ca(X), tcf(0o4002), tcf(0o4001)], &[]);
+    run(&mut cpu, 1);
+    let time = until_alarm(&mut cpu, 0.1).expect("TC trap");
+    assert!(time <= 0.011, "{time} s");
+    assert_eq!(cpu.channel(0o77), Alarm::TcTrap.bit());
+    assert!(cpu.restart_light());
+    assert!(cpu.z() <= 0o4002, "GOJAM: back to 4000");
+}
+
+#[test]
+fn the_tc_trap_catches_a_program_that_never_transfers() {
+    let mut fixed = Box::new([[0; FIXED_WORDS]; FIXED_BANKS]);
+    fixed[2].fill(ca(X));
+    let mut cpu = Cpu::new(fixed);
+    until_alarm(&mut cpu, 0.1).expect("TC trap");
+    assert_eq!(cpu.channel(0o77), Alarm::TcTrap.bit());
+}
+
+#[test]
+fn the_rupt_lock_catches_an_endless_interrupt_and_no_interrupt() {
+    // An interrupt routine that never resumes.
+    let mut fixed = Box::new([[0; FIXED_WORDS]; FIXED_BANKS]);
+    fixed[2][..2].copy_from_slice(&[incr(X), tcf(0o4000)]);
+    fixed[2][0o14..0o16].copy_from_slice(&[incr(Y), tcf(0o4014)]);
+    let mut cpu = Cpu::new(fixed);
+    cpu.request(Interrupt::T3);
+    let time = until_alarm(&mut cpu, 1.0).expect("rupt lock");
+    assert!((0.14..=0.3).contains(&time), "{time} s");
+    assert_eq!(cpu.channel(0o77), Alarm::RuptLock.bit());
+    // A program that never takes an interrupt.
+    let mut cpu = looping();
+    until_alarm(&mut cpu, 1.0).expect("no interrupt");
+    assert_eq!(cpu.channel(0o77), Alarm::RuptLock.bit());
+}
+
+/// A program taking T3RUPT every 10 ms; `newjob` makes its main loop read NEWJOB.
+fn interrupted(newjob: bool) -> Cpu {
+    let mut fixed = Box::new([[0; FIXED_WORDS]; FIXED_BANKS]);
+    let work = if newjob { ca(NEWJOB) } else { incr(X) };
+    fixed[2][..4].copy_from_slice(&[ca(0o4100), ts(reg::TIME3), work, tcf(0o4002)]);
+    fixed[2][0o14..0o17].copy_from_slice(&[ca(0o4100), ts(reg::TIME3), RESUME]);
+    fixed[2][0o100] = 0o37777;
+    Cpu::new(fixed)
+}
+
+#[test]
+fn the_night_watchman_wants_newjob_looked_at() {
+    let mut cpu = interrupted(false);
+    let time = until_alarm(&mut cpu, 2.0).expect("night watchman");
+    assert!((0.64..=1.3).contains(&time), "{time} s");
+    assert_eq!(cpu.channel(0o77), Alarm::NightWatchman.bit());
+    // Reading NEWJOB keeps it quiet; so does nothing else.
+    let mut cpu = interrupted(true);
+    assert_eq!(until_alarm(&mut cpu, 3.0), None);
+    // Peeking at it from outside does not count.
+    let mut cpu = interrupted(false);
+    while cpu.pulses() < 1_400_000 {
+        let _ = cpu.peek(NEWJOB);
+        cpu.step();
+    }
+    assert_eq!(cpu.restarts(), 1);
+}
+
+#[test]
+fn a_gojam_clears_the_outputs_and_keeps_where_it_was() {
+    let mut cpu = agc(&[ca(X), tcf(0o4002), tcf(0o4001)], &[]);
+    for channel in [0o5, 0o6, 0o7, 0o10, 0o11, 0o12, 0o13, 0o14, 0o34, 0o35] {
+        cpu.set_channel(channel, 0o100);
+    }
+    until_alarm(&mut cpu, 0.1).expect("TC trap");
+    for channel in [0o5, 0o6, 0o10, 0o11, 0o12, 0o13, 0o14, 0o34, 0o35] {
+        assert_eq!(cpu.channel(channel), 0, "channel {channel:o}");
+    }
+    assert_eq!(cpu.channel(0o7), 0o100, "SUPERBNK is kept");
+    assert!(matches!(cpu.q(), 0o4002 | 0o4003), "Q: where it was");
+    // Channel 11 bit 10 puts the RESTART light out.
+    let mut fixed = Box::new([[0; FIXED_WORDS]; FIXED_BANKS]);
+    fixed[2][..3].copy_from_slice(&[ca(0o4100), EXTEND, write(0o11)]);
+    fixed[2][0o100] = 0o1000;
+    let mut cpu = Cpu::new(fixed);
+    cpu.alarm(Alarm::TcTrap);
+    assert!(cpu.restart_light());
+    run(&mut cpu, 3);
+    assert!(!cpu.restart_light());
 }

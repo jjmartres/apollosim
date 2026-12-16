@@ -120,6 +120,21 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   page images as `[SRC-30 p. 1590]`.
 - **Epics**: APS-80.
 
+#### SRC-31 · yaAGC emulator engine (Virtual AGC)
+
+- **What**: `agc_engine.c`, the instruction-level engine of the yaAGC emulator, which runs the
+  flight software: its handling of the cases the assembly language manual leaves open (a zero
+  quotient, TS Z with overflow, DAS on L,Q, indexed RELINT/INHINT/EXTEND, channel 13, 33 and 77
+  writes), the unprogrammed counter sequences, the scaler phases of the timers, and the hardware
+  alarms (TC trap, rupt lock, night watchman) as modelled from the schematics, with GOJAM.
+- **Author**: Ron Burkey, Mike Stewart and contributors, Virtual AGC project.
+- **Link**:
+  <https://github.com/virtualagc/virtualagc/blob/c9c4c3dbd6108305ef6dd1a2f4d4a1783eb96593/yaAGC/agc_engine.c>
+  (pinned commit).
+- **Rights**: GPL. Read as a behavioural reference only; no code is copied.
+- **Usage**: what the emulator's CPU does where SRC-04's manual is silent; cite as `[SRC-31]`.
+- **Epics**: APS-80.
+
 ### Mission record
 
 #### SRC-06 · Apollo Lunar Surface Journal — Apollo 11, "The First Lunar Landing"
@@ -414,7 +429,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-29, SRC-06, SRC-08, SRC-10, SRC-01, SRC-26, SRC-28 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
-| APS-80 AGC emulation (Luminary099) | SRC-30, SRC-01, SRC-03, SRC-04, SRC-05 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
+| APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
 | APS-100 Further mission phases | SRC-02, SRC-07, SRC-09 | Later phases need their own sources (CSM handbooks, Colossus GSOP). |
 

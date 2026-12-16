@@ -1356,6 +1356,19 @@ and Waitlist run.
   MINC, DINC, SHINC…) steal cycles as on the hardware.
 - Interrupt vectors and priorities are implemented, including RUPT locks.
 
+**Notes:** the scaler (1/3200 s) times the counters and the alarms as in the Virtual AGC engine
+(SRC-31): TIME1 and TIME3 every 10 ms, TIME5 and TIME4 5 and 7.5 ms out of phase, TIME6 every
+1/1600 s while enabled; LOSCALAR and HISCALAR on channels 4 and 3. Counter sequences (PINC, MINC,
+PCDU, MCDU, DINC, SHINC, SHANC) queue and steal one memory cycle each. The TC trap (5 ms of only
+transfers or none), the rupt lock (140 ms in one interrupt or in none) and the night watchman
+(NEWJOB untouched for 0.64 s) GOJAM the computer, latch their bit in channel 77 and light RESTART.
+Checking the CPU against SRC-31 also fixed: sign-extended reads of FB, EB, BB and Z (a bank from
+20 on was lost by LXCH FBANK), a +0 zero quotient in DV, TS Z with overflow, DAS on L,Q, re-editing
+on read, indexed RELINT/INHINT/EXTEND/RESUME, EDRUPT, the channel 13, 33 and 77 writes, and no
+interrupt just before INHINT, RELINT or EXTEND. Luminary099 now runs its waitlist, T4RUPT and DAP
+idler for 1,000 simulated seconds without a restart. Remaining deviation: an overflowing DV gives
+±37777 with the dividend in L, not the hardware's bit-by-bit result.
+
 ### APS-84 · [Story] I/O channels and DSKY wiring
 
 | Field | Value |

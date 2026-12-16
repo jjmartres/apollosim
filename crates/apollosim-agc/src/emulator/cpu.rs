@@ -10,9 +10,15 @@
 //!   RESUME puts them back.
 //!
 //! Source: [SRC-04 assembly language manual, "Central registers", "Memory map", "Interrupt
-//! processing" and the notes on each instruction]. Deviation from [SRC-04]: the yaAGC simulator
-//! delays interrupts after INDEX. Here, as on the hardware, the indexed instruction waits in
-//! BRUPT.
+//! processing" and the notes on each instruction]. Where the manual is silent (a ±0 quotient,
+//! TS Z with overflow, DAS on L,Q, an indexed RELINT, no interrupt just before INHINT, RELINT
+//! or EXTEND), the CPU does what the Virtual AGC emulator does [SRC-31], which runs the flight
+//! software. Deviation from [SRC-31]: an interrupt may follow INDEX, the indexed instruction
+//! waiting in BRUPT; and a division that overflows gives ±37777 with the dividend in L, not
+//! the hardware's bit-by-bit result.
+
+use std::cell::Cell;
+use std::collections::VecDeque;
 
 use super::word::{
     MASK15, MINUS_ONE16, MINUS_ZERO16, SIGN15, add, correct, extend, magnitude, negative,
@@ -147,8 +153,6 @@ pub struct Cpu {
     fb: u16,
     /// The next instruction, already fetched (16 bits: an INDEX sum may overflow).
     b: u16,
-    /// B was formed by INDEX: TC 3, 4 and 6 are then plain transfers.
-    indexed: bool,
     /// The next instruction is an extracode.
     extracode: bool,
     /// Interrupts inhibited by INHINT.
@@ -162,6 +166,92 @@ pub struct Cpu {
     channels: [u16; CHANNELS],
     /// Memory cycles elapsed.
     cycles: u64,
+    /// Unprogrammed sequences waiting for a memory cycle to steal.
+    counts: VecDeque<(u16, Sequence)>,
+    /// The scaler: counts of 1/3200 s since the computer was made, which time the counters
+    /// and the alarms.
+    scaler: u64,
+    /// The hardware alarms' watch.
+    watch: Watch,
+    /// Hardware restarts (GOJAM) caused by an alarm.
+    restarts: u32,
+    /// The DSKY's RESTART light, lit by an alarm's GOJAM.
+    restart_light: bool,
+}
+
+/// The unprogrammed sequences that update counters between instructions, one memory cycle each.
+///
+/// Source: [SRC-04 assembly language manual, "Unprogrammed sequences"].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sequence {
+    /// +1 in ones' complement (timers, accelerometers); an overflow leaves +0.
+    Pinc,
+    /// −1 in ones' complement; an overflow leaves −0.
+    Minc,
+    /// +1 in two's complement (CDU angles).
+    Pcdu,
+    /// −1 in two's complement.
+    Mcdu,
+    /// Toward zero, emitting a pulse of the counter's sign; at ±0, the ZOUT signal (TIME6 and
+    /// the output counters).
+    Dinc,
+    /// Shifts a 0 in (serial inputs: INLINK, RNRAD).
+    Shinc,
+    /// Shifts a 1 in.
+    Shanc,
+}
+
+/// The hardware alarms that restart the computer (GOJAM).
+///
+/// Each watches a window timed by the scaler, as the Virtual AGC emulator models them from
+/// the schematics [SRC-31].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alarm {
+    /// For 5 ms, nothing but TC and TCF ran, or none ran: the program loops on transfers, or
+    /// never transfers.
+    TcTrap,
+    /// For 140 ms, the computer stayed in one interrupt, or took none.
+    RuptLock,
+    /// For 0.64 s, nothing accessed NEWJOB (erasable 67, which the Executive tests whenever
+    /// it is idle); checked every 1.28 s.
+    NightWatchman,
+}
+
+impl Alarm {
+    /// The bit the alarm sets in channel 77, the restart monitor.
+    #[must_use]
+    pub const fn bit(self) -> u16 {
+        match self {
+            Self::TcTrap => 0o4,
+            Self::RuptLock => 0o10,
+            Self::NightWatchman => 0o20,
+        }
+    }
+}
+
+/// NEWJOB, the cell the night watchman is wired to.
+pub const NEWJOB: u16 = 0o67;
+/// Clock pulses (1.024 MHz) per memory cycle.
+const PULSES_PER_CYCLE: u64 = 12;
+/// Clock pulses per scaler count (1/3200 s).
+const SCALER_PULSES: u64 = 320;
+
+/// The alarms' flags: each is raised when its window opens and lowered by what proves the
+/// program sane; one still raised when the window closes sounds the alarm.
+#[derive(Debug, Clone, Default)]
+struct Watch {
+    /// Only TC and TCF ran in this 5 ms window.
+    only_transfers: bool,
+    /// No TC or TCF ran in this window.
+    no_transfer: bool,
+    /// The computer stayed in one interrupt in this 140 ms window.
+    rupt_lock: bool,
+    /// No interrupt ran in this window.
+    no_rupt: bool,
+    /// NEWJOB was not accessed in this 0.64 s window.
+    night_watchman: Cell<bool>,
+    /// The last instruction was a BZF or BZMF that branched (a transient on the TC line).
+    branched: bool,
 }
 
 impl std::fmt::Debug for Cpu {
@@ -190,7 +280,6 @@ impl Cpu {
             eb: 0,
             fb: 0,
             b: 0,
-            indexed: false,
             extracode: false,
             inhibit: false,
             in_rupt: false,
@@ -199,7 +288,16 @@ impl Cpu {
             fixed,
             channels: [0; CHANNELS],
             cycles: 0,
+            counts: VecDeque::new(),
+            scaler: 0,
+            watch: Watch::default(),
+            restarts: 0,
+            restart_light: false,
         };
+        // Channels 30–33 are inverted (a 0 bit is a signal present): no signal, except the
+        // stable member's temperature in its limits (channel 30 bit 15).
+        cpu.channels[0o30] = 0o37777;
+        cpu.channels[0o31..=0o33].fill(MASK15);
         cpu.restart();
         cpu
     }
@@ -207,8 +305,18 @@ impl Cpu {
     /// A hardware restart (GOJAM): execution resumes at 4000, interrupts and the extracode
     /// flag are cleared. Memory is kept.
     pub fn restart(&mut self) {
+        // The output channels are reset; channel 7 (SUPERBNK) is not [SRC-01
+        // INPUT_OUTPUT_CHANNEL_BIT_DESCRIPTIONS.agc].
+        for channel in [0o5, 0o6, 0o10, 0o11, 0o12, 0o13, 0o14, 0o34, 0o35] {
+            self.channels[channel] = 0;
+        }
+        // UPLINK TOO FAST (channel 33 bit 11, inverted) is reset.
+        self.channels[0o33] |= 0o2000;
+        self.counts.clear();
+        self.watch.branched = false;
+        // GOJAM then TC 4000: Q keeps where the program was.
+        self.q = self.z;
         self.extracode = false;
-        self.indexed = false;
         self.inhibit = false;
         self.in_rupt = false;
         self.pending = 0;
@@ -216,22 +324,175 @@ impl Cpu {
         self.fetch();
     }
 
-    /// Executes one instruction, or enters an interrupt, and returns the memory cycles it took.
+    /// Executes one instruction, enters an interrupt or runs one counter update (a stolen
+    /// cycle), and returns the memory cycles it took.
     pub fn step(&mut self) -> u32 {
-        let cycles = if let Some(interrupt) = self.interrupt_due() {
-            self.rupt(interrupt)
+        if let Some(alarm) = self.tick() {
+            self.alarm(alarm);
+        }
+        let cycles = if let Some((address, sequence)) = self.counts.pop_front() {
+            self.unprogrammed(address, sequence);
+            1
+        } else if let Some(interrupt) = self.interrupt_due() {
+            let cycles = self.rupt(interrupt);
+            self.watched(false, false);
+            cycles
         } else {
-            let (instruction, extracode, indexed) = (self.b, self.extracode, self.indexed);
+            let (instruction, extracode) = (self.b, self.extracode);
             self.extracode = false;
-            self.indexed = false;
-            if extracode {
-                self.extended(correct(instruction))
+            let word = correct(instruction);
+            let (transfer, transient) = if extracode {
+                (false, false)
             } else {
-                self.basic(correct(instruction), indexed)
-            }
+                (is_transfer(word), is_transient(word))
+            };
+            let branched = std::mem::take(&mut self.watch.branched);
+            let cycles = if extracode {
+                self.extended(word)
+            } else {
+                self.basic(word)
+            };
+            self.watched(transfer, transient || (branched && word != 6));
+            cycles
         };
         self.cycles += u64::from(cycles);
         cycles
+    }
+
+    /// Lowers the alarms' flags after an instruction or an interrupt entry: whether it was a
+    /// TC or TCF, or caused a transient on the TC line.
+    fn watched(&mut self, transfer: bool, transient: bool) {
+        if self.in_rupt {
+            self.watch.no_rupt = false;
+        } else {
+            self.watch.rupt_lock = false;
+        }
+        if transfer || transient {
+            self.watch.no_transfer = false;
+        }
+        if !transfer {
+            self.watch.only_transfers = false;
+        }
+    }
+
+    /// A hardware alarm: it sets its bit in channel 77 and restarts the computer.
+    pub(super) fn alarm(&mut self, alarm: Alarm) {
+        self.restarts += 1;
+        self.restart_light = true;
+        self.channels[0o77] |= alarm.bit();
+        self.restart();
+    }
+
+    /// Queues an unprogrammed sequence on a counter, as an external pulse does; it runs before
+    /// the next instruction.
+    pub fn count(&mut self, counter: u16, sequence: Sequence) {
+        self.counts.push_back((counter & 0o7777, sequence));
+    }
+
+    /// Hardware restarts caused by an alarm since the computer was made.
+    #[must_use]
+    pub fn restarts(&self) -> u32 {
+        self.restarts
+    }
+
+    /// Whether the DSKY's RESTART light is lit: an alarm restarted the computer, and the
+    /// program has not put it out (channel 11 bit 10).
+    #[must_use]
+    pub fn restart_light(&self) -> bool {
+        self.restart_light
+    }
+
+    /// The computer's time in clock pulses (1.024 MHz): 12 per memory cycle.
+    #[must_use]
+    pub fn pulses(&self) -> u64 {
+        self.cycles * PULSES_PER_CYCLE
+    }
+
+    /// Advances the scaler to the present: each count opens or closes the alarms' windows and
+    /// queues the timers' pulses that are due (TIME1 and TIME3 every 10 ms, TIME5 5 ms and
+    /// TIME4 7.5 ms after them, TIME6 every 1/1600 s while channel 13 bit 15 enables it).
+    /// Returns the alarm that sounded, if any.
+    fn tick(&mut self) -> Option<Alarm> {
+        let mut alarm = None;
+        while self.scaler < self.pulses() / SCALER_PULSES {
+            self.scaler += 1;
+            let count = self.scaler;
+            let watch = &mut self.watch;
+            match count & 0o7777 {
+                0o4000 => watch.night_watchman.set(true),
+                0 if watch.night_watchman.get() => alarm = Some(Alarm::NightWatchman),
+                _ => {}
+            }
+            match count & 0o777 {
+                0o400 => (watch.rupt_lock, watch.no_rupt) = (true, true),
+                0o300 if watch.rupt_lock || watch.no_rupt => alarm = Some(Alarm::RuptLock),
+                _ => {}
+            }
+            match count & 0o37 {
+                0o20 => {
+                    (watch.only_transfers, watch.no_transfer) = (true, true);
+                    self.count(reg::TIME1, Sequence::Pinc);
+                    self.count(reg::TIME3, Sequence::Pinc);
+                }
+                0 => {
+                    if watch.only_transfers || watch.no_transfer {
+                        alarm = Some(Alarm::TcTrap);
+                    }
+                    self.count(reg::TIME5, Sequence::Pinc);
+                }
+                0o10 => self.count(reg::TIME4, Sequence::Pinc),
+                _ => {}
+            }
+            if count & 1 == 1 && self.channels[0o13] & 0o40000 != 0 {
+                self.count(reg::TIME6, Sequence::Dinc);
+            }
+        }
+        alarm
+    }
+
+    /// Runs an unprogrammed sequence on a counter; returns the output pulse of DINC (+1, −1)
+    /// or 0.
+    fn unprogrammed(&mut self, address: u16, sequence: Sequence) -> i8 {
+        let word = correct(self.read(address));
+        let (result, carry, pulse) = match sequence {
+            Sequence::Pinc => {
+                let sum = add(extend(word), 1);
+                (correct(sum), overflow(sum), 0)
+            }
+            Sequence::Minc => {
+                let sum = add(extend(word), MINUS_ONE16);
+                (correct(sum), overflow(sum), 0)
+            }
+            Sequence::Pcdu => ((word + 1) & MASK15, 0, 0),
+            Sequence::Mcdu => (word.wrapping_add(MASK15) & MASK15, 0, 0),
+            Sequence::Dinc => match word {
+                0 | MASK15 => (word, 0, 0),
+                _ if negative15(word) => (correct(add(extend(word), 1)), 0, -1),
+                _ => (correct(add(word, MINUS_ONE16)), 0, 1),
+            },
+            Sequence::Shinc | Sequence::Shanc => {
+                let shifted = ((word << 1) & MASK15) | u16::from(sequence == Sequence::Shanc);
+                (shifted, i8::from(word & SIGN15 != 0), 0)
+            }
+        };
+        self.write(address, extend(result));
+        if sequence == Sequence::Dinc && pulse == 0 && address == reg::TIME6 {
+            // ZOUT: T6RUPT, and the counter disables itself.
+            self.request(Interrupt::T6);
+            self.channels[0o13] &= !0o40000;
+        }
+        if carry != 0 {
+            match (address, sequence) {
+                (reg::TIME1, _) => self.count(reg::TIME2, Sequence::Pinc),
+                (reg::TIME3, _) => self.request(Interrupt::T3),
+                (reg::TIME4, _) => self.request(Interrupt::T4),
+                (reg::TIME5, _) => self.request(Interrupt::T5),
+                (0o45, Sequence::Shinc | Sequence::Shanc) => self.request(Interrupt::Uplink),
+                (0o46, Sequence::Shinc | Sequence::Shanc) => self.request(Interrupt::Radar),
+                _ => {}
+            }
+        }
+        pulse
     }
 
     /// Requests an interrupt; it is served when the program allows it.
@@ -309,7 +570,10 @@ impl Cpu {
     /// without the side effects of a read (16 bits for A and Q, sign-extended otherwise).
     #[must_use]
     pub fn peek(&self, address: u16) -> u16 {
-        self.read(address & 0o7777)
+        let watchman = self.watch.night_watchman.get();
+        let word = self.read(address & 0o7777);
+        self.watch.night_watchman.set(watchman);
+        word
     }
 
     /// A word of erasable memory, bank E0–E7 and offset 0–377 octal.
@@ -343,7 +607,10 @@ impl Cpu {
 
     /// Sets an input channel, as the spacecraft's wiring would.
     pub fn set_channel(&mut self, channel: u16, word: u16) {
-        self.write_channel(channel & 0o777, extend(word));
+        match channel & 0o777 {
+            channel @ (1 | 2) => self.write_channel(channel, extend(word)),
+            channel => self.channels[usize::from(channel)] = word & MASK15,
+        }
     }
 
     /// The rope this computer runs.
@@ -374,6 +641,7 @@ impl Cpu {
     fn interrupt_due(&self) -> Option<Interrupt> {
         if self.pending == 0
             || self.inhibit
+            || matches!(correct(self.b), 3 | 4 | 6)
             || self.in_rupt
             || self.extracode
             || overflow(self.a) != 0
@@ -414,12 +682,17 @@ impl Cpu {
             reg::A => self.a,
             reg::L => extend(self.l),
             reg::Q => self.q,
-            reg::EB => self.eb,
-            reg::FB => self.fb,
-            reg::Z => self.z,
-            reg::BB => self.bb(),
+            // 15-bit registers read sign-extended, as memory is: a fixed bank from 20 on sets
+            // bit 15.
+            reg::EB => extend(self.eb),
+            reg::FB => extend(self.fb),
+            reg::Z => extend(self.z),
+            reg::BB => extend(self.bb()),
             reg::ZERO => 0,
             0o10..=0o1777 => {
+                if address == NEWJOB {
+                    self.watch.night_watchman.set(false);
+                }
                 let bank = if address < 0o1400 {
                     usize::from(address >> 8)
                 } else {
@@ -473,9 +746,13 @@ impl Cpu {
     }
 
     fn read_channel(&self, channel: u16) -> u16 {
+        // The scaler counts 1/3200 s: LOSCALAR is its low 14 bits, HISCALAR the next 14.
+        let scaler = self.scaler;
         match channel {
             1 => extend(self.l),
             2 => self.q,
+            3 => ((scaler >> 14) & 0o37777) as u16,
+            4 => (scaler & 0o37777) as u16,
             _ => extend(self.channels[usize::from(channel)]),
         }
     }
@@ -486,7 +763,19 @@ impl Cpu {
             2 => self.q = value,
             // Only the superbank bits of channel 7 exist.
             7 => self.channels[7] = correct(value) & 0o160,
-            _ => self.channels[usize::from(channel)] = correct(value),
+            // The restart monitor's latches reset when it is written to.
+            0o77 => self.channels[0o77] = 0,
+            // Writing channel 33 only resets its latched bits 11–15 (inverted: to 1).
+            0o33 => self.channels[0o33] |= 0o76000,
+            // The trap enables (bits 12–14) are write-only.
+            0o13 => self.channels[0o13] = correct(value) & 0o43777,
+            _ => {
+                // Channel 11 bit 10 puts the DSKY's RESTART light out.
+                if channel == 0o11 && value & 0o1000 != 0 {
+                    self.restart_light = false;
+                }
+                self.channels[usize::from(channel)] = correct(value);
+            }
         }
     }
 
@@ -520,25 +809,25 @@ impl Cpu {
     // ----- instructions -----
 
     /// A basic instruction.
-    fn basic(&mut self, word: u16, indexed: bool) -> u32 {
+    fn basic(&mut self, word: u16) -> u32 {
         let k12 = word & 0o7777;
         let k10 = word & 0o1777;
         let quarter = (word >> 10) & 3;
         match word >> 12 {
             0 => match k12 {
-                3 if !indexed => {
+                3 => {
                     // RELINT
                     self.inhibit = false;
                     self.fetch();
                     1
                 }
-                4 if !indexed => {
+                4 => {
                     // INHINT
                     self.inhibit = true;
                     self.fetch();
                     1
                 }
-                6 if !indexed => {
+                6 => {
                     // EXTEND
                     self.extracode = true;
                     self.fetch();
@@ -600,7 +889,7 @@ impl Cpu {
                 2
             }
             5 => match quarter {
-                0 if k10 == reg::BRUPT && !indexed => {
+                0 if k10 == reg::BRUPT => {
                     // RESUME
                     self.z = self.erasable[0][usize::from(reg::ZRUPT)] & 0o7777;
                     self.b = extend(self.erasable[0][usize::from(reg::BRUPT)]);
@@ -618,7 +907,8 @@ impl Cpu {
                             self.a = unit(carry);
                         }
                     }
-                    if carry != 0 {
+                    // TS Z (TCAA) jumps instead of skipping.
+                    if carry != 0 && k10 != reg::Z {
                         self.skip(1);
                     }
                     self.fetch();
@@ -642,7 +932,7 @@ impl Cpu {
             }
             _ => {
                 // MASK
-                let operand = self.load(k12);
+                let operand = self.read(k12);
                 self.a = if k12 == reg::A || k12 == reg::Q {
                     self.a & operand
                 } else {
@@ -689,12 +979,11 @@ impl Cpu {
                 _ => {
                     // DIM
                     let value = self.read(k10);
-                    let result = match value {
-                        0 | MINUS_ZERO16 => value,
-                        _ if negative(value) => add(value, 1),
-                        _ => add(value, MINUS_ONE16),
-                    };
-                    self.write(k10, result);
+                    // ±0 is left alone, not even written back.
+                    if value != 0 && value != MINUS_ZERO16 {
+                        let step = if negative(value) { 1 } else { MINUS_ONE16 };
+                        self.write(k10, add(value, step));
+                    }
                     self.fetch();
                     2
                 }
@@ -737,6 +1026,7 @@ impl Cpu {
         if taken {
             self.z = target;
             self.fetch();
+            self.watch.branched = true;
             1
         } else {
             self.fetch();
@@ -776,10 +1066,11 @@ impl Cpu {
             self.a = high_sum;
             self.l = correct(low_sum);
         } else {
-            self.write(address, low_sum);
+            // L is cleared first, so that DAS Q (the pair L,Q) keeps its high sum in L.
+            self.l = 0;
+            self.write(address, extend(correct(low_sum)));
             self.write(high, high_sum);
             self.a = unit(overflow(high_sum));
-            self.l = 0;
         }
         self.fetch();
         3
@@ -800,11 +1091,10 @@ impl Cpu {
 
     /// INDEX: the next instruction is fetched with the operand added to it.
     fn index(&mut self, address: u16, extracode: bool) -> u32 {
-        let operand = extend(correct(self.load(address)));
+        let operand = extend(correct(self.read(address)));
         let next = self.read(self.z);
         self.b = add(next, operand);
         self.skip(1);
-        self.indexed = true;
         self.extracode = extracode;
         2
     }
@@ -835,10 +1125,19 @@ impl Cpu {
             }
             6 => self.a = combine(self, self.read_channel(channel), |a, b| a ^ b),
             _ => {
-                // EDRUPT: as if interrupted, and continue at address 0.
+                // EDRUPT: an interrupt taken now, to the interrupt requested if any, else to
+                // address 0 (as in Virtual AGC).
+                let vector = Interrupt::ALL
+                    .into_iter()
+                    .find(|interrupt| self.pending & interrupt.bit() != 0)
+                    .map_or(0, |interrupt| {
+                        self.pending &= !interrupt.bit();
+                        interrupt.vector()
+                    });
                 self.in_rupt = true;
                 self.erasable[0][usize::from(reg::ZRUPT)] = self.z;
-                self.z = 0;
+                self.erasable[0][usize::from(reg::BRUPT)] = 0o7000;
+                self.z = vector;
                 self.fetch();
                 return 3;
             }
@@ -849,7 +1148,7 @@ impl Cpu {
 
     /// DV: A,L divided by K; quotient in A, remainder in L.
     fn dv(&mut self, address: u16) -> u32 {
-        let divisor = correct(self.load(address));
+        let divisor = correct(self.read(address));
         let high = correct(self.a);
         let (low, high_magnitude, low_magnitude) = (self.l, magnitude(high), magnitude(self.l));
         // The dividend's sign is A's, or L's when A is ±0.
@@ -878,7 +1177,8 @@ impl Cpu {
         } else {
             let quotient = dividend / divisor_magnitude;
             let remainder = dividend % divisor_magnitude;
-            self.a = extend(signed(quotient as u32, quotient_negative));
+            // A zero quotient is +0 whatever the signs (as in Virtual AGC).
+            self.a = extend(signed(quotient as u32, quotient_negative && quotient != 0));
             self.l = signed(remainder as u32, dividend_negative);
         }
         self.fetch();
@@ -901,7 +1201,7 @@ impl Cpu {
 
     /// MP: A times K, the product's high word in A and low word in L.
     fn mp(&mut self, address: u16) -> u32 {
-        let operand = correct(self.load(address));
+        let operand = correct(self.read(address));
         let factor = correct(self.a);
         let product = magnitude(factor) * magnitude(operand);
         let negative = if product == 0 {
@@ -916,6 +1216,21 @@ impl Cpu {
         self.fetch();
         3
     }
+}
+
+/// Whether an instruction is a TC or TCF (but not INHINT, RELINT or EXTEND), for the TC trap.
+fn is_transfer(word: u16) -> bool {
+    match word >> 12 {
+        0 => !matches!(word & 0o7777, 3 | 4 | 6),
+        1 => (word >> 10) & 3 != 0,
+        _ => false,
+    }
+}
+
+/// Whether an instruction disturbs the TC line as a transfer does (CS, DXCH, TS, XCH), which
+/// the TC trap takes for one.
+fn is_transient(word: u16) -> bool {
+    word >> 12 == 4 || (word >> 12 == 5 && (word >> 10) & 3 != 0)
 }
 
 /// What an editing register keeps of a word written to it.

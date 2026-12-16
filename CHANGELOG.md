@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- AGC CPU (APS-83), checked against the Virtual AGC engine: FB, EB, BB and Z read sign-extended
+  (LXCH FBANK lost banks 20 to 43); DV gives a +0 zero quotient; TS Z with overflow jumps without
+  skipping; DAS on L,Q keeps its high sum; only instructions that write their operand back
+  re-edit CYR, SR, CYL and EDOP; indexed RELINT, INHINT, EXTEND and RESUME act as such; EDRUPT
+  vectors to a requested interrupt; writes to channels 13, 33 and 77 follow the hardware; no
+  interrupt is taken just before INHINT, RELINT or EXTEND.
+
 ### Added
+
+- AGC counters, timers and alarms (APS-83).
+  - The scaler times TIME1 to TIME6 and LOSCALAR/HISCALAR (channels 4 and 3).
+  - Counter sequences (PINC, MINC, PCDU, MCDU, DINC, SHINC, SHANC) steal a memory cycle each;
+    timer overflows carry into TIME2 or request T3RUPT, T4RUPT, T5RUPT and T6RUPT.
+  - The TC trap, the rupt lock and the night watchman restart the computer (GOJAM), latch their
+    bit in channel 77 and light RESTART.
+  - Luminary099 runs its waitlist, T4RUPT and DAP idler with no restart.
 
 - AGC CPU core (APS-82): `apollosim-agc::emulator`, the Block II processor.
   - Ones'-complement words, and A and Q on 16 bits.
