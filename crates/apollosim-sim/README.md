@@ -52,7 +52,9 @@ It holds:
   together; `rod` and `rhc` take the crew's clicks for one step. Options: the Apollo 11 alarms,
   the boulder fields, the fuel margin (`FuelMargin`). A flight records its inputs by step
   (`Recording`: options, seed, keys, control changes) and a one-second trace (`Sample`);
-  `Flight::replaying` flies a recording again, to the bit.
+  `Flight::replaying` flies a recording again, to the bit. `Recording::to_text` and `from_text`
+  write and read it as versioned text (a saved flight); `Flight::resume` flies it to its last
+  step and hands it back to the player.
 - **Debrief** (`debrief`): Apollo 11's altitude, altitude rate and propellant points, each sourced
   (SRC-08, the ALSJ commentary and call-outs), and `Debrief::of(flight)`: outcome, distance from
   the target, propellant left, touchdown speed and the score (a game rule, `score`).

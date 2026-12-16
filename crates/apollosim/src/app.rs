@@ -5,7 +5,7 @@
 //! drive it with a `TestBackend`, a fake clock and scripted events, without sleeping. Only `main`
 //! touches the real terminal and the real clock.
 
-use std::{cell::RefCell, io, time::Duration};
+use std::{cell::RefCell, io, path::PathBuf, time::Duration};
 
 use apollosim_agc::{
     Agc,
@@ -20,7 +20,7 @@ use apollosim_sim::{
     mission::{FIRST, PHASES},
     moon::sun,
     rcs,
-    scenario::{Flight, Options},
+    scenario::{Flight, Options, Recording},
     simulation::Simulation,
     sky::{sky, stars},
     time::TimeControl,
@@ -38,7 +38,7 @@ use apollosim_tui::{
 };
 
 use crate::keys::{self, Action, Control};
-use crate::settings::Screen;
+use crate::settings::{self, Screen};
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -66,12 +66,14 @@ pub struct Look {
 }
 
 /// Where a run starts: the screen, and the alarms option's first setting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
     /// The mission select screen, the cockpit or the DSKY sandbox.
     pub screen: Screen,
     /// The Apollo 11 alarms option's first setting on the mission select screen.
     pub alarms: bool,
+    /// Where the flight is saved (APS-74); `None` without a configuration folder.
+    pub flight_file: Option<PathBuf>,
 }
 
 /// What a run did, for tests and diagnostics.
@@ -113,7 +115,15 @@ where
     C: FnMut() -> Duration,
     E: FnMut(Duration) -> io::Result<Option<Event>>,
 {
-    let Start { screen, alarms } = start;
+    let Start {
+        screen,
+        alarms,
+        flight_file,
+    } = start;
+    let saved = flight_file
+        .as_deref()
+        .map(settings::read_flight)
+        .and_then(Result::transpose);
     let mut app = App {
         look,
         screen,
@@ -126,6 +136,8 @@ where
             alarms,
             ..Options::default()
         },
+        flight_file,
+        saved,
         ..App::default()
     };
     let mut frames = 0;
@@ -224,6 +236,12 @@ struct App {
     debrief: bool,
     /// Whether the debrief has opened by itself for this flight.
     debriefed: bool,
+    /// Where the flight is saved (APS-74).
+    flight_file: Option<PathBuf>,
+    /// The saved flight, or why it cannot be read.
+    saved: Option<Result<Recording, String>>,
+    /// One line for the player (a save, a resume, an error), until the next key.
+    notice: Option<String>,
     /// The pixels of the half-block instruments, reused from frame to frame.
     pixels: RefCell<Pixels>,
     /// The mission select art as last painted: it costs more than a frame.
@@ -289,6 +307,7 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode) -> Flow {
+        self.notice = None;
         if self.screen == Screen::Missions {
             return self.select_key(code);
         }
@@ -323,6 +342,7 @@ impl App {
             Some(Action::Crew(control)) => self.control(control),
             Some(Action::Debrief) if self.flight.is_some() => self.debrief = true,
             Some(Action::Debrief) => {}
+            Some(Action::Save) => self.save_flight(),
             Some(Action::DskyDigit) | None => {}
         }
         Flow::Continue
@@ -378,6 +398,59 @@ impl App {
             Control::AbortStage => flight.crew_mut().abort_stage = true,
             Control::ModeSelect | Control::PointerScale | Control::Monitor => {}
         }
+    }
+
+    /// Saves the flight in its one slot (APS-74), saying so in the header.
+    fn save_flight(&mut self) {
+        let Some(flight) = &self.flight else {
+            return;
+        };
+        let recording = flight.recording();
+        let Some(path) = &self.flight_file else {
+            self.notice = Some(
+                "could not save the flight: no configuration folder (HOME or APPDATA is not set)"
+                    .into(),
+            );
+            return;
+        };
+        self.notice = Some(match settings::write_flight(path, recording) {
+            Ok(()) => {
+                self.saved = Some(Ok(recording.clone()));
+                format!("flight saved at GET {}; l resumes it", recording.get())
+            }
+            Err(e) => e,
+        });
+    }
+
+    /// Resumes the saved flight in the cockpit, the player at the controls (APS-74).
+    fn resume_flight(&mut self) {
+        let recording = match &self.saved {
+            None => {
+                self.notice = Some("no saved flight: w saves one in flight".into());
+                return;
+            }
+            Some(Err(e)) => {
+                self.notice = Some(e.clone());
+                return;
+            }
+            Some(Ok(recording)) => recording,
+        };
+        let flight = Flight::resume(recording);
+        self.switches = Switches {
+            mode: if flight.sim.crew().mode_select_pgncs {
+                ModeSelect::Pgncs
+            } else {
+                ModeSelect::LandingRadar
+            },
+            ..Switches::default()
+        };
+        self.options = flight.options();
+        self.debrief = false;
+        self.debriefed = flight.at_rest().is_some_and(|rest| rest >= DEBRIEF_AFTER);
+        self.notice = Some(format!("flight resumed at GET {}", flight.get()));
+        self.flight = Some(Box::new(flight));
+        self.screen = Screen::Cockpit;
+        self.view = View::default();
     }
 
     /// Opens the debrief by itself once the LM has rested 10 s on the surface, once a flight.
@@ -442,6 +515,7 @@ impl App {
             KeyCode::Char('a') if !self.help => self.options.alarms = !self.options.alarms,
             KeyCode::Char('b') if !self.help => self.options.boulders = !self.options.boulders,
             KeyCode::Char('f') if !self.help => self.options.fuel = self.options.fuel.next(),
+            KeyCode::Char('l') if !self.help => self.resume_flight(),
             _ => match keys::action(code, self.view) {
                 Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
                 Some(Action::Quit) => return Flow::Quit,
@@ -588,12 +662,30 @@ fn missions(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
     let flavor_width = u16::try_from(flavor.chars().count()).unwrap_or(0);
     let fx = header.right().saturating_sub(flavor_width + 1);
     put(buf, header, fx, flavor, Style::new().fg(t.lavender));
+    if let Some(notice) = &app.notice {
+        let x = x + width + 1 + u16::try_from(stage.chars().count()).unwrap_or(0);
+        put(
+            buf,
+            header,
+            x,
+            &format!(" · {notice}"),
+            Style::new().fg(t.peach),
+        );
+    }
     let o = app.options;
-    let options = [
+    let saved = match &app.saved {
+        Some(Ok(recording)) => format!("GET {}", recording.get()),
+        Some(Err(_)) => "unreadable".into(),
+        None => String::new(),
+    };
+    let mut options = vec![
         ("a", "alarms", if o.alarms { "on" } else { "off" }),
         ("b", "boulders", if o.boulders { "on" } else { "off" }),
         ("f", "fuel margin", o.fuel.name()),
     ];
+    if app.saved.is_some() {
+        options.push(("l", "saved flight", &saved));
+    }
     MissionSelect::new(t, &PHASES, app.chosen)
         .options(&options)
         .render_cached(main, buf, &mut app.art.borrow_mut());
@@ -839,7 +931,16 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     if c.mode == Mode::Compact {
         stage = format!("{stage} › {}", app.view.name());
     }
-    put(buf, area, x, &stage, Style::new().fg(t.subtext1));
+    let x = put(buf, area, x, &stage, Style::new().fg(t.subtext1));
+    if let Some(notice) = &app.notice {
+        put(
+            buf,
+            area,
+            x,
+            &format!(" · {notice}"),
+            Style::new().fg(t.peach),
+        );
+    }
 
     // Right side, from right to left.
     let clock = match &app.flight {
@@ -962,6 +1063,7 @@ mod tests {
     use apollosim_agc::io::Sensors;
     use apollosim_agc::mock::{MockAgc, Step};
     use apollosim_agc::simplified::Lgc;
+    use apollosim_sim::scenario::FuelMargin;
     use apollosim_sim::time::{MAX_CATCH_UP, STEP};
     use apollosim_tui::theme::Flavor;
     use crossterm::event::{KeyEvent, KeyModifiers};
@@ -1089,6 +1191,21 @@ mod tests {
     fn drive(
         screen: Screen,
         look: Look,
+        size: (u16, u16),
+        script: Vec<(Duration, Item)>,
+        agc: &mut dyn Agc,
+    ) -> (Terminal<TestBackend>, Result<Stats>, Vec<Flavor>) {
+        let start = Start {
+            screen,
+            ..Start::default()
+        };
+        drive_from(start, look, size, script, agc)
+    }
+
+    /// Like [`drive`], from `start`.
+    fn drive_from(
+        start: Start,
+        look: Look,
         (width, height): (u16, u16),
         script: Vec<(Duration, Item)>,
         agc: &mut dyn Agc,
@@ -1100,10 +1217,7 @@ mod tests {
         let result = run(
             &mut terminal,
             look,
-            Start {
-                screen,
-                alarms: false,
-            },
+            start,
             |f| saved.push(f),
             agc,
             || now.get(),
@@ -1660,7 +1774,9 @@ mod tests {
     fn every_binding_does_something() {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
-                let mut app = if binding.context == "Crew" || binding.action == Action::Debrief {
+                let mut app = if binding.context == "Crew"
+                    || matches!(binding.action, Action::Debrief | Action::Save)
+                {
                     App::flying(Options::default())
                 } else {
                     App::cockpit()
@@ -2313,6 +2429,7 @@ mod tests {
             Start {
                 screen: Screen::Missions,
                 alarms: true,
+                flight_file: None,
             },
             |_| {},
             &mut MockAgc::p00(),
@@ -2521,6 +2638,131 @@ mod tests {
         assert!(screen(&drawn(&app, (80, 20))).contains("Terminal too small"));
     }
 
+    /// A fresh, empty folder for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("apollosim-app-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn w_saves_the_flight_and_l_resumes_it_exactly() {
+        let dir = scratch("save");
+        let path = dir.join(settings::FLIGHT_FILE);
+        let mut app = App::flying(Options {
+            fuel: FuelMargin::Tight,
+            ..Options::default()
+        });
+        app.flight_file = Some(path.clone());
+        app.type_key(KeyCode::Char('m'));
+        fly_until(&mut app, |f| f.lgc.program == 64);
+        app.type_key(KeyCode::Char('w'));
+        let get = app.flight().get();
+        let notice = app.notice.clone().unwrap();
+        assert_eq!(notice, format!("flight saved at GET {get}; l resumes it"));
+        let content = screen(&drawn(&app, (160, 48)));
+        assert!(content.contains(&format!("P64 · {notice}")), "{content}");
+        app.type_key(KeyCode::Char('x'));
+        assert_eq!(app.notice, None, "until the next key");
+        assert!(matches!(&app.saved, Some(Ok(r)) if r == app.flight().recording()));
+        let state = *app.flight().sim.state();
+        // Back on the select screen, the saved flight is listed; then resumed.
+        app.type_key(KeyCode::Esc);
+        app.options = Options::default();
+        app.switches = Switches::default();
+        let content = screen(&drawn(&app, (160, 48)));
+        assert!(content.contains("saved flight") && content.contains(&format!("GET {get}")));
+        app.type_key(KeyCode::Char('l'));
+        assert_eq!(app.screen, Screen::Cockpit);
+        assert_eq!(app.flight().get(), get);
+        assert_eq!(*app.flight().sim.state(), state);
+        assert!(!app.flight().is_replay());
+        assert_eq!(app.options.fuel, FuelMargin::Tight, "its options");
+        assert_eq!(
+            app.switches.mode,
+            ModeSelect::LandingRadar,
+            "as saved: m turned it"
+        );
+        assert_eq!(app.notice, Some(format!("flight resumed at GET {get}")));
+        // A new start reads the file.
+        let (terminal, ..) = drive_from(
+            Start {
+                screen: Screen::Missions,
+                flight_file: Some(path.clone()),
+                ..Start::default()
+            },
+            Look::default(),
+            (160, 48),
+            vec![(secs(0.1), Item::Stall(Duration::ZERO))],
+            &mut fitted(),
+        );
+        assert!(screen(&terminal).contains(&format!("GET {get}")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saving_or_resuming_says_why_it_cannot() {
+        let mut app = App::flying(Options::default());
+        app.type_key(KeyCode::Char('w'));
+        assert!(
+            app.notice
+                .as_deref()
+                .unwrap()
+                .contains("no configuration folder")
+        );
+        // A folder where the file should be.
+        let dir = scratch("cannot");
+        app.flight_file = Some(dir.clone());
+        app.type_key(KeyCode::Char('w'));
+        assert!(
+            app.notice
+                .as_deref()
+                .unwrap()
+                .starts_with("could not save the flight")
+        );
+        assert!(app.saved.is_none());
+        app.type_key(KeyCode::Esc);
+        app.type_key(KeyCode::Char('l'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("no saved flight: w saves one in flight")
+        );
+        assert_eq!(app.screen, Screen::Missions);
+        let content = screen(&drawn(&app, (160, 48)));
+        assert!(content.contains("no saved flight"), "{content}");
+        assert!(!content.contains("saved flight  "), "not listed");
+        app.saved = Some(Err("ignored flight.txt: not a saved flight".into()));
+        assert!(screen(&drawn(&app, (160, 48))).contains("unreadable"));
+        app.type_key(KeyCode::Char('l'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("ignored flight.txt: not a saved flight")
+        );
+        assert_eq!(app.screen, Screen::Missions);
+        // Under the help, l does nothing; w without a flight neither.
+        app.type_key(KeyCode::Char('?'));
+        app.type_key(KeyCode::Char('l'));
+        assert_eq!(app.notice, None);
+        let mut app = App::cockpit();
+        app.type_key(KeyCode::Char('w'));
+        assert_eq!(app.notice, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_flight_resumed_after_landing_does_not_reopen_the_debrief() {
+        let mut app = App::flying(Options::default());
+        fly_until(&mut app, |f| {
+            f.at_rest().is_some_and(|rest| rest >= DEBRIEF_AFTER)
+        });
+        app.saved = Some(Ok(app.flight().recording().clone()));
+        app.type_key(KeyCode::Esc);
+        app.type_key(KeyCode::Char('l'));
+        app.watch();
+        assert!(app.debriefed && !app.debrief);
+    }
+
     #[test]
     fn the_compact_cockpit_flies_too() {
         let (terminal, ..) = on_missions(
@@ -2605,6 +2847,7 @@ mod tests {
             Start {
                 screen: Screen::Cockpit,
                 alarms: false,
+                flight_file: None,
             },
             |_| {},
             &mut MockAgc::p00(),

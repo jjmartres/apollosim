@@ -21,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use apollosim_sim::scenario::Recording;
 use apollosim_tui::{color::ColorDepth, theme::Flavor};
 
 use crate::{
@@ -30,6 +31,33 @@ use crate::{
 
 /// Name of the settings file inside the configuration folder.
 pub const FILE: &str = "settings.toml";
+
+/// The saved flight's file name, next to the settings (APS-74).
+pub const FLIGHT_FILE: &str = "flight.txt";
+
+/// Where the saved flight lives on this platform; `None` without a configuration folder.
+pub fn flight_file() -> Option<PathBuf> {
+    config_dir(Os::CURRENT, |name| std::env::var_os(name)).map(|d| d.join(FLIGHT_FILE))
+}
+
+/// The flight saved at `path`: `Ok(None)` when there is none, an error in one line when it
+/// cannot be read.
+pub fn read_flight(path: &Path) -> Result<Option<Recording>, String> {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    match fs::read_to_string(path) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(e) => Err(format!("could not read {}: {e}", path.display())),
+        Ok(text) => Recording::from_text(&text)
+            .map(Some)
+            .map_err(|why| format!("ignored {}: {why}", path.display())),
+    }
+}
+
+/// Saves `recording` at `path`, replacing the file in one step; an error in one line.
+pub fn write_flight(path: &Path, recording: &Recording) -> Result<(), String> {
+    replace(path, &recording.to_text())
+        .map_err(|e| format!("could not save the flight to {}: {e}", path.display()))
+}
 
 /// The remembered settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -265,6 +293,42 @@ mod tests {
     use super::*;
     use apollosim_tui::color::ColorDepth;
     use std::process;
+
+    #[test]
+    fn a_flight_is_saved_and_read_back() {
+        use apollosim_sim::scenario::{Flight, Options};
+        let dir = scratch("flight");
+        let path = dir.join("deep").join(FLIGHT_FILE);
+        assert_eq!(read_flight(&path), Ok(None));
+        let mut flight = Flight::apollo11(Options::default());
+        for _ in 0..10 {
+            flight.step();
+        }
+        write_flight(&path, flight.recording()).unwrap();
+        assert_eq!(read_flight(&path), Ok(Some(flight.recording().clone())));
+        fs::write(&path, "nonsense").unwrap();
+        let error = read_flight(&path).unwrap_err();
+        assert!(
+            error.starts_with("ignored ") && error.ends_with("not a saved flight"),
+            "{error}"
+        );
+        // A folder where the file should be: unreadable, and cannot be written.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(
+            read_flight(&path)
+                .unwrap_err()
+                .starts_with("could not read")
+        );
+        let error = write_flight(&path, flight.recording()).unwrap_err();
+        assert!(error.starts_with("could not save the flight"), "{error}");
+        // Under a file: nothing saved there yet.
+        let under = dir.join("deep").join("file");
+        fs::write(&under, "x").unwrap();
+        assert_eq!(read_flight(&under.join(FLIGHT_FILE)), Ok(None));
+        assert!(flight_file().is_none_or(|p| p.ends_with(FLIGHT_FILE)));
+        let _ = fs::remove_dir_all(dir);
+    }
 
     /// A fresh, empty folder for one test.
     fn scratch(name: &str) -> PathBuf {

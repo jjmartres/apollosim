@@ -1262,6 +1262,13 @@ that I can practise a specific phase.
 - Snapshots capture the full simulation and AGC state; loading restores it
   exactly.
 
+**Notes:** the snapshot is the flight's recording (APS-73): options, seed and the crew's inputs by
+step, as versioned text in `flight.txt` next to the settings. Because the simulation and the
+simplified computer are deterministic, flying it again (`Flight::resume`) restores their whole
+state to the bit (tested against the saved flight, and flying on alike); this cannot miss a field
+as the structures grow. A 20-minute flight resumes in about 0.5 s in release. One slot: `w`
+saves, `l` resumes from the mission select screen.
+
 ---
 
 ## APS-80 · [Epic] AGC emulation (Luminary099)

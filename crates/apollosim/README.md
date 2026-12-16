@@ -6,7 +6,8 @@ file (`settings.toml` in the platform configuration folder; see the
 [settings](../../README.md#settings)). It opens on the mission select screen; launching the
 powered descent flies the Apollo 11 scenario (`apollosim_sim::scenario`) in the cockpit, every
 instrument drawn from it, the crew's controls bound to keys (`keys.rs`); the debrief and the
-replay follow the landing.
+replay follow the landing; `w` saves the flight (`flight.txt` next to the settings) and `l`
+resumes it.
 
 | | |
 | --- | --- |
