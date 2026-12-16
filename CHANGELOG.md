@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
 ### Fixed
 
 - AGC emulator (APS-87): an EDRUPT taken for a pending interrupt resumes by running again (BRUPT

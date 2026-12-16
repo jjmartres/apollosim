@@ -194,7 +194,7 @@ jobs:
       tag: ${{ github.ref_name }}
 
   publish-crates:
-    # Publishes the crates once every archive passed its smoke test (APS-91): agc, sim, tui,
+    # Publishes the crates once every archive passed its smoke test (APS-91): rope, agc, sim, tui,
     # then apollosim, in dependency order, each indexed before the next. Without the
     # CARGO_REGISTRY_TOKEN secret, publishing is skipped with a notice.
     name: Publish to crates.io
