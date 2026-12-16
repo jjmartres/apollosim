@@ -211,6 +211,7 @@ fn propulsion(c: &mut Criterion) {
         thrust: [27.0, 26.5],
         rcs: [71.0, 68.0],
         des_qty: false,
+        ascent: false,
     };
     c.bench_function("propulsion_32x10", |b| {
         b.iter(|| {

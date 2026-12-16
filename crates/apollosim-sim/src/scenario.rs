@@ -30,7 +30,7 @@ use std::time::Duration;
 use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key, Pair},
-    emulator::{Descent, Luminary},
+    emulator::{Descent, Luminary, Surface},
     io::{Clicks, Crew, Deflection, ModeControl},
     simplified::{Lgc, StateVector, coast},
     trig::{asin, cos, sin},
@@ -40,14 +40,16 @@ use crate::{
     capcom::{Callout, Capcom, Situation, latest_alarm},
     dps::{self, Dps},
     events::{EventKind, EventLog, Observation},
+    insertion::Insertion,
     math::Vec3,
-    mission::{self, MassData, Mission},
+    mission::{self, Ascent, MassData, Mission},
     moon::LANDING_SITE_RADIUS,
     rcs::Rcs,
     simulation::{DEFAULT_SEED, Lm, Simulation},
     state::{Masses, State},
     terrain::Terrain,
     time::{STEP, SimClock},
+    touchdown::FOOTPAD_DEPTH,
 };
 
 /// One foot, m.
@@ -139,6 +141,36 @@ pub struct Options {
     pub fuel: FuelMargin,
     /// The computer that flies it.
     pub computer: ComputerChoice,
+    /// The mission phase flown (APS-102).
+    pub phase: FlightPhase,
+}
+
+impl Options {
+    /// The ground elapsed time the flight starts at.
+    pub fn start(&self) -> Duration {
+        match (self.phase, self.mission.ascent()) {
+            (FlightPhase::Ascent, Some(ascent)) => ascent.start,
+            _ => self.mission.descent().start(),
+        }
+    }
+
+    /// The ascent flown, if this is one.
+    pub fn ascent(&self) -> Option<&'static Ascent> {
+        match self.phase {
+            FlightPhase::Ascent => self.mission.ascent(),
+            FlightPhase::Descent => None,
+        }
+    }
+}
+
+/// The mission phase a flight flies (APS-102).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlightPhase {
+    /// Phase 05: the powered descent.
+    #[default]
+    Descent,
+    /// Phase 07: the ascent to orbit.
+    Ascent,
 }
 
 impl Default for Options {
@@ -152,6 +184,7 @@ impl Default for Options {
             boulders: true,
             fuel: FuelMargin::Apollo11,
             computer: ComputerChoice::Simplified,
+            phase: FlightPhase::Descent,
         }
     }
 }
@@ -356,6 +389,10 @@ impl Recording {
             self.seed,
             self.steps
         );
+        if o.phase == FlightPhase::Ascent {
+            // Written only for an ascent: a descent's saved flight reads as before APS-102.
+            text = text.replacen(" site_update=", " phase=ascent site_update=", 1);
+        }
         for (at, act) in &self.acts {
             let line = match act {
                 Act::Key(Input::Keycode(code)) => format!("key {at} keycode {code}"),
@@ -371,7 +408,7 @@ impl Recording {
     /// The ground elapsed time it reaches.
     pub fn get(&self) -> SimClock {
         let flown = u32::try_from(self.steps).map_or(Duration::MAX, |n| STEP * n);
-        SimClock::at(self.options.mission.descent().start().saturating_add(flown))
+        SimClock::at(self.options.start().saturating_add(flown))
     }
 
     /// Reads a recording written by [`Recording::to_text`], or says in one line why it cannot.
@@ -428,6 +465,12 @@ impl Recording {
             None => true,
             Some(_) => flag("site_update")?,
         };
+        // Absent from flights saved before APS-102, and from descents: the descent.
+        let phase = match words.iter().find(|(k, _)| *k == "phase") {
+            None | Some((_, "descent")) => FlightPhase::Descent,
+            Some((_, "ascent")) if mission.ascent().is_some() => FlightPhase::Ascent,
+            Some((_, v)) => return Err(format!("line {n}: phase={v}")),
+        };
         let options = Options {
             mission,
             site_update,
@@ -435,6 +478,7 @@ impl Recording {
             boulders: flag("boulders")?,
             fuel,
             computer,
+            phase,
         };
         let (n, seed) = field("seed")?;
         let seed = number(&seed, n)?;
@@ -585,7 +629,8 @@ pub struct Sample {
     pub altitude: f64,
     /// Altitude rate, ft/s, positive up.
     pub rate: f64,
-    /// Descent propellant, percent of Apollo 11's load.
+    /// Descent propellant, percent of Apollo 11's load; in an ascent, the ascent propellant,
+    /// percent of its load.
     pub fuel: f64,
 }
 
@@ -616,6 +661,10 @@ pub struct Flight {
     rest: Option<SimClock>,
     /// Whether the ground's landing site update has been uplinked (APS-106).
     site_updated: bool,
+    /// In an ascent: whether the ascent engine has lit (APS-102).
+    ascent_lit: bool,
+    /// In an ascent: the insertion, at the ascent engine's cutoff.
+    insertion: Option<Insertion>,
 }
 
 impl Flight {
@@ -655,6 +704,9 @@ impl Flight {
 
     /// The descent with `options`, its random numbers drawn from `seed`.
     fn seeded(options: Options, seed: u64) -> Self {
+        if let Some(ascent) = options.ascent() {
+            return Self::seeded_ascent(options, seed, ascent);
+        }
         let descent = options.mission.descent();
         let start = initial_state(descent, options.fuel);
         let terrain = Terrain::new(seed).boulders(options.boulders);
@@ -724,6 +776,8 @@ impl Flight {
             trace: vec![],
             rest: None,
             site_updated: false,
+            ascent_lit: false,
+            insertion: None,
         };
         // V37E63E: the crew selects the braking phase program.
         for key in [
@@ -746,6 +800,104 @@ impl Flight {
         flight.observe();
         flight.sample();
         flight
+    }
+
+    /// The ascent from the surface (APS-102): the LM at rest at the descent's target, about four
+    /// minutes before TIG; the descent engine safed; the computer in P12 at the flashing V06N33,
+    /// the PAD's TIG loaded. The crew loads the PAD's insertion targets at the flashing V06N76.
+    fn seeded_ascent(options: Options, seed: u64, ascent: &Ascent) -> Self {
+        let terrain = Terrain::new(seed).boulders(options.boulders);
+        let ground = terrain.ground(Vec3::new(LANDING_SITE_RADIUS, 0.0, 0.0));
+        let start = State {
+            position: Vec3::new(LANDING_SITE_RADIUS + ground + FOOTPAD_DEPTH, 0.0, 0.0),
+            masses: Masses {
+                dry: (ascent.ascent_dry + ascent.descent_structure) * LB,
+                descent: ascent.descent_propellant * LB,
+                ascent: ascent.ascent_propellant * LB,
+                rcs: [ascent.rcs / 2.0 * LB; 2],
+            },
+            ..State::default()
+        };
+        let mut sim = Simulation::new(start, Lm::default(), seed)
+            .with_terrain(terrain)
+            .starting_at(SimClock::at(ascent.start))
+            .on_the_surface();
+        sim.safe_descent_engine();
+        let position = [start.position.x, start.position.y, start.position.z];
+        let mass = ascent.lift_off_mass() * LB;
+        let computer = match options.computer {
+            ComputerChoice::Simplified => {
+                let mut lgc = Lgc::new();
+                lgc.clock = ascent.start;
+                lgc.tig = ascent.tig;
+                lgc.navigation.set_mass(mass);
+                lgc.navigation.load(StateVector {
+                    position,
+                    velocity: [0.0; 3],
+                    epoch: ascent.start,
+                });
+                Computer::Simplified(Box::new(lgc))
+            }
+            ComputerChoice::Luminary099 => {
+                Computer::Luminary(Box::new(Luminary::apollo11_ascent(&Surface {
+                    position,
+                    get: ascent.start.as_secs_f64(),
+                    tig: ascent.tig.as_secs_f64(),
+                    mass,
+                })))
+            }
+        };
+        *sim.crew_mut() = Crew {
+            lgc_in_control: true,
+            mode_control: ModeControl::Auto,
+            ..Crew::default()
+        };
+        let crew = *sim.crew();
+        let mut flight = Flight {
+            sim,
+            computer,
+            events: EventLog::new(),
+            capcom: Capcom::ascent(options.mission),
+            options,
+            recording: Recording {
+                options,
+                seed,
+                steps: 0,
+                acts: vec![],
+            },
+            last_crew: crew,
+            script: None,
+            trace: vec![],
+            rest: None,
+            site_updated: false,
+            ascent_lit: false,
+            insertion: None,
+        };
+        // V37E12E: the crew selects powered ascent guidance.
+        for key in [
+            Key::Verb,
+            Key::Digit(3),
+            Key::Digit(7),
+            Key::Entr,
+            Key::Digit(1),
+            Key::Digit(2),
+            Key::Entr,
+        ] {
+            flight.computer.agc_mut().key(key.input());
+        }
+        flight.observe();
+        flight.sample();
+        flight
+    }
+
+    /// In an ascent, the insertion once the ascent engine has cut off (APS-102).
+    pub fn insertion(&self) -> Option<Insertion> {
+        self.insertion
+    }
+
+    /// The ascent engine.
+    fn aps(&self) -> &crate::aps::Aps {
+        &self.sim.model().inner().inner().1.0
     }
 
     /// What the crew did so far: the options, the seed, the keys and the control changes.
@@ -903,6 +1055,12 @@ impl Flight {
             self.last_crew = crew;
         }
         self.uplink_site_update();
+        // ABORT STAGE in an ascent: the stages separate, the descent stage stays (APS-102).
+        if let Some(ascent) = self.options.ascent()
+            && crew.abort_stage
+        {
+            self.sim.stage(ascent.descent_structure * LB);
+        }
         self.sim.step(self.computer.agc_mut());
         // An abort program shown in PROG ends the descent (APS-113).
         let prog = self.display().prog;
@@ -917,9 +1075,30 @@ impl Flight {
         if self.rest.is_none() && self.sim.touchdown().landed() {
             self.rest = Some(self.sim.met());
         }
+        self.watch_insertion();
         if self.recording.steps.is_multiple_of(SAMPLE_EVERY) {
             self.sample();
         }
+    }
+
+    /// In an ascent: the insertion at the ascent engine's cutoff; the flight then ends.
+    fn watch_insertion(&mut self) {
+        let Some(ascent) = self.options.ascent() else {
+            return;
+        };
+        let on = self.aps().is_on();
+        self.ascent_lit |= on;
+        if !self.ascent_lit || on || self.insertion.is_some() || self.rest.is_some() {
+            return;
+        }
+        let insertion = Insertion::new(
+            self.get().elapsed().as_secs_f64(),
+            self.sim.state(),
+            ascent.ascent_propellant * LB,
+        );
+        self.insertion = Some(insertion);
+        self.sim.insertion(insertion.orbit());
+        self.rest = Some(self.sim.met());
     }
 
     /// The ground's landing site update, once its time has come (APS-106): the computer's site
@@ -964,17 +1143,25 @@ impl Flight {
             get: self.get().elapsed().as_secs_f64(),
             altitude: (r - LANDING_SITE_RADIUS) / FT,
             rate: s.velocity.dot(up) / FT,
-            fuel: s.masses.descent / descent_loaded(self.options.mission.descent()) * 100.0,
+            fuel: match self.options.ascent() {
+                Some(ascent) => s.masses.ascent / (ascent.ascent_propellant * LB) * 100.0,
+                None => s.masses.descent / descent_loaded(self.options.mission.descent()) * 100.0,
+            },
         });
     }
 
     /// Logs what changed and lets CAPCOM speak.
     fn observe(&mut self) {
         let dps = &self.sim.model().inner().inner().0;
+        let (engine_on, des_qty) = if self.options.ascent().is_some() {
+            (self.aps().is_on(), false)
+        } else {
+            (dps.is_on(), dps.low_level())
+        };
         let observation = Observation::new(
             self.computer.agc().display(),
-            dps.is_on(),
-            dps.low_level(),
+            engine_on,
+            des_qty,
             self.sim.touchdown().lunar_contact(),
         );
         let met = self.sim.met();
@@ -1446,6 +1633,7 @@ mod tests {
                 boulders: false,
                 fuel: FuelMargin::VeryTight,
                 computer: ComputerChoice::Luminary099,
+                phase: FlightPhase::Descent,
             },
             seed: u64::MAX,
             steps: 900,
@@ -1488,6 +1676,41 @@ mod tests {
         // Blank lines and spaces at the ends are let through.
         let loose = text.replace('\n', " \n\n");
         assert_eq!(Recording::from_text(&loose), Ok(recording));
+    }
+
+    #[test]
+    fn an_ascent_saves_its_phase_and_resumes_to_the_bit() {
+        let options = Options {
+            phase: FlightPhase::Ascent,
+            ..Options::default()
+        };
+        let mut flight = Flight::new(options);
+        assert_eq!(flight.get().to_string(), "124:18:00");
+        for _ in 0..200 {
+            flight.step();
+        }
+        flight.key(Key::Pro.input());
+        flight.crew_mut().abort_stage = true;
+        for _ in 0..100 {
+            flight.step();
+        }
+        let text = flight.recording().to_text();
+        assert!(text.contains(" phase=ascent "), "{text}");
+        let recording = Recording::from_text(&text).unwrap();
+        assert_eq!(recording, *flight.recording());
+        assert_eq!(recording.get(), flight.get());
+        let resumed = Flight::resume(&recording);
+        assert_eq!(resumed.sim.state(), flight.sim.state());
+        assert!(resumed.sim.staged());
+        // A descent's saved flight says nothing of the phase; an ascent of Apollo 12 is refused.
+        let descent = Flight::new(Options::default()).recording().to_text();
+        assert!(!descent.contains("phase="));
+        let bad = text.replace("mission=apollo11", "mission=apollo12");
+        assert!(
+            Recording::from_text(&bad)
+                .unwrap_err()
+                .contains("phase=ascent")
+        );
     }
 
     #[test]

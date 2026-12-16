@@ -97,6 +97,16 @@ pub enum Callout {
     WorkaroundBeforeTig,
     /// Apollo 14, adapted: the workaround's last two entries, read up after ignition.
     WorkaroundAfterIgnition,
+    /// Apollo 11's ascent: the burn going well, at 1, 2, 3 or 4 minutes (APS-102).
+    AscentGo(u8),
+    /// Apollo 11's ascent: "You're looking good", at 5 minutes.
+    AscentLookingGood,
+    /// Apollo 11's ascent: "still looking mighty fine", at 6 minutes.
+    MightyFine,
+    /// Apollo 11's ascent: the insertion copied.
+    CopyInsertion,
+    /// Apollo 11's ascent: trim the residuals.
+    TrimResiduals,
 }
 
 impl Callout {
@@ -104,6 +114,26 @@ impl Callout {
     pub fn text(&self) -> String {
         match self {
             Self::GoOnThatAlarm => "We're Go on that alarm.".to_owned(),
+            Self::AscentGo(1) => "Eagle, Houston. One minute and you're looking good.".to_owned(),
+            Self::AscentGo(2) => {
+                "You're looking good at 2. PGNS, AGS, and MSFN all agree.".to_owned()
+            }
+            Self::AscentGo(3) => {
+                "Eagle, Houston. You're Go at 3 minutes. Everything's looking good.".to_owned()
+            }
+            Self::AscentGo(n) => format!(
+                "Eagle, Houston. {} minutes; you're going right down the track. \
+                 Everything's great.",
+                if *n == 4 {
+                    "Four".to_owned()
+                } else {
+                    n.to_string()
+                }
+            ),
+            Self::AscentLookingGood => "Eagle, Houston. You're looking good.".to_owned(),
+            Self::MightyFine => "Eagle, Houston. You're still looking mighty fine.".to_owned(),
+            Self::CopyInsertion => "Eagle. Roger. We copy. It's great. Go.".to_owned(),
+            Self::TrimResiduals => "Eagle, Houston. Trim residuals.".to_owned(),
             Self::SameType(code) => {
                 format!("Roger. {code:o} alarm. We're Go. Same type. We're Go.")
             }
@@ -192,6 +222,9 @@ struct Script {
     contact: &'static [(u64, Callout)],
     /// After the engine shutdown on the surface.
     shutdown: &'static [(u64, Callout)],
+    /// After the engine shutdown in flight (the ascent's insertion); the burn's calls still
+    /// pending are dropped.
+    cutoff: &'static [(u64, Callout)],
 }
 
 /// Apollo 11's: Go for landing 26 s after P64; the DES QTY light 94 s before Bingo, with calls
@@ -209,6 +242,7 @@ const APOLLO11: Script = Script {
     low_level: &[(94 - 60, Callout::Fuel(60)), (94 - 30, Callout::Fuel(30))],
     contact: &[],
     shutdown: &[(12, Callout::CopyYouDown), (21, Callout::Tranquility)],
+    cutoff: &[],
 };
 
 /// Apollo 12's [SRC-33].
@@ -227,6 +261,7 @@ const APOLLO12: Script = Script {
     low_level: &[(9, Callout::LowLevel), (28, Callout::Fuel(30))],
     contact: &[(0, Callout::CopyContact)],
     shutdown: &[(128, Callout::StayForT1)],
+    cutoff: &[],
 };
 
 /// Apollo 14's [SRC-36], times from PDI at 108:02:26.5: Fred Haise's calls, plus two read-ups
@@ -254,12 +289,36 @@ const APOLLO14: Script = Script {
     low_level: &[(8, Callout::LowLevel), (35, Callout::Fuel(60))],
     contact: &[],
     shutdown: &[],
+    cutoff: &[],
+};
+
+/// Apollo 11's ascent, Ron Evans' calls [SRC-38], times from lift-off at 124:22:00.8: 124:23:04,
+/// 124:23:59, 124:25:01, 124:26:01, 124:27:10 and 124:28:02; from the shutdown at 124:29:17:
+/// 124:29:33 and 124:29:50.
+const APOLLO11_ASCENT: Script = Script {
+    start: &[],
+    ignition: &[
+        (63, Callout::AscentGo(1)),
+        (118, Callout::AscentGo(2)),
+        (180, Callout::AscentGo(3)),
+        (240, Callout::AscentGo(4)),
+        (309, Callout::AscentLookingGood),
+        (361, Callout::MightyFine),
+    ],
+    throttle_down: false,
+    burn: &[],
+    p64: &[],
+    low_level: &[],
+    contact: &[],
+    shutdown: &[],
+    cutoff: &[(16, Callout::CopyInsertion), (33, Callout::TrimResiduals)],
 };
 
 /// Mission Control's voice loop.
 #[derive(Clone, Debug, Default)]
 pub struct Capcom {
     mission: Mission,
+    ascent: bool,
     start: Option<Duration>,
     last: Situation,
     ignition: Option<Duration>,
@@ -277,7 +336,19 @@ impl Capcom {
         }
     }
 
+    /// Nothing said yet, `mission`'s ascent script (APS-102).
+    pub fn ascent(mission: Mission) -> Self {
+        Self {
+            mission,
+            ascent: true,
+            ..Self::default()
+        }
+    }
+
     fn script(&self) -> &'static Script {
+        if self.ascent {
+            return &APOLLO11_ASCENT;
+        }
         match self.mission {
             Mission::Apollo11 => &APOLLO11,
             Mission::Apollo12 => &APOLLO12,
@@ -356,6 +427,12 @@ impl Capcom {
                 self.once(after(delay), callout);
             }
         }
+        if !script.cutoff.is_empty() && !o.contact && !o.engine_on && last.engine_on {
+            self.pending.clear();
+            for &(delay, callout) in script.cutoff {
+                self.once(after(delay), callout);
+            }
+        }
         self.last = *now;
         self.pending.sort_by_key(|&(due, _)| due);
         let due = self.pending.partition_point(|&(d, _)| d <= t);
@@ -376,6 +453,70 @@ mod tests {
     use super::*;
 
     const PROG: usize = 9;
+
+    #[test]
+    fn evans_calls_the_ascent_and_the_insertion() {
+        let mut capcom = Capcom::ascent(Mission::Apollo11);
+        let mut clock = SimClock::default();
+        let mut said = Vec::new();
+        while clock.elapsed().as_secs() < 480 {
+            clock.step();
+            let t = clock.elapsed().as_secs_f64();
+            let now = Situation {
+                observation: Observation {
+                    program: Some(12),
+                    engine_on: (10.0..445.0).contains(&t),
+                    ..Observation::default()
+                },
+                alarm: None,
+                thrust: 0.0,
+            };
+            for c in capcom.step(clock, &now) {
+                said.push((clock.elapsed().as_secs(), c));
+            }
+        }
+        assert_eq!(
+            said,
+            [
+                (73, Callout::AscentGo(1)),
+                (128, Callout::AscentGo(2)),
+                (190, Callout::AscentGo(3)),
+                (250, Callout::AscentGo(4)),
+                (319, Callout::AscentLookingGood),
+                (371, Callout::MightyFine),
+                (461, Callout::CopyInsertion),
+                (478, Callout::TrimResiduals),
+            ]
+        );
+        for (_, c) in said {
+            assert!(c.text().starts_with("Eagle") || c.text().starts_with("You're"));
+        }
+        // A burn cut short drops the calls still to come.
+        let mut capcom = Capcom::ascent(Mission::Apollo11);
+        let mut clock = SimClock::default();
+        let mut said = Vec::new();
+        while clock.elapsed().as_secs() < 300 {
+            clock.step();
+            let on = clock.elapsed().as_secs_f64() < 100.0;
+            let now = Situation {
+                observation: Observation {
+                    engine_on: on,
+                    ..Observation::default()
+                },
+                alarm: None,
+                thrust: 0.0,
+            };
+            said.extend(capcom.step(clock, &now));
+        }
+        assert_eq!(
+            said,
+            [
+                Callout::AscentGo(1),
+                Callout::CopyInsertion,
+                Callout::TrimResiduals
+            ]
+        );
+    }
 
     /// Runs `situation(t)` (t in seconds) for `seconds`, returning each call-out with its time,
     /// whole seconds.

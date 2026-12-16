@@ -52,6 +52,18 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Octal,
         loadable: true,
     },
+    // 33 TIME OF IGNITION: 3COMP HMS (DEC ONLY) (APS-102).
+    Noun {
+        number: 33,
+        name: "TIME OF IGNITION",
+        components: [
+            c("HOURS", Hours),
+            c("MINUTES", Minutes),
+            c("SECONDS", Centiseconds),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
     // 36 TIME OF AGC CLOCK (TIME2): 3COMP HMS (DEC ONLY).
     Noun {
         number: 36,
@@ -147,6 +159,30 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: false,
     },
+    // 74: 3COMP MIN/SEC, DPDEG(360), DPDEG(360) (APS-102).
+    Noun {
+        number: 74,
+        name: "TIME TO IGNITION, YAW, PITCH",
+        components: [
+            c("TIME FROM IGNITION", MinSec),
+            c("YAW AFTER VERTICAL RISE", Degrees),
+            c("PITCH AFTER VERTICAL RISE", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 76: 3COMP VEL3, VEL3, POS4 (APS-102).
+    Noun {
+        number: 76,
+        name: "DESIRED HORIZONTAL VELOCITY",
+        components: [
+            c("DESIRED HORIZONTAL VELOCITY", Vel3),
+            c("DESIRED RADIAL VELOCITY", Vel3),
+            c("CROSS-RANGE DISTANCE", Pos7),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
 ];
 
 /// A component named `name`, shown as `format`.
@@ -188,6 +224,19 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
     match n {
         9 => lgc.alarms.map(i64::from),
         36 => [centis / 360_000, centis / 6000 % 60, centis % 6000],
+        33 => {
+            let tig = i64::try_from(lgc.tig.as_millis() / 10).unwrap_or(i64::MAX);
+            [tig / 360_000, tig / 6000 % 60, tig % 6000]
+        }
+        74 => [
+            round(g.time_from_ignition),
+            round(g.yaw * 100.0),
+            round(g.pitch * 100.0),
+        ],
+        76 => {
+            let t = &lgc.ascent_targets;
+            [vel3(t.horizontal), vel3(t.radial), pos7(t.crossrange)]
+        }
         43 => [
             round(g.latitude * 100.0),
             round(g.longitude * 100.0),
@@ -272,7 +321,7 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
             }
             Ok(())
         }
-        36 => {
+        36 | 33 => {
             // "IN LOADING AN HOURS, MINUTES, SECONDS NOUN, ALL 3 WORDS MUST BE LOADED, OR ALARM."
             let [Some(h), Some(m), Some(cs)] = values else {
                 return Err(Rejected);
@@ -281,7 +330,26 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
                 return Err(Rejected);
             }
             let centis = u64::try_from((h * 60 + m) * 6000 + cs).map_err(|_| Rejected)?;
-            lgc.clock = Duration::from_millis(centis * 10);
+            let time = Duration::from_millis(centis * 10);
+            if n == 36 {
+                lgc.clock = time;
+            } else {
+                lgc.tig = time;
+            }
+            Ok(())
+        }
+        76 => {
+            let t = &mut lgc.ascent_targets;
+            let [h, r, x] = values;
+            if let Some(h) = h {
+                t.horizontal = h as f64 * 0.1 * 0.3048;
+            }
+            if let Some(r) = r {
+                t.radial = r as f64 * 0.1 * 0.3048;
+            }
+            if let Some(x) = x {
+                t.crossrange = x as f64 * 0.1 * 1852.0;
+            }
             Ok(())
         }
         1 => {

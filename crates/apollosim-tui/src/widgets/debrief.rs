@@ -1,5 +1,7 @@
 //! [`DebriefView`]: the debrief of a flight (APS-73): three charts of the flight against its
 //! mission's profile (altitude, altitude rate, descent propellant) and a summary with the score.
+//! An ascent (APS-102) is charted against its own profile, with the ascent propellant, and its
+//! summary gives the insertion and the orbit.
 
 use apollosim_sim::{
     debrief::Debrief, mission::Mission, scenario::Sample, time::SimClock, touchdown::Outcome,
@@ -28,6 +30,7 @@ pub struct DebriefView<'a> {
     fuel: &'a [(f64, f64)],
     replay: bool,
     mission: Mission,
+    ascent: bool,
 }
 
 impl<'a> DebriefView<'a> {
@@ -47,12 +50,18 @@ impl<'a> DebriefView<'a> {
             fuel,
             replay: false,
             mission: Mission::Apollo11,
+            ascent: false,
         }
     }
 
     /// The mission flown, whose profile the flight is charted against (Apollo 11 by default).
     pub fn mission(self, mission: Mission) -> Self {
         Self { mission, ..self }
+    }
+
+    /// Says that the flight debriefed is an ascent (APS-102).
+    pub fn ascent(self, ascent: bool) -> Self {
+        Self { ascent, ..self }
     }
 
     /// Says that the flight debriefed is a replay.
@@ -71,6 +80,8 @@ pub fn outcome_name(outcome: Option<Outcome>) -> &'static str {
         Some(Outcome::Crash) => "Crash",
         Some(Outcome::Abort) => "Abort",
         Some(Outcome::FuelExhausted) => "Fuel exhausted",
+        Some(Outcome::Orbit) => "In lunar orbit",
+        Some(Outcome::NoOrbit) => "Short of orbit",
     }
 }
 
@@ -87,7 +98,10 @@ impl Widget for DebriefView<'_> {
         let [charts, summary] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(SUMMARY)]).areas(area);
         let rows = Layout::vertical([Constraint::Fill(1); 3]).split(charts);
-        let profile = self.mission.descent().profile;
+        let profile = match self.mission.ascent().filter(|_| self.ascent) {
+            Some(a) => a.profile,
+            None => self.mission.descent().profile,
+        };
         let (reference_altitude, reference_rate) = (profile.altitude, profile.rate);
         let first = self
             .trace
@@ -126,7 +140,11 @@ impl Widget for DebriefView<'_> {
                 t.lavender,
             ),
             (
-                "DESCENT PROPELLANT · %",
+                if self.ascent {
+                    "ASCENT PROPELLANT · %"
+                } else {
+                    "DESCENT PROPELLANT · %"
+                },
                 &fuel,
                 self.fuel,
                 [0.0, 100.0],
@@ -217,7 +235,7 @@ impl DebriefView<'_> {
         let d = &self.debrief;
         let (outcome, tone) = match d.outcome {
             None => (outcome_name(None), t.sky),
-            Some(Outcome::Nominal) => (outcome_name(d.outcome), t.green),
+            Some(Outcome::Nominal | Outcome::Orbit) => (outcome_name(d.outcome), t.green),
             Some(Outcome::HardLanding) => (outcome_name(d.outcome), t.yellow),
             Some(_) => (outcome_name(d.outcome), t.red),
         };
@@ -227,20 +245,52 @@ impl DebriefView<'_> {
         let speed = d
             .speed
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.1} ft/s"));
-        let rows = [
-            ("OUTCOME", outcome.to_owned(), tone),
-            ("SCORE", score, t.mauve),
-            (
-                &*format!("FROM {}", d.target.to_uppercase()),
-                format!("{:.0} m", d.distance),
-                t.text,
-            ),
-            ("PROPELLANT", format!("{:.1} %", d.fuel), t.text),
-            ("TOUCHDOWN", speed, t.text),
-        ];
+        let from = format!("FROM {}", d.target.to_uppercase());
+        let rows = match (self.ascent, d.insertion) {
+            (true, insertion) => {
+                let dash = || "—".to_owned();
+                [
+                    ("OUTCOME", outcome.to_owned(), tone),
+                    ("SCORE", score, t.mauve),
+                    (
+                        "INSERTION",
+                        insertion.map_or_else(dash, |i| format!("{:.0} ft", i.altitude)),
+                        t.text,
+                    ),
+                    (
+                        "H-DOT · VELOCITY",
+                        insertion.map_or_else(dash, |i| {
+                            format!("{:.1} · {:.1} ft/s", i.radial, i.horizontal)
+                        }),
+                        t.text,
+                    ),
+                    (
+                        "ORBIT",
+                        insertion
+                            .filter(|i| i.apolune.is_finite())
+                            .map_or_else(dash, |i| {
+                                format!("{:.1} × {:.1} n.mi.", i.apolune, i.perilune)
+                            }),
+                        t.text,
+                    ),
+                    ("PROPELLANT", format!("{:.1} %", d.fuel), t.text),
+                ]
+            }
+            (false, _) => [
+                ("OUTCOME", outcome.to_owned(), tone),
+                ("SCORE", score, t.mauve),
+                (&*from, format!("{:.0} m", d.distance), t.text),
+                ("PROPELLANT", format!("{:.1} %", d.fuel), t.text),
+                ("TOUCHDOWN", speed, t.text),
+                ("", String::new(), t.text),
+            ],
+        };
         let x = inner.x.saturating_add(1);
         let mut y = inner.y.saturating_add(1);
         for (name, value, colour) in rows {
+            if name.is_empty() {
+                continue;
+            }
             put(buf, inner, x, y, name, Style::new().fg(t.subtext0));
             put(
                 buf,
@@ -274,6 +324,7 @@ impl DebriefView<'_> {
             x,
             y.saturating_add(2),
             match self.mission {
+                Mission::Apollo11 if self.ascent => "   SRC-08, SRC-38",
                 Mission::Apollo11 => "   SRC-06, SRC-08",
                 Mission::Apollo12 => "   SRC-32, SRC-33",
                 Mission::Apollo14 => "   SRC-35, SRC-36",
@@ -312,6 +363,7 @@ mod tests {
             fuel: 6.1,
             speed: Some(2.4),
             score: Some(score(Outcome::Nominal, 120.0, 6.1, 2.4)),
+            insertion: None,
         }
     }
 
@@ -352,6 +404,57 @@ mod tests {
             assert!(s.contains(part), "{part}\n{s}");
         }
         assert!(!s.contains("Apollo 11"), "{s}");
+    }
+
+    #[test]
+    fn the_ascent_is_charted_against_apollo_11_s_and_gives_the_orbit() {
+        use apollosim_sim::{debrief::fuel_profile_of, insertion::Insertion};
+        let t = Theme::default();
+        let trace: Vec<Sample> = (0..=700)
+            .map(|i| Sample {
+                get: 447_480.0 + f64::from(i),
+                altitude: f64::from(i) * 85.0,
+                rate: 100.0,
+                fuel: 100.0 - f64::from(i) / 8.0,
+            })
+            .collect();
+        let fuel = fuel_profile_of(Mission::Apollo11, true);
+        let area = Rect::new(0, 0, 160, 46);
+        let mut buf = Buffer::empty(area);
+        let insertion = Insertion {
+            get: 448_157.0,
+            altitude: 60_002.0,
+            radial: 32.2,
+            horizontal: 5_535.1,
+            apolune: 45.3,
+            perilune: 9.0,
+            propellant: 6.2,
+        };
+        let debrief = Debrief {
+            target: "insertion target",
+            outcome: Some(Outcome::Orbit),
+            distance: 0.0,
+            fuel: 6.2,
+            speed: None,
+            score: Some(90),
+            insertion: Some(insertion),
+        };
+        DebriefView::new(&t, &trace, debrief, &fuel)
+            .ascent(true)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for part in [
+            "In lunar orbit",
+            "60002 ft",
+            "32.2 · 5535.1 ft/s",
+            "45.3 × 9.0 n.mi.",
+            "ASCENT PROPELLANT",
+            "SRC-08, SRC-38",
+            "124:",
+        ] {
+            assert!(s.contains(part), "{part}\n{s}");
+        }
+        assert!(!s.contains("TOUCHDOWN"), "{s}");
     }
 
     #[test]

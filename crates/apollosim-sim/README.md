@@ -34,6 +34,13 @@ It holds:
   and exposes fuel and oxidizer, the four tank gauges, the low-level light (5.6%), the centre of
   gravity and the engine torque. Every figure is cited to `docs/sources.md` in the code; the
   centre-of-gravity positions are placeholders until the LM-5 mass properties are checked.
+- **Ascent engine** (`aps`, APS-102): 3,464 lbf at 309.4 s, burning the ascent propellant, on or
+  off: no throttle. Armed only by staging (`Simulation::stage`), which drops the descent stage's
+  structure and propellant and safes the descent engine; `Simulation::on_the_surface` holds the
+  LM on its pads until the thrust lifts it. The attitude model takes the ascent stage's inertia
+  once staged.
+- **Insertion** (`insertion`, APS-102): altitude, radial and horizontal velocity at the ascent
+  engine's cutoff, and the two-body orbit (apolune, perilune) they give.
 - **Reaction control system** (`rcs`): the sixteen jets in four quads, as numbered, named and wired
   to channels 5 and 6 by the flight software, 100 lbf each (down-firing jets lose 10.4 lbf to the
   descent stage), firing the computer's jet command for the whole step; systems A and B drain their
@@ -59,7 +66,9 @@ It holds:
   GET 107:52:26 from SRC-35's, LM-8 and Fra Mauro, the ABORT switch failed
   (`Simulation::set_abort_fault`: the discrete reaches the computer, the flight goes on) and the
   flight ending as an abort when the computer shows P70 or P71),
-  with the simplified computer in P63, the event log and CAPCOM; `Flight::step` advances them
+  with the simplified computer in P63, the event log and CAPCOM (with `FlightPhase::Ascent`,
+  APS-102: Apollo 11 at Tranquility Base at GET 124:18:00 in P12, ABORT STAGE staging, the
+  flight ending at the insertion as `Outcome::Orbit` or `NoOrbit`); `Flight::step` advances them
   together; `rod` and `rhc` take the crew's clicks for one step. Options: the mission and its site
   update, the Apollo 11 alarms,
   the boulder fields, the fuel margin (`FuelMargin`), the computer (`ComputerChoice`: the

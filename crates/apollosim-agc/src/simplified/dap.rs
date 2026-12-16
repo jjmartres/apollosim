@@ -109,6 +109,20 @@ pub fn one_jet_accelerations(mass: f64) -> [f64; 3] {
     FITS.map(|(a, b, c)| FRAC_PI_4 * (a * B16 / (mass + c * B16) + b))
 }
 
+/// The ascent curve fits, as [`FITS`] [SRC-01 `AOSTASK_AND_AOSJOB.agc`, INERCONA/B/C, ascent].
+const ASCENT_FITS: [(f64, f64, f64); 3] = [
+    (0.006_544_385_2, 0.000_032, -0.006_923),
+    (0.003_578_435_4, 0.162_862, 0.002_588),
+    (0.005_694_663_1, 0.009_312, -0.023_608),
+];
+
+/// The angular acceleration of one jet about P, Q and R for the ascent stage of `mass` kg, held
+/// within the computer's ascent range (LOASCENT 2,200 kg, HIASCENT 5,023.6 kg), rad/s².
+pub fn ascent_one_jet_accelerations(mass: f64) -> [f64; 3] {
+    let m = mass.clamp(2_200.0, 5_023.6);
+    ASCENT_FITS.map(|(a, b, c)| FRAC_PI_4 * (a * B16 / (m + c * B16) + b))
+}
+
 /// The distance from the descent engine gimbal pivot to the centre of gravity for an LM of `mass`
 /// kg, m.
 pub fn pivot_to_cg(mass: f64) -> f64 {
@@ -266,6 +280,8 @@ pub struct Dap {
     pending: [i16; 3],
     /// The FDAI error needle drive, counts.
     needles: [i16; 3],
+    /// The ascent stage alone (APSFLAG): its own jet accelerations.
+    ascent: bool,
 }
 
 impl Default for Dap {
@@ -287,6 +303,7 @@ impl Default for Dap {
             display: false,
             pending: [0; 3],
             needles: [0; 3],
+            ascent: false,
         }
     }
 }
@@ -313,6 +330,11 @@ impl Dap {
     /// Selects the maneuver rate: the nearest of 0.5, 2, 5 and 10°/s.
     pub fn set_maneuver_rate(&mut self, rate: f64) {
         self.rate = nearest(&MANEUVER_RATES, rate);
+    }
+
+    /// The ascent stage's jet accelerations from now on (APSFLAG, APS-102).
+    pub fn set_ascent(&mut self) {
+        self.ascent = true;
     }
 
     /// Asks for the thrust axis (body +X) to point along `direction`, stable-member axes; taken up
@@ -450,7 +472,11 @@ impl Dap {
         delta_v: f64,
     ) {
         let t = DAP_CYCLE.as_secs_f64();
-        let alpha = one_jet_accelerations(mass);
+        let alpha = if self.ascent {
+            ascent_one_jet_accelerations(mass)
+        } else {
+            one_jet_accelerations(mass)
+        };
 
         // The target turns toward the commanded direction (AUTO only).
         let mut target_rate = [0.0; 3];

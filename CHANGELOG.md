@@ -27,6 +27,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a small erasable model (MODREG at 1011, LETABORT in FLAGWRD9 at 105); P63IGN sets LETABORT,
   TIG-0 schedules the throttle-up only in P63, and R10 starts P70 or P71 on the ABORT or ABORT
   STAGE discrete.
+- Ascent to orbit (APS-102): phase 07 of Apollo 11 can be flown. It starts at Tranquility Base
+  at GET 124:18:00, the LM at rest with the ascent stage's masses (10,776.6 lb at lift-off) and
+  the computer in P12: PRO at V06N33 (TIG 124:22:00), load the PAD's insertion targets at
+  V06N76 (`V25N76E +55349E +00322E +00017E`) and PRO, then at the flashing V99 press ABORT STAGE
+  (`S`) and PRO. Staging leaves the descent stage on the surface and arms the ascent engine
+  (3,464 lbf, 309.4 s, no throttle). P12 flies the vertical rise, the pitch-over and the
+  insertion: both computers reach about 60,000 ft, 32 ft/s up and 5,535 ft/s after a 438 s burn,
+  an orbit of about 45 by 9 n.mi. CAPCOM speaks Ron Evans' calls; the debrief charts the ascent
+  against Apollo 11's and gives the insertion and the orbit. Saved flights record the phase.
+- Simplified computer: P12 (V06N33, V06N76 loadable, the ignition sequence with V06N74 and V99,
+  the vertical rise and the ascent guidance to the injection altitude) and nouns 33, 74 and 76;
+  the ascent configuration of the autopilot and of the mass monitor.
+- Luminary099 is set up for the ascent: the LM at rest on the site, the CSM overhead, APSFLAG and
+  TIG loaded; its own P12 flies the ascent.
 
 ### Changed
 

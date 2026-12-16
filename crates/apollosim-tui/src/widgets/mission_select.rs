@@ -662,7 +662,7 @@ mod tests {
     fn phases_not_built_read_coming_soon() {
         let buf = draw(160, 46, FIRST);
         let soon = text(&buf).matches(COMING_SOON).count();
-        assert_eq!(soon, 8, "one per phase but the descent");
+        assert_eq!(soon, 7, "one per phase but the descent and the ascent");
         assert!(find(&buf, "CM · P11").is_none());
     }
 
@@ -676,8 +676,8 @@ mod tests {
                 && !screen.contains("min ")
                 && !screen.contains("alarms")
         );
-        // Eight rows plus the briefing's pill.
-        assert_eq!(screen.matches(COMING_SOON).count(), 9);
+        // Seven rows plus the briefing's pill.
+        assert_eq!(screen.matches(COMING_SOON).count(), 8);
     }
 
     #[test]

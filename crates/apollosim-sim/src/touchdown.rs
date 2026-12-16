@@ -131,6 +131,10 @@ pub enum Outcome {
     Abort,
     /// The descent tanks ran dry before touchdown.
     FuelExhausted,
+    /// The ascent reached a lunar orbit (APS-102).
+    Orbit,
+    /// The ascent engine cut off short of an orbit (APS-102).
+    NoOrbit,
 }
 
 /// The outcome and what it was decided on.
@@ -217,6 +221,7 @@ pub fn assess(state: &State, terrain: &Terrain) -> Assessment {
 /// The touchdown of one descent: the light, the rest and the outcome.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Touchdown {
+    ascending: bool,
     armed: bool,
     contact: bool,
     landed: bool,
@@ -224,6 +229,26 @@ pub struct Touchdown {
 }
 
 impl Touchdown {
+    /// The monitor of an ascent (APS-102): the ABORT STAGE switch stages and the descent tanks
+    /// are left behind, so neither ends the flight; meeting the ground again is a crash.
+    pub fn set_ascending(&mut self) {
+        self.ascending = true;
+    }
+
+    /// The ascent engine cut off: the flight ends in an orbit, or short of one (APS-102).
+    pub fn insertion(&mut self, state: &State, terrain: &Terrain, orbit: bool) {
+        if self.assessment.is_none() {
+            self.assessment = Some(Assessment {
+                outcome: if orbit {
+                    Outcome::Orbit
+                } else {
+                    Outcome::NoOrbit
+                },
+                ..assess(state, terrain)
+            });
+        }
+    }
+
     /// LUNAR CONTACT: a probe has reached the ground.
     pub fn lunar_contact(&self) -> bool {
         self.contact
@@ -264,7 +289,7 @@ impl Touchdown {
         if self.landed || !self.armed {
             return false;
         }
-        if !self.contact {
+        if !self.contact && !self.ascending {
             self.contact = Leg::ALL
                 .iter()
                 .filter_map(|&leg| probe_tip(state, leg))
@@ -276,11 +301,15 @@ impl Touchdown {
         {
             self.landed = true;
             if self.assessment.is_none() {
-                self.assessment = Some(assess(state, terrain));
+                let mut assessment = assess(state, terrain);
+                if self.ascending {
+                    assessment.outcome = Outcome::Crash;
+                }
+                self.assessment = Some(assessment);
             }
             return true;
         }
-        if self.assessment.is_none() {
+        if self.assessment.is_none() && !self.ascending {
             let ended = if crew.abort || crew.abort_stage {
                 Some(Outcome::Abort)
             } else if state.masses.descent <= 0.0 {

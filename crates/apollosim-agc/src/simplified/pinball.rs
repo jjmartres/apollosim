@@ -53,6 +53,10 @@ pub(crate) const PROGRAMS: &[Program] = &[
         name: "LGC IDLING",
     },
     Program {
+        number: 12,
+        name: "POWERED ASCENT GUIDANCE",
+    },
+    Program {
         number: 63,
         name: "BRAKING PHASE",
     },
@@ -222,7 +226,7 @@ impl Lgc {
             // PRO during a load proceeds without data (as V33); otherwise nothing here.
             // PRO at V99 is the go-ahead for ignition.
             Key::Pro => {
-                if !self.burn_proceed() && !self.p68_proceed() {
+                if !self.burn_proceed() && !self.p68_proceed() && !self.p12_proceed() {
                     self.end_load();
                 }
             }
@@ -483,6 +487,25 @@ impl Lgc {
         self.display.flashing = true;
     }
 
+    /// The program takes the DSKY back: the crew's display and monitor end (as a program's
+    /// display after KEY REL).
+    pub(crate) fn take_dsky(&mut self) {
+        self.pinball.crew = false;
+        self.pinball.monitor = None;
+        self.pinball.waiting = None;
+        self.display.set_light(Light::KeyRel, false);
+    }
+
+    /// Whether the keyboard is idle: no verb, noun or data being keyed.
+    pub(crate) fn keyboard_idle(&self) -> bool {
+        self.pinball.entry == Entry::None && self.pinball.load.is_none()
+    }
+
+    /// Whether the crew is loading data.
+    pub(crate) fn loading(&self) -> bool {
+        self.pinball.load.is_some()
+    }
+
     fn end_load(&mut self) {
         if self.pinball.load.take().is_some() {
             self.display.flashing = false;
@@ -553,6 +576,7 @@ impl Lgc {
                 if PROGRAMS.iter().any(|p| p.number == program)
                     && !matches!(program, 64..=66)
                     && (program != 63 || self.start_p63())
+                    && (program != 12 || self.start_p12())
                     && (program != 68 || self.start_p68()) =>
             {
                 self.program = program;
@@ -564,7 +588,12 @@ impl Lgc {
                     .unwrap_or(Pair::BLANK);
                 self.display.flashing = false;
                 self.pinball.entry = Entry::None;
-                if program == 63 {
+                if program == 12 {
+                    // GOFLASH V06N33: the time of ignition.
+                    self.pinball.crew = false;
+                    self.request_display(6, 33);
+                    self.display.flashing = true;
+                } else if program == 63 {
                     // The program takes the DSKY for its first display.
                     self.pinball.crew = false;
                     self.request_display(6, 61);
@@ -1095,9 +1124,9 @@ pub(crate) mod tests {
     #[test]
     fn a_program_is_selected_exactly_when_the_reference_lists_it() {
         let reference = Lgc::new().reference();
-        // P63 needs a state vector and a mass (see the burn tests); P64 and P65 come only from
-        // the guidance.
-        for program in (0..100u8).filter(|p| !matches!(p, 63..=66 | 68)) {
+        // P12 and P63 need a state vector and a mass (see their tests); P64 and P65 come only
+        // from the guidance.
+        for program in (0..100u8).filter(|p| !matches!(p, 12 | 63..=66 | 68)) {
             let listed = reference.programs.iter().any(|p| p.number == program);
             assert_eq!(
                 accepted(&format!("V37E{program:02}E")),

@@ -178,8 +178,11 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Rights**: public use permitted (U.S. government work), per NTRS.
 - **Usage**: actual flight values to calibrate against (times, propellant, landing point, alarm
   times), validation of the descent scenario; the blowing dust from 100 ft (§4.10), a sheet moving
-  radially outward (§11.2.1).
-- **Epics**: APS-30, APS-40, APS-50, APS-60, APS-70.
+  radially outward (§11.2.1); the ascent (APS-102): lift-off 124:22:00.8, the 435 s burn, the
+  ascent engine's thrust and specific impulse (table 9.9-I), the ascent propellant (§9.13.2), the
+  masses at lift-off and insertion (table A mass properties), the vertical rise and pitch-over
+  (§5.6) and the insertion targets and values (table 5-V).
+- **Epics**: APS-30, APS-40, APS-50, APS-60, APS-70, APS-100.
 
 #### SRC-09 · Apollo 11 Final Flight Plan
 
@@ -286,6 +289,18 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: the flown workaround's addresses (MODREG at 1010, FLAGWRD5 ZOOMFLAG bit 200,
   FLAGWRD9 LETABORT bit 400), to explain how the keys differ for Luminary099 (APS-113). A
   reconstruction: used only to read the flown keys, never as Luminary099's behaviour.
+- **Epics**: APS-100.
+
+#### SRC-38 · Apollo Lunar Surface Journal — Apollo 11, "Return to Orbit"
+
+- **What**: the annotated transcript of Apollo 11's lunar lift-off and ascent to orbit, with the
+  ascent PAD, the crew's lift-off sequence and their call-outs.
+- **Author**: Eric M. Jones and Ken Glover (eds.).
+- **Link**: <https://apollojournals.org/alsj/a11/a11.launch.html>.
+- **Rights**: free to read; quotes of NASA transcripts (U.S. government work).
+- **Usage**: the ascent PAD (TIG 124:22:00, Noun 76 55349, 00322, plus 0017; 122:51:36), the
+  lift-off sequence ("Abort Stage, Engine Arm, Ascent, Proceed", 124:21:54), Aldrin's altitude
+  and velocity call-outs for the ascent debrief, Ron Evans' CAPCOM calls (APS-102).
 - **Epics**: APS-100.
 
 ### Lunar Module hardware
@@ -529,7 +544,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
-| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Later phases need their own sources (CSM handbooks, Colossus GSOP). |
+| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Later phases need their own sources (CSM handbooks, Colossus GSOP). |
 
 ## Gaps
 
@@ -550,6 +565,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | FDAI ball markings and needle layout (drawing of the instrument) | A ball that looks like the real one | APS-60 | Two tones and a 30° grid as placeholders; needles roll top, pitch right, yaw bottom after photographs |
 | Moon's physical libration (pad-loaded 504LM) | Sky directions to a few hundredths of a degree | APS-50 | Left out; the Sun, Earth and stars come from SRC-01 LSPOS and MOONMX |
 | LPD reticle etching (graduation spacing, labels, the second reticle) | Exact LPD overlay | APS-50 | SRC-18 (two reticles 2.5 cm apart, 65° lower edge); window outline from SRC-29; 5° graduations a placeholder |
+| LM-5 ascent stage mass properties (dry mass, RCS at lift-off, inertia) and the descent stage left on the surface | Exact ascent dynamics | APS-100 | Partly closed (APS-102): SRC-08 gives the lift-off (10,776.6 lb) and landed (16,153.2 lb) masses and the ascent propellant (5,238 lb); the RCS at lift-off (315 lb, the amount left at jettison) and the descent structure (the landed mass less the lift-off mass and the 770 lb of descent propellant) are placeholders; the inertia comes from Luminary099's ascent fits (SRC-01) |
 | CSM documentation (handbooks, Colossus GSOP) | Command module phases | APS-100 | Out of scope for v1.0; inventory when APS-100 is planned |
 
 ## Citing sources

@@ -7,7 +7,8 @@
 //! APS-110) holds or turns the attitude and trims the descent engine. P63 ([`Burn`], APS-34) flies
 //! the braking phase from ignition to high gate, P64 the approach with landing point
 //! redesignation and P65 velocity nulling at low gate (APS-35), P66 the rate of descent on the
-//! crew's ROD switch and P68 the landing confirmation (APS-36).
+//! crew's ROD switch and P68 the landing confirmation (APS-36). P12 ([`Ascent`], APS-102) flies
+//! the ascent from the surface to the insertion orbit.
 //! R10 ([`LandingDisplays`], APS-62, APS-63) drives the altitude and altitude-rate indicators and
 //! the X-pointer.
 //! [`Lgc::apollo11_alarms`] carries the landing programs' workload so that the Apollo 11 1202 alarm
@@ -19,6 +20,7 @@ mod executive;
 mod landing;
 mod navigation;
 mod nouns;
+mod p12;
 mod pinball;
 mod r10;
 
@@ -35,8 +37,12 @@ pub use landing::{
     ignition, lpd_angle, thrust_acceleration, time_to_go,
 };
 pub use navigation::{
-    CYCLE, DPS_EXHAUST_VELOCITY, MU_MOON, Matrix, Navigation, PULSE, StateVector, body_to_stable,
-    coast, lunar_gravity,
+    APS_EXHAUST_VELOCITY, CYCLE, DPS_EXHAUST_VELOCITY, MU_MOON, Matrix, Navigation, PULSE,
+    StateVector, body_to_stable, coast, lunar_gravity,
+};
+pub use p12::{
+    Ascent, AscentStage, AscentTargets, CUTOFF_LEAD, HINJECT, INITIAL_ACCELERATION, RDOTDNOM,
+    Steering, VERTICAL_RISE, VINJNOM, one_minus_exp_neg, steer,
 };
 pub use r10::{LandingDisplays, Outputs, PASS, Source};
 
@@ -45,7 +51,7 @@ use std::time::Duration;
 
 use crate::Agc;
 use crate::dsky::{Display, Input, Pair};
-use crate::io::{Commands, Jets, LandingRadar, ModeControl, RadarPosition, Sensors};
+use crate::io::{Commands, Engine, Jets, LandingRadar, ModeControl, RadarPosition, Sensors};
 use crate::reference::Reference;
 
 /// The guidance quantities the descent nouns show, in SI units. They stay at zero until the
@@ -80,6 +86,10 @@ pub struct Guidance {
     pub latitude: f64,
     /// Longitude of the LM, degrees (N43 R2, LONG).
     pub longitude: f64,
+    /// Yaw after the vertical rise, degrees (N74 R2, YAW).
+    pub yaw: f64,
+    /// Pitch after the vertical rise, degrees on 360 (N74 R3, PITCH).
+    pub pitch: f64,
 }
 
 /// The simplified Lunar Guidance Computer.
@@ -106,6 +116,12 @@ pub struct Lgc {
     pub dap: Dap,
     /// The P63 burn, from V37E63E to the end of the landing programs.
     pub burn: Option<Burn>,
+    /// P12, from V37E12E to insertion (APS-102).
+    pub ascent: Option<Ascent>,
+    /// The time of ignition, computer clock (N33, TIG).
+    pub tig: Duration,
+    /// The ascent's insertion targets (N76).
+    pub ascent_targets: AscentTargets,
     /// R10, the landing analog displays (altitude meter).
     pub landing_displays: LandingDisplays,
     /// An ENGINE OFF to send at the next step (a burn called off).
@@ -138,6 +154,9 @@ impl Lgc {
             navigation: Navigation::default(),
             dap: Dap::default(),
             burn: None,
+            ascent: None,
+            tig: Duration::ZERO,
+            ascent_targets: AscentTargets::default(),
             landing_displays: LandingDisplays::default(),
             engine_off: false,
             display,
@@ -252,7 +271,11 @@ impl Agc for Lgc {
             sensors.crew.rhc_clicks,
             sensors.crew.mode_control == ModeControl::Auto,
         );
-        let burn = self.burn_step(cycled, sensors);
+        let mut burn = self.burn_step(cycled, sensors);
+        let ascent = self.ascent_step(cycled, sensors);
+        if ascent != Engine::NoCommand {
+            burn.engine = ascent;
+        }
         let (mut jets, trim) = self.dap.step(
             sensors,
             &self.navigation.body_to_stable(),
@@ -262,7 +285,8 @@ impl Agc for Lgc {
         if burn.ullage {
             jets = Jets(jets.0 | ULLAGE_JETS.0);
         }
-        let lit = self.burn.is_some_and(|b| b.lit.is_some());
+        let lit = self.burn.is_some_and(|b| b.lit.is_some())
+            || self.ascent.is_some_and(|a| a.lit.is_some());
         let source = if lit && sensors.crew.mode_select_pgncs {
             match (
                 self.navigation.state_vector(),
@@ -353,9 +377,9 @@ mod tests {
             ]
         );
         let nouns: Vec<u8> = r.nouns.iter().map(|n| n.number).collect();
-        assert_eq!(nouns, [1, 7, 9, 36, 43, 60, 61, 62, 63, 64, 68]);
+        assert_eq!(nouns, [1, 7, 9, 33, 36, 43, 60, 61, 62, 63, 64, 68, 74, 76]);
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
-        assert_eq!(programs, [0, 63, 64, 65, 66, 68]);
+        assert_eq!(programs, [0, 12, 63, 64, 65, 66, 68]);
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
         assert!(r.programs.iter().all(|p| !p.name.is_empty()));
         for n in r.nouns {

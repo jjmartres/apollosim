@@ -40,6 +40,9 @@ pub const PULSE: f64 = 0.01;
 /// The descent engine exhaust velocity the computer assumes, m/s [SRC-01
 /// `CONTROLLED_CONSTANTS.agc`, DPSVEX].
 pub const DPS_EXHAUST_VELOCITY: f64 = 2_955.888_68;
+/// The ascent engine exhaust velocity the computer assumes, 3,030 m/s ("9942 FT/SEC") [SRC-01
+/// `CONTROLLED_CONSTANTS.agc`, APSVEX].
+pub const APS_EXHAUST_VELOCITY: f64 = 3_030.0;
 
 /// A 3-vector, stable-member axes.
 type Vector = [f64; 3];
@@ -69,6 +72,8 @@ pub struct Navigation {
     mass: f64,
     delta_v: f64,
     cycles: u64,
+    exhaust_velocity: f64,
+    mass_monitor: bool,
 }
 
 impl Default for Navigation {
@@ -81,6 +86,8 @@ impl Default for Navigation {
             mass: 0.0,
             delta_v: 0.0,
             cycles: 0,
+            exhaust_velocity: DPS_EXHAUST_VELOCITY,
+            mass_monitor: true,
         }
     }
 }
@@ -164,6 +171,13 @@ impl Navigation {
         self.mass = mass.max(0.0);
     }
 
+    /// The ascent configuration (APS-102): MASSMON with the ascent engine's exhaust velocity, and
+    /// only once `burning` (on the surface the accelerometers feel the Moon's pull, not a burn).
+    pub fn set_ascent(&mut self, burning: bool) {
+        self.exhaust_velocity = APS_EXHAUST_VELOCITY;
+        self.mass_monitor = burning;
+    }
+
     /// The LM mass the computer knows, kg; zero when unknown.
     pub fn mass(&self) -> f64 {
         self.mass
@@ -228,7 +242,9 @@ impl Navigation {
         self.pulses = [0; 3];
         // MASSMON: the mass the engine burned for this velocity change.
         self.delta_v = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-        self.mass -= self.mass * self.delta_v / DPS_EXHAUST_VELOCITY;
+        if self.mass_monitor {
+            self.mass -= self.mass * self.delta_v / self.exhaust_velocity;
+        }
         let (position, velocity, g1) = average_g(&state, dv, self.gravity, dt);
         self.gravity = g1;
         self.cycles += 1;
