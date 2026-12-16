@@ -26,6 +26,9 @@
 //! - **Engine**: ENGINE ON and OFF on channel 11 bits 13 and 14. THRUST (055) is taken whenever
 //!   channel 14 bit 4 is set: each pulse is 12.5338 N (FMAXPOS: 3467 pulses for 43,454.68 N
 //!   [SRC-01]), added to the minimum throttle the engine starts at (10%); ENGINE OFF resets it.
+//!   The command stops at the hardware stop, FSAT (FMAXODD, 3841 pulses, 48,145 N), and at the
+//!   minimum: at full throttle the computer sends 4096 pulses every pass to stay against the stop,
+//!   and throttles back down from FMAXODD [SRC-01 `THROTTLE_CONTROL_ROUTINES.agc`].
 //! - **Trim** and **LR position 2** from channel 12 bits 9–13.
 //! - **RCS jets** from channels 5 and 6: bits 1–8 of channel 5 drive jets 1, 2, 5, 6, 9, 10, 13,
 //!   14; of channel 6, jets 7, 3, 15, 11, 12, 8, 4, 16 (the simulation's jet table, SRC-01).
@@ -62,6 +65,9 @@ const ROD_CYCLES: u64 = 8_533;
 const CLICK_CYCLES: u64 = 12_800;
 /// One thrust pulse, in newtons: FMAXPOS, 3467 pulses for 43,454.6769 N [SRC-01].
 pub const THRUST_PULSE: f64 = 43_454.676_9 / 3467.0;
+/// The throttle command's stop, in pulses above the minimum throttle: FMAXODD, 3841 pulses
+/// (48,145.4 N) [SRC-01], less the minimum throttle's 373.
+const THROTTLE_STOP: i32 = 3841 - 373;
 /// Rated descent engine thrust, 10,500 lbf, in newtons [SRC-13 p. 7].
 const RATED_THRUST: f64 = 10_500.0 * 4.448_221_615_260_5;
 /// The minimum throttle the engine starts at, a fraction of rated thrust [SRC-13 p. 9].
@@ -370,7 +376,7 @@ impl Spacecraft {
             self.throttle = 0;
             take(cpu, THRUST);
         } else if ch14 & 0o10 != 0 {
-            self.throttle += take(cpu, THRUST);
+            self.throttle = (self.throttle + take(cpu, THRUST)).clamp(0, THROTTLE_STOP);
         }
         let thrust = (MINIMUM_THROTTLE + f64::from(self.throttle) * THRUST_PULSE / RATED_THRUST)
             .clamp(0.0, 1.0);

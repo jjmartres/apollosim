@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- AGC emulator (APS-87): an EDRUPT taken for a pending interrupt resumes by running again (BRUPT
+  keeps the EDRUPT word, as in the Virtual AGC), which Luminary099's DAP relies on; the throttle
+  command stops at FMAXODD, so the computer can throttle back down from full thrust.
 - AGC CPU (APS-83), checked against the Virtual AGC engine: FB, EB, BB and Z read sign-extended
   (LXCH FBANK lost banks 20 to 43); DV gives a +0 zero quotient; TS Z with overflow jumps without
   skipping; DAS on L,Q keeps its high sum; only instructions that write their operand back
@@ -17,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupt is taken just before INHINT, RELINT or EXTEND.
 
 ### Added
+
+- Fly the descent with Luminary099 (APS-87): `c` on the mission select screen chooses the
+  computer, the simplified one or Luminary099 on the emulator (`Options::computer`, saved with
+  the flight).
+  - `emulator::Luminary` starts Luminary099, loads its DAP data, LM-5's prelaunch erasable load,
+    the state vectors, REFSMMAT, mass, landing time and clock, and holds the Moon still for it.
+  - P63, P64, P65, P66 and P68 run from the original code to a landing; with the alarms on, the
+    rendezvous radar's cycle stealing and V16N68 raise 1202 and 1201 as on Apollo 11.
+  - The emulator sends DOWNRUPT every 20 ms, and keys pressed together 0.15 s apart.
+  - `apollosim-rope` is published: `apollosim-agc` depends on it.
 
 - Spacecraft interfaces for the emulator (APS-86): `emulator::Spacecraft`.
   - The IMU CDUs and PIPAs, landing radar reads, crew switches, clicks and hand controller go in

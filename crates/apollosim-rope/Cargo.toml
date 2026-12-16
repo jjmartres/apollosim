@@ -10,8 +10,6 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["apollo", "agc", "simulator"]
 categories = ["simulation"]
-# Not published until the emulator uses it (APS-87).
-publish = false
 include = ["src/**", "data/**", "README.md"]
 
 [dependencies]

@@ -12,10 +12,8 @@ keywords = ["apollo", "agc", "simulator"]
 categories = ["simulation"]
 
 [dependencies]
-
-[dev-dependencies]
-# The Luminary099 rope, to run the emulator on the flight software (path only: not published).
-apollosim-rope = { path = "../apollosim-rope" }
+# The Luminary099 rope, the flight software the emulator runs (APS-87).
+apollosim-rope.workspace = true
 
 [lints]
 workspace = true

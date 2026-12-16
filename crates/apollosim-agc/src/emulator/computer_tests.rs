@@ -118,7 +118,12 @@ fn keys_reach_channel_15_and_pro_channel_32() {
     agc.key(Key::Verb.input());
     assert_eq!(agc.cpu().channel(0o15), 0o21);
     assert!(agc.cpu().requested(Interrupt::Key1));
+    // A key pressed with it waits its turn, 0.15 s later.
     agc.key(Input::Pro);
+    assert_eq!(agc.cpu().channel(0o32) & PRO, PRO, "waiting");
+    run(&mut agc, 0.14);
+    assert_eq!(agc.cpu().channel(0o32) & PRO, PRO, "still waiting");
+    run(&mut agc, 0.02);
     assert_eq!(agc.cpu().channel(0o32) & PRO, 0, "pressed");
     run(&mut agc, 0.2);
     assert_eq!(agc.cpu().channel(0o32) & PRO, 0, "still held");

@@ -246,6 +246,19 @@ fn engine_throttle_trim_and_radar_position_commands() {
     let commands = commanded(&mut agc, &[], &[(THRUST, !3000 & 0o77777)]);
     assert!((commands.thrust - (0.1 + 467.0 * THRUST_PULSE / RATED_THRUST)).abs() < 1e-9);
     assert_eq!(agc.cpu().erasable(0, usize::from(THRUST)), 0, "taken");
+    // Full throttle stops at FMAXODD: the throttle comes back down from the stop.
+    commanded(&mut agc, &[], &[(THRUST, 4096)]);
+    commanded(&mut agc, &[], &[(THRUST, 4096)]);
+    let commands = commanded(&mut agc, &[], &[(THRUST, !(3841 - 1000) & 0o77777)]);
+    let expected = 0.1 + (1000.0 - 373.0) * THRUST_PULSE / RATED_THRUST;
+    assert!(
+        (commands.thrust - expected).abs() < 1e-9,
+        "{}",
+        commands.thrust
+    );
+    // And at the minimum.
+    let commands = commanded(&mut agc, &[], &[(THRUST, !5000 & 0o77777)]);
+    assert!((commands.thrust - 0.1).abs() < 1e-9);
     // ENGINE OFF resets the throttle.
     let commands = commanded(&mut agc, &[(0o11, 0o20000)], &[]);
     assert_eq!(commands.engine, Engine::Off);
