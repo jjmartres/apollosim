@@ -81,7 +81,7 @@ jobs:
           cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
           cargo build --release --locked -p apollosim
           scripts/linux-packages.sh x86_64-unknown-linux-gnu target/release/apollosim dist
-          sha256sum -c dist/*.sha256
+          (cd dist && sha256sum -c ./*.sha256)
           dpkg-deb -x dist/*.deb deb && deb/usr/bin/apollosim --version
 
   layering:
