@@ -18,6 +18,7 @@ use std::{fs, io, path::Path};
 use apollosim_agc::dsky::{Digit, Display, Light, Pair, Register, Sign};
 use apollosim_sim::{
     debrief::{ALTITUDE, Debrief, RATE, fuel_profile, score},
+    mission::Mission,
     scenario::Sample,
     touchdown::Outcome,
 };
@@ -1190,7 +1191,7 @@ fn draw_debrief(frame: &mut Frame, t: &Theme) {
     );
     // A flight a little higher and later than Apollo 11, from ten minutes before PDI.
     let pdi = ALTITUDE[0].0;
-    let fuel = fuel_profile();
+    let fuel = fuel_profile(Mission::Apollo11);
     let trace: Vec<Sample> = (0..=1_380)
         .map(|i| {
             let get = pdi - 600.0 + f64::from(i);
@@ -1219,6 +1220,7 @@ fn draw_debrief(frame: &mut Frame, t: &Theme) {
         })
         .collect();
     let debrief = Debrief {
+        target: "target",
         outcome: Some(Outcome::Nominal),
         distance: 214.0,
         fuel: 3.6,

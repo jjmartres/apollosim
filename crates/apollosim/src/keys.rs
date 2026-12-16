@@ -157,7 +157,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Mission",
         "d",
-        "Debrief: the flight against Apollo 11, a score; r replays, Esc returns",
+        "Debrief: the flight against its mission, a score; r replays, Esc returns",
         None,
         Any,
         &[Char('d')],
@@ -516,12 +516,16 @@ pub const DEBUG_FOOTER: [Hint<'static>; 6] = [
 ];
 
 /// The mission select screen's own keys, listed first in the help (APS-71).
-pub const SELECT_ROWS: [(&str, &str); 3] = [
+pub const SELECT_ROWS: [(&str, &str); 4] = [
     (
         "↑↓ or k j",
         "Choose a mission phase (on the mission select screen)",
     ),
     ("Enter", "Launch it (phases coming soon cannot be launched)"),
+    (
+        "m u",
+        "Mission: Apollo 11 or 12; u: Apollo 12's site update on or off",
+    ),
     ("l", "Resume the saved flight (w saves it in flight)"),
 ];
 

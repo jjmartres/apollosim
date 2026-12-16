@@ -45,11 +45,17 @@ It holds:
   call-outs.
 - **CAPCOM** (`capcom`): Mission Control's call-outs triggered by the vehicle's state (alarms,
   throttle down, burn time, P64, DES QTY, shutdown after contact) with the delays of the Apollo 11
-  transcript, each said once.
-- **Scenario** (`scenario`): the Apollo 11 powered descent. `Flight::apollo11(Options)` builds the
-  world ten minutes before PDI (GET 102:23:05) from SRC-08's PDI point, target and LM-5 masses,
+  transcript, or Apollo 12's (`Capcom::new(mission)`), each said once.
+- **Missions** (`mission`): the catalogue (`Mission::Apollo11`, `Mission::Apollo12`, APS-106),
+  each with its phases and its `Descent`: PDI time and state, PDI point, target, masses,
+  landing time, the ground's landing site update and the debrief profile.
+- **Scenario** (`scenario`): the powered descent of the chosen mission. `Flight::new(Options)`
+  builds the world ten minutes before PDI (Apollo 11: GET 102:23:05 from SRC-08's PDI point,
+  target and LM-5 masses; Apollo 12: GET 110:10:38 from SRC-32's, LM-6 and Surveyor III; its
+  computer's site starts 4,200 ft uprange until the update is uplinked at 110:22:27),
   with the simplified computer in P63, the event log and CAPCOM; `Flight::step` advances them
-  together; `rod` and `rhc` take the crew's clicks for one step. Options: the Apollo 11 alarms,
+  together; `rod` and `rhc` take the crew's clicks for one step. Options: the mission and its site
+  update, the Apollo 11 alarms,
   the boulder fields, the fuel margin (`FuelMargin`), the computer (`ComputerChoice`: the
   simplified one or Luminary099 on the emulator, APS-87; `Flight::display`, `program`, `alarms`
   read either). A flight records its inputs by step
@@ -57,8 +63,9 @@ It holds:
   `Flight::replaying` flies a recording again, to the bit. `Recording::to_text` and `from_text`
   write and read it as versioned text (a saved flight); `Flight::resume` flies it to its last
   step and hands it back to the player.
-- **Debrief** (`debrief`): Apollo 11's altitude, altitude rate and propellant points, each sourced
-  (SRC-08, the ALSJ commentary and call-outs), and `Debrief::of(flight)`: outcome, distance from
+- **Debrief** (`debrief`): each mission's altitude, altitude rate and propellant points, each
+  sourced (Apollo 11: SRC-08, the ALSJ commentary and call-outs; Apollo 12: SRC-32, SRC-33), and
+  `Debrief::of(flight)`: outcome, distance from
   the target, propellant left, touchdown speed and the score (a game rule, `score`).
 - **Attitude** (`attitude`): `RigidBody<M>` turns a model's torque into angular acceleration with
   Euler's equations; the inertia follows the mass through the flight software's own one-jet

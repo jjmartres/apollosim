@@ -140,6 +140,20 @@ impl Lgc {
 }
 
 impl Lgc {
+    /// The ground's landing site update (APS-106): moves the landing site of the burn under way
+    /// `downrange` metres downrange. Apollo 12's crew keyed such a correction with Noun 69 in
+    /// Luminary116; Luminary099, which this computer follows, has no Noun 69, so the ground
+    /// uplinks it. Returns whether a burn took it: without one there is no site to move.
+    pub fn uplink_landing_site(&mut self, downrange: f64) -> bool {
+        match &mut self.burn {
+            Some(burn) => {
+                burn.landing.shift_downrange(downrange);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The landing radar on a navigation cycle: ΔH from good range data with the antenna in a
     /// known position (N68 R3), and, after V57, the altitude update (POSUPDAT).
     fn radar_update(&mut self, radar: &LandingRadar) {
@@ -254,6 +268,18 @@ mod tests {
     use super::*;
     use crate::mock::MockAgc;
     use crate::reference::Base;
+
+    #[test]
+    fn the_landing_site_uplink_needs_a_burn() {
+        let mut lgc = Lgc::new();
+        assert!(!lgc.uplink_landing_site(1_000.0));
+        lgc.navigation.load(landing::tests::pre_pdi(480_000.0, 600));
+        lgc.navigation.set_mass(15_100.0);
+        pinball::tests::keys(&mut lgc, "V37E63E");
+        assert!(lgc.uplink_landing_site(1_000.0));
+        let site = lgc.burn.map(|b| b.landing.site).unwrap_or_default();
+        assert!(site[2] > 999.0 && site[2] < 1_000.0, "{site:?}");
+    }
 
     #[test]
     fn a_new_computer_idles_in_p00_like_the_stand_in() {

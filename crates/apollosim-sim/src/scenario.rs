@@ -1,6 +1,7 @@
-//! The Apollo 11 powered descent (APS-72): the lunar module ten minutes before powered descent
-//! initiation, on the orbit through the mission report's PDI point, with LM-5's masses and the
-//! simplified computer already in P63.
+//! The powered descent (APS-72): the lunar module ten minutes before powered descent initiation,
+//! on the orbit through the mission report's PDI point, with its masses and the computer already
+//! in P63. The mission chosen (Apollo 11, or Apollo 12 since APS-106) gives the data: see
+//! [`crate::mission`]; Apollo 11's are described here.
 //!
 //! [`Flight`] holds everything one run needs: the simulated world, the computer, the event log
 //! and CAPCOM. [`Flight::step`] advances them together by one step; the crew's controls are set
@@ -36,10 +37,11 @@ use apollosim_agc::{
 };
 
 use crate::{
-    capcom::{Capcom, Situation, latest_alarm},
+    capcom::{Callout, Capcom, Situation, latest_alarm},
     dps::{self, Dps},
     events::{EventKind, EventLog, Observation},
     math::Vec3,
+    mission::{self, MassData, Mission},
     moon::LANDING_SITE_RADIUS,
     rcs::Rcs,
     simulation::{DEFAULT_SEED, Lm, Simulation},
@@ -81,7 +83,7 @@ pub const DOI_DELTA_V: f64 = 76.4 * FT;
 /// How much descent propellant the run starts with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FuelMargin {
-    /// Apollo 11's load.
+    /// The mission's own load.
     #[default]
     Apollo11,
     /// 300 lb less.
@@ -91,7 +93,7 @@ pub enum FuelMargin {
 }
 
 impl FuelMargin {
-    /// The descent propellant taken off Apollo 11's load, kg.
+    /// The descent propellant taken off the mission's load, kg.
     pub fn offload(self) -> f64 {
         match self {
             FuelMargin::Apollo11 => 0.0,
@@ -112,16 +114,21 @@ impl FuelMargin {
     /// Its name on screen.
     pub fn name(self) -> &'static str {
         match self {
-            FuelMargin::Apollo11 => "Apollo 11",
+            FuelMargin::Apollo11 => "as flown",
             FuelMargin::Tight => "tight",
             FuelMargin::VeryTight => "very tight",
         }
     }
 }
 
-/// The difficulty options.
+/// The mission and the difficulty options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
+    /// The mission flown (APS-106).
+    pub mission: Mission,
+    /// Whether the ground uplinks the landing site update, on missions that have one (Apollo
+    /// 12): without it the navigation error stays.
+    pub site_update: bool,
     /// The Apollo 11 computer load: the descent workload and the rendezvous radar stealing its
     /// time, so that a monitor verb overloads it (APS-32); with Luminary099, the rendezvous
     /// radar CDUs' cycle stealing (APS-86).
@@ -139,6 +146,8 @@ impl Default for Options {
     /// computer.
     fn default() -> Self {
         Options {
+            mission: Mission::Apollo11,
+            site_update: true,
             alarms: false,
             boulders: true,
             fuel: FuelMargin::Apollo11,
@@ -219,37 +228,72 @@ pub fn arc((lat1, lon1): (f64, f64), (lat2, lon2): (f64, f64)) -> f64 {
     2.0 * asin(h.sqrt())
 }
 
-/// The state at PDI, in the simulation frame: uprange of the site by the arc between the PDI
-/// point and the target, the velocity downrange climbing at the flight-path angle.
-pub fn pdi_state() -> (Vec3, Vec3) {
-    let th = -arc(PDI_POINT, TARGET);
-    let r = LANDING_SITE_RADIUS + PDI_ALTITUDE;
+/// The state at PDI of `descent`, in the simulation frame: uprange of the site by the arc between
+/// the PDI point and the target, the velocity downrange climbing at the flight-path angle.
+pub fn pdi_state(descent: &mission::Descent) -> (Vec3, Vec3) {
+    let th = -arc(descent.pdi_point, descent.target);
+    let r = LANDING_SITE_RADIUS + descent.altitude * FT;
     let radial = Vec3::new(cos(th), 0.0, sin(th));
     let horizontal = Vec3::new(-sin(th), 0.0, cos(th));
-    let gamma = PDI_FLIGHT_PATH.to_radians();
-    let velocity = (horizontal * cos(gamma) + radial * sin(gamma)) * PDI_SPEED;
+    let gamma = descent.flight_path.to_radians();
+    let velocity = (horizontal * cos(gamma) + radial * sin(gamma)) * (descent.speed * FT);
     (radial * r, velocity)
 }
 
-/// The masses at the start: LM-5 loaded [SRC-08 table B-1, 9-XIII to 9-XV], the descent
-/// propellant less descent orbit insertion and the `fuel` offload.
-pub fn masses(fuel: FuelMargin) -> Masses {
-    let loaded = Dps::loaded().descent;
-    let rcs = Rcs::loaded();
-    let dry = DOCKED_MASS - loaded - ASCENT_LOAD - rcs[0] - rcs[1];
-    // Rocket equation: the mass that DOI's velocity change burned from the docked mass.
-    let doi = DOCKED_MASS * (1.0 - (-DOI_DELTA_V / dps::EXHAUST_VELOCITY).exp());
-    Masses {
-        dry,
-        descent: loaded - doi - fuel.offload(),
-        ascent: ASCENT_LOAD,
-        rcs,
+/// The descent propellant `descent`'s LM was loaded with, kg: the full mark of its fuel gauge.
+pub fn descent_loaded(descent: &mission::Descent) -> f64 {
+    match descent.masses {
+        MassData::Docked { .. } => Dps::loaded().descent,
+        MassData::AfterDoi { descent_loaded, .. } => descent_loaded * LB,
     }
 }
 
-/// The state at the start of the scenario, [`LEAD`] before PDI: the PDI state coasted backwards.
-pub fn initial_state(fuel: FuelMargin) -> State {
-    let (position, velocity) = pdi_state();
+/// The masses at the start of `descent`, less the `fuel` offload from the descent propellant.
+/// Apollo 11: LM-5 loaded [SRC-08 table B-1, 9-XIII to 9-XV], the descent propellant less
+/// descent orbit insertion from the rocket equation. Apollo 12: LM-6 after DOI [SRC-32 table
+/// A-I, §8.13].
+pub fn masses(descent: &mission::Descent, fuel: FuelMargin) -> Masses {
+    match descent.masses {
+        MassData::Docked {
+            docked,
+            ascent,
+            doi,
+        } => {
+            let (docked, ascent) = (docked * LB, ascent * LB);
+            let loaded = Dps::loaded().descent;
+            let rcs = Rcs::loaded();
+            let dry = docked - loaded - ascent - rcs[0] - rcs[1];
+            // Rocket equation: the mass that DOI's velocity change burned from the docked mass.
+            let doi = docked * (1.0 - (-doi * FT / dps::EXHAUST_VELOCITY).exp());
+            Masses {
+                dry,
+                descent: loaded - doi - fuel.offload(),
+                ascent,
+                rcs,
+            }
+        }
+        MassData::AfterDoi {
+            total,
+            descent_loaded,
+            doi_burned,
+            ascent,
+            rcs,
+        } => {
+            let descent = (descent_loaded - doi_burned) * LB;
+            let (ascent, rcs) = (ascent * LB, [rcs * LB / 2.0; 2]);
+            Masses {
+                dry: total * LB - descent - ascent - rcs[0] - rcs[1],
+                descent: descent - fuel.offload(),
+                ascent,
+                rcs,
+            }
+        }
+    }
+}
+
+/// The state at the start of `descent`, [`LEAD`] before PDI: the PDI state coasted backwards.
+pub fn initial_state(descent: &mission::Descent, fuel: FuelMargin) -> State {
+    let (position, velocity) = pdi_state(descent);
     // Coast backwards: reverse the velocity, coast, reverse again.
     let back = coast(
         StateVector {
@@ -262,7 +306,7 @@ pub fn initial_state(fuel: FuelMargin) -> State {
     State {
         position: Vec3::new(back.position[0], back.position[1], back.position[2]),
         velocity: -Vec3::new(back.velocity[0], back.velocity[1], back.velocity[2]),
-        masses: masses(fuel),
+        masses: masses(descent, fuel),
         ..State::default()
     }
 }
@@ -302,10 +346,13 @@ impl Recording {
             FuelMargin::VeryTight => "very-tight",
         };
         let mut text = format!(
-            "{HEADER}\noptions alarms={} boulders={} fuel={fuel} computer={}\nseed {}\nsteps {}\n",
+            "{HEADER}\noptions alarms={} boulders={} fuel={fuel} computer={} mission={} \
+             site_update={}\nseed {}\nsteps {}\n",
             o.alarms,
             o.boulders,
             o.computer.word(),
+            o.mission.word(),
+            o.site_update,
             self.seed,
             self.steps
         );
@@ -324,7 +371,7 @@ impl Recording {
     /// The ground elapsed time it reaches.
     pub fn get(&self) -> SimClock {
         let flown = u32::try_from(self.steps).map_or(Duration::MAX, |n| STEP * n);
-        SimClock::at(START.saturating_add(flown))
+        SimClock::at(self.options.mission.descent().start().saturating_add(flown))
     }
 
     /// Reads a recording written by [`Recording::to_text`], or says in one line why it cannot.
@@ -370,7 +417,20 @@ impl Recording {
             Some((_, "luminary099")) => ComputerChoice::Luminary099,
             Some((_, v)) => return Err(format!("line {n}: computer={v}")),
         };
+        // Absent from flights saved before APS-106: Apollo 11, with the update.
+        let mission = match words.iter().find(|(k, _)| *k == "mission") {
+            None => Mission::Apollo11,
+            Some((_, v)) => {
+                Mission::from_word(v).ok_or_else(|| format!("line {n}: mission={v}"))?
+            }
+        };
+        let site_update = match words.iter().find(|(k, _)| *k == "site_update") {
+            None => true,
+            Some(_) => flag("site_update")?,
+        };
         let options = Options {
+            mission,
+            site_update,
             alarms: flag("alarms")?,
             boulders: flag("boulders")?,
             fuel,
@@ -554,12 +614,23 @@ pub struct Flight {
     trace: Vec<Sample>,
     /// When the vehicle came to rest on the surface.
     rest: Option<SimClock>,
+    /// Whether the ground's landing site update has been uplinked (APS-106).
+    site_updated: bool,
 }
 
 impl Flight {
+    /// The descent of `options.mission` with `options`, ten minutes before PDI, the computer in
+    /// P63.
+    pub fn new(options: Options) -> Self {
+        Self::seeded(options, DEFAULT_SEED)
+    }
+
     /// The Apollo 11 descent with `options`, at GET 102:23:05, the computer in P63.
     pub fn apollo11(options: Options) -> Self {
-        Self::seeded(options, DEFAULT_SEED)
+        Self::new(Options {
+            mission: Mission::Apollo11,
+            ..options
+        })
     }
 
     /// The same flight again, its recorded keys and controls played back at their steps, the
@@ -584,11 +655,12 @@ impl Flight {
 
     /// The descent with `options`, its random numbers drawn from `seed`.
     fn seeded(options: Options, seed: u64) -> Self {
-        let start = initial_state(options.fuel);
+        let descent = options.mission.descent();
+        let start = initial_state(descent, options.fuel);
         let terrain = Terrain::new(seed).boulders(options.boulders);
         let mut sim = Simulation::new(start, Lm::default(), seed)
             .with_terrain(terrain)
-            .starting_at(SimClock::at(START));
+            .starting_at(SimClock::at(descent.start()));
         // The computer trims the engine (APS-46): the model's stand-in trim is off.
         sim.model_mut()
             .inner_mut()
@@ -616,9 +688,9 @@ impl Flight {
                 let mut luminary = Luminary::apollo11(&Descent {
                     position,
                     velocity,
-                    get: START.as_secs_f64(),
+                    get: descent.start().as_secs_f64(),
                     mass: start.masses.total(),
-                    landing: LANDING.as_secs_f64(),
+                    landing: (descent.pdi + descent.landing).as_secs_f64(),
                 });
                 luminary.set_radar_cdu_jitter(options.alarms);
                 Computer::Luminary(Box::new(luminary))
@@ -638,7 +710,7 @@ impl Flight {
             sim,
             computer,
             events: EventLog::new(),
-            capcom: Capcom::new(),
+            capcom: Capcom::new(options.mission),
             options,
             recording: Recording {
                 options,
@@ -650,6 +722,7 @@ impl Flight {
             script: None,
             trace: vec![],
             rest: None,
+            site_updated: false,
         };
         // V37E63E: the crew selects the braking phase program.
         for key in [
@@ -662,6 +735,12 @@ impl Flight {
             Key::Entr,
         ] {
             flight.computer.agc_mut().key(key.input());
+        }
+        // The navigation error (Apollo 12): the computer holds the LM further downrange of its
+        // site than it is, by the distance the update corrects. Guidance flies the LM relative to
+        // the site, so the error is kept as the site, uprange of the target by that distance.
+        if let Some(update) = descent.update {
+            flight.move_site(-update.downrange * FT);
         }
         flight.observe();
         flight.sample();
@@ -822,6 +901,7 @@ impl Flight {
             self.recording.acts.push((n, Act::Crew(crew)));
             self.last_crew = crew;
         }
+        self.uplink_site_update();
         self.sim.step(self.computer.agc_mut());
         self.recording.steps += 1;
         let crew = self.sim.crew_mut();
@@ -836,6 +916,39 @@ impl Flight {
         }
     }
 
+    /// The ground's landing site update, once its time has come (APS-106): the computer's site
+    /// moves downrange and CAPCOM says so. Off with [`Options::site_update`].
+    fn uplink_site_update(&mut self) {
+        let Some(update) = self.options.mission.descent().update else {
+            return;
+        };
+        if self.site_updated || !self.options.site_update || self.get().elapsed() < update.at {
+            return;
+        }
+        self.site_updated = true;
+        self.move_site(update.downrange * FT);
+        let met = self.sim.met();
+        self.events
+            .record(met, EventKind::Capcom(Callout::SiteUpdate));
+    }
+
+    /// Moves the computer's landing site `distance` metres downrange.
+    fn move_site(&mut self, distance: f64) {
+        match &mut self.computer {
+            Computer::Simplified(lgc) => {
+                lgc.uplink_landing_site(distance);
+            }
+            Computer::Luminary(luminary) => {
+                luminary.uplink_landing_site(distance);
+            }
+        }
+    }
+
+    /// Whether the ground's landing site update has been uplinked.
+    pub fn site_updated(&self) -> bool {
+        self.site_updated
+    }
+
     /// Adds the flight now to the trace.
     fn sample(&mut self) {
         let s = self.sim.state();
@@ -845,7 +958,7 @@ impl Flight {
             get: self.get().elapsed().as_secs_f64(),
             altitude: (r - LANDING_SITE_RADIUS) / FT,
             rate: s.velocity.dot(up) / FT,
-            fuel: s.masses.descent / Dps::loaded().descent * 100.0,
+            fuel: s.masses.descent / descent_loaded(self.options.mission.descent()) * 100.0,
         });
     }
 
@@ -902,7 +1015,7 @@ mod tests {
 
     #[test]
     fn the_pdi_point_is_the_mission_report_s() {
-        let (p, v) = pdi_state();
+        let (p, v) = pdi_state(&mission::APOLLO11);
         let s = State {
             position: p,
             velocity: v,
@@ -920,7 +1033,7 @@ mod tests {
 
     #[test]
     fn coasting_the_lead_time_reaches_pdi() {
-        let start = initial_state(FuelMargin::Apollo11);
+        let start = initial_state(&mission::APOLLO11, FuelMargin::Apollo11);
         let mut sim = Simulation::new(start, Lm::default(), DEFAULT_SEED);
         let mut idle = Idle(Default::default());
         let steps = LEAD.as_millis() / 20;
@@ -929,8 +1042,8 @@ mod tests {
         }
         let (h, speed, gamma, range) = conditions(sim.state());
         let (ph, pspeed, pgamma, prange) = conditions(&State {
-            position: pdi_state().0,
-            velocity: pdi_state().1,
+            position: pdi_state(&mission::APOLLO11).0,
+            velocity: pdi_state(&mission::APOLLO11).1,
             ..State::default()
         });
         assert!((h - ph).abs() < 100.0 * FT, "{} ft", (h - ph) / FT);
@@ -948,7 +1061,7 @@ mod tests {
 
     #[test]
     fn the_masses_are_lm_5_s() {
-        let m = masses(FuelMargin::Apollo11);
+        let m = masses(&mission::APOLLO11, FuelMargin::Apollo11);
         let doi = DOCKED_MASS - m.total();
         // About 270 lb for DOI's 76.4 ft/s.
         assert!((doi / LB - 270.0).abs() < 15.0, "{}", doi / LB);
@@ -957,9 +1070,41 @@ mod tests {
         assert_eq!(m.rcs, Rcs::loaded());
         assert!((m.dry / LB - 9_238.5).abs() < 1.0, "{}", m.dry / LB);
         for (fuel, lb) in [(FuelMargin::Tight, 300.0), (FuelMargin::VeryTight, 600.0)] {
-            let less = m.descent - masses(fuel).descent;
+            let less = m.descent - masses(&mission::APOLLO11, fuel).descent;
             assert!((less / LB - lb).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn apollo12_starts_ten_minutes_before_its_pdi() {
+        let options = Options {
+            mission: Mission::Apollo12,
+            ..Options::default()
+        };
+        let flight = Flight::new(options);
+        assert_eq!(flight.get().to_string(), "110:10:38");
+        assert_eq!(flight.options().mission, Mission::Apollo12);
+        assert!(!flight.site_updated());
+        // The state at PDI: table 5-III's altitude, speed and flight-path angle [SRC-32].
+        let d = Mission::Apollo12.descent();
+        let (p, v) = pdi_state(d);
+        let s = State {
+            position: p,
+            velocity: v,
+            ..State::default()
+        };
+        let (altitude, speed, gamma, range) = conditions(&s);
+        assert!((altitude - 8.0 * 1852.0).abs() < 0.01, "{altitude}");
+        assert!((speed - 5_566.0 * FT).abs() < 1e-9);
+        assert!((gamma + 0.02).abs() < 1e-9);
+        assert!((range - arc(d.pdi_point, d.target) * LANDING_SITE_RADIUS).abs() < 1e-6);
+        // LM-6 after DOI [SRC-32 table A-I, §8.13].
+        let m = masses(d, FuelMargin::Apollo11);
+        assert!((m.total() - 33_719.3 * LB).abs() < 1e-6, "{m:?}");
+        assert!((m.descent - 18_176.5 * LB).abs() < 1e-6);
+        assert!((descent_loaded(d) - 18_429.0 * LB).abs() < 1e-9);
+        // The start is the PDI state coasted ten minutes back.
+        assert_eq!(flight.trace()[0].get, d.start().as_secs_f64());
     }
 
     #[test]
@@ -971,7 +1116,7 @@ mod tests {
             f = f.next();
         }
         assert_eq!(f, FuelMargin::Apollo11);
-        assert_eq!(names, ["Apollo 11", "tight", "very tight"]);
+        assert_eq!(names, ["as flown", "tight", "very tight"]);
     }
 
     #[test]
@@ -1289,6 +1434,8 @@ mod tests {
         };
         let recording = Recording {
             options: Options {
+                mission: Mission::Apollo12,
+                site_update: false,
                 alarms: true,
                 boulders: false,
                 fuel: FuelMargin::VeryTight,
@@ -1307,7 +1454,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "apollosim-flight 1\noptions alarms=true boulders=false fuel=very-tight \
-                 computer=luminary099\n"
+                 computer=luminary099 mission=apollo12 site_update=false\n"
             ),
             "{text}"
         );
@@ -1333,6 +1480,13 @@ mod tests {
         // Saved before APS-87, without the computer: the simplified one.
         let old = Recording::from_text(good).unwrap();
         assert_eq!(old.options.computer, ComputerChoice::Simplified);
+        // Saved before APS-106, without the mission: Apollo 11, with the update.
+        assert_eq!(
+            (old.options.mission, old.options.site_update),
+            (Mission::Apollo11, true)
+        );
+        let missions = good.replace("apollo11\n", "apollo11 mission=apollo11 site_update=true\n");
+        assert_eq!(Recording::from_text(&missions), Ok(old.clone()));
         let simplified = good.replace("apollo11\n", "apollo11 computer=simplified\n");
         assert_eq!(Recording::from_text(&simplified), Ok(old));
         let crew = "crew 5 abort=0 abort_stage=0 engine_armed=1 auto_throttle=1 lgc=1 pgncs=1 mode=auto rod=0 clicks=0,0,0 rhc=0,0,0";
@@ -1350,6 +1504,14 @@ mod tests {
             (
                 &good.replace("fuel=apollo11", "fuel=lots"),
                 "line 2: fuel=lots",
+            ),
+            (
+                &good.replace("fuel=apollo11", "fuel=apollo11 mission=apollo13"),
+                "line 2: mission=apollo13",
+            ),
+            (
+                &good.replace("fuel=apollo11", "fuel=apollo11 site_update=maybe"),
+                "line 2: site_update=maybe",
             ),
             (
                 &good.replace("fuel=apollo11", "fuel=apollo11 computer=hal"),

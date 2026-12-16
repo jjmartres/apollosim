@@ -19,13 +19,47 @@
 //! [`crate::scenario`]). Altitudes are above the landing-site sphere; the call-outs read the
 //! radar, above the local ground.
 //!
+//! Apollo 12's profile (APS-106) is drawn the same way from [SRC-32] and [SRC-33]:
+//! - [SRC-32] table 5-III: PDI at 110:20:38, 8.0 n.mi.; table 4-I: P66 at 110:30:50, 368 ft,
+//!   −8.8 ft/s; contact at 110:32:36; §8.13: 1,175 lb of the 18,429 lb load left at cutoff;
+//! - [SRC-33]: the crew's call-outs, from Conrad's "48,000" at 110:21:39 to Bean's "18 feet,
+//!   coming down at 2" at 110:32:29; the fuel percentages Bean read from 110:29:36 (15 %) to
+//!   110:31:31 (9 %). Where a line calls several values, the first is placed at its time.
+//!   The low-level light's 5.6 % (110:31:59.6) is left out: slosh lit it early [SRC-32 §8.8.3].
+//!
 //! The score is a game rule, not a historical one: see [`score`].
 
 use crate::{
-    dps::Dps,
+    mission::{self, Mission},
     moon::LANDING_SITE_RADIUS,
-    scenario::{Flight, FuelMargin, PDI, masses},
+    scenario::{Flight, FuelMargin, descent_loaded, masses},
     touchdown::Outcome,
+};
+
+/// A mission's reference points: altitude (ft), altitude rate (ft/s) and descent propellant
+/// (percent of the load), each by GET (s).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Profile {
+    /// Altitude, ft.
+    pub altitude: &'static [(f64, f64)],
+    /// Altitude rate, ft/s, negative down.
+    pub rate: &'static [(f64, f64)],
+    /// Descent propellant after PDI, percent of the load.
+    pub fuel: &'static [(f64, f64)],
+}
+
+/// Apollo 11's profile.
+pub const APOLLO11: Profile = Profile {
+    altitude: &ALTITUDE,
+    rate: &RATE,
+    fuel: &FUEL,
+};
+
+/// Apollo 12's profile.
+pub const APOLLO12: Profile = Profile {
+    altitude: &ALTITUDE_12,
+    rate: &RATE_12,
+    fuel: &FUEL_12,
 };
 
 /// One foot, m.
@@ -108,12 +142,69 @@ pub const FUEL: [(f64, f64); 4] = [
     (get(102, 45, 40), 770.0 / 18_184.0 * 100.0),
 ];
 
-/// Apollo 11's descent propellant, percent of the load: at PDI (this simulation's initial load),
-/// then [`FUEL`].
-pub fn fuel_profile() -> Vec<(f64, f64)> {
-    let pdi = masses(FuelMargin::Apollo11).descent / Dps::loaded().descent * 100.0;
-    let mut points = vec![(PDI.as_secs_f64(), pdi)];
-    points.extend(FUEL);
+/// Apollo 12's altitude, ft, by GET (s) [SRC-32, SRC-33].
+pub const ALTITUDE_12: [(f64, f64); 25] = [
+    (get(110, 20, 38), 8.0 * 1852.0 / FT),
+    (get(110, 21, 39), 48_000.0),
+    (get(110, 23, 10), 44_700.0),
+    (get(110, 25, 22), 35_000.0),
+    (get(110, 27, 57), 19_000.0),
+    (get(110, 28, 43), 12_000.0),
+    (get(110, 28, 55), 10_000.0),
+    (get(110, 29, 10), 7_000.0),
+    (get(110, 29, 36), 3_500.0),
+    (get(110, 29, 55), 2_000.0),
+    (get(110, 29, 58), 1_800.0),
+    (get(110, 30, 8), 1_200.0),
+    (get(110, 30, 38), 530.0),
+    (get(110, 30, 48), 400.0),
+    (get(110, 30, 50), 368.0),
+    (get(110, 30, 56), 330.0),
+    (get(110, 30, 58), 300.0),
+    (get(110, 31, 6), 257.0),
+    (get(110, 31, 23), 200.0),
+    (get(110, 31, 31), 190.0),
+    (get(110, 32, 4), 50.0),
+    (get(110, 32, 7), 46.0),
+    (get(110, 32, 10), 42.0),
+    (get(110, 32, 29), 18.0),
+    (get(110, 32, 36), 0.0),
+];
+
+/// Apollo 12's altitude rate, ft/s, negative down, by GET (s) [SRC-32, SRC-33].
+pub const RATE_12: [(f64, f64); 12] = [
+    (get(110, 21, 39), -20.0),
+    (get(110, 23, 10), -53.0),
+    (get(110, 28, 9), -135.0),
+    (get(110, 29, 36), -99.0),
+    (get(110, 30, 8), -30.0),
+    (get(110, 30, 50), -8.8),
+    (get(110, 30, 56), -4.0),
+    (get(110, 30, 58), -5.0),
+    (get(110, 31, 6), -5.0),
+    (get(110, 31, 23), -3.0),
+    (get(110, 32, 10), -3.0),
+    (get(110, 32, 29), -2.0),
+];
+
+/// Apollo 12's descent propellant, percent of the load, by GET (s): Bean's readings, then
+/// 1,175 lb of 18,429 lb at cutoff [SRC-33; SRC-32 §8.13].
+pub const FUEL_12: [(f64, f64); 6] = [
+    (get(110, 29, 36), 15.0),
+    (get(110, 30, 8), 14.0),
+    (get(110, 30, 58), 11.0),
+    (get(110, 31, 6), 10.0),
+    (get(110, 31, 31), 9.0),
+    (get(110, 32, 36), 1_175.0 / 18_429.0 * 100.0),
+];
+
+/// `mission`'s descent propellant, percent of the load: at PDI (this simulation's initial load),
+/// then its profile's points.
+pub fn fuel_profile(mission: Mission) -> Vec<(f64, f64)> {
+    let d: &mission::Descent = mission.descent();
+    let pdi = masses(d, FuelMargin::Apollo11).descent / descent_loaded(d) * 100.0;
+    let mut points = vec![(d.pdi.as_secs_f64(), pdi)];
+    points.extend(d.profile.fuel);
     points
 }
 
@@ -122,9 +213,11 @@ pub fn fuel_profile() -> Vec<(f64, f64)> {
 pub struct Debrief {
     /// How it ended; `None` while in flight.
     pub outcome: Option<Outcome>,
+    /// The target's name: "target", or "Surveyor III" for Apollo 12.
+    pub target: &'static str,
     /// Distance from the target over the surface, m.
     pub distance: f64,
-    /// Descent propellant left, percent of Apollo 11's load.
+    /// Descent propellant left, percent of the mission's load.
     pub fuel: f64,
     /// Vertical speed at touchdown, ft/s down; `None` before.
     pub speed: Option<f64>,
@@ -139,11 +232,13 @@ impl Debrief {
         let up = s.position * (1.0 / s.position.norm());
         let target = up - crate::math::Vec3::new(1.0, 0.0, 0.0);
         let distance = target.norm() * LANDING_SITE_RADIUS;
-        let fuel = s.masses.descent / Dps::loaded().descent * 100.0;
+        let descent = flight.options().mission.descent();
+        let fuel = s.masses.descent / descent_loaded(descent) * 100.0;
         let assessment = flight.sim.touchdown().assessment();
         let outcome = assessment.map(|a| a.outcome);
         let speed = assessment.map(|a| a.vertical / FT);
         Debrief {
+            target: descent.target_name,
             outcome,
             distance,
             fuel,
@@ -181,14 +276,22 @@ mod tests {
 
     #[test]
     fn the_profile_is_in_time_order_and_falls() {
-        for series in [&ALTITUDE[..], &RATE[..], &FUEL[..], &fuel_profile()] {
-            assert!(series.windows(2).all(|w| w[0].0 < w[1].0), "{series:?}");
+        for m in Mission::ALL {
+            let p = m.descent().profile;
+            for series in [p.altitude, p.rate, p.fuel, &fuel_profile(m)] {
+                assert!(series.windows(2).all(|w| w[0].0 < w[1].0), "{series:?}");
+            }
+            assert!(p.altitude.windows(2).all(|w| w[0].1 > w[1].1));
+            assert!(p.rate.iter().all(|&(_, r)| r < 0.0));
+            assert_eq!(p.altitude[0].0, m.descent().pdi.as_secs_f64());
         }
-        assert!(ALTITUDE.windows(2).all(|w| w[0].1 > w[1].1));
-        assert_eq!(ALTITUDE[0], (PDI.as_secs_f64(), 49_376.0));
+        assert_eq!(ALTITUDE[0].1, 49_376.0);
         assert_eq!(ALTITUDE[29].0, get(102, 45, 40));
-        assert!(RATE.iter().all(|&(_, r)| r < 0.0));
-        let fuel = fuel_profile();
+        assert_eq!(ALTITUDE_12[24].0, get(110, 32, 36));
+        let fuel12 = fuel_profile(Mission::Apollo12);
+        assert!((fuel12[0].1 - 98.6).abs() < 0.1, "{fuel12:?}");
+        assert!((fuel12[6].1 - 6.38).abs() < 0.01);
+        let fuel = fuel_profile(Mission::Apollo11);
         assert!((fuel[0].1 - 98.5).abs() < 0.5, "{fuel:?}");
         assert!((fuel[4].1 - 4.23).abs() < 0.01);
     }

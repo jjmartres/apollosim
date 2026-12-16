@@ -87,6 +87,33 @@ fn a_still_moon_once_the_landing_site_is_set() {
 }
 
 #[test]
+fn the_ground_moves_the_landing_site_downrange() {
+    let mut luminary = Luminary::apollo11(&descent());
+    let radius = 1_735_016.7 / LAND_SCALE;
+    let arc = |l: &Luminary| {
+        let site = l.landing_site();
+        (site[2].atan2(site[0]) * radius * LAND_SCALE, site[1])
+    };
+    // Before GUIDINIT the shift waits for LAND to be set.
+    assert!(!luminary.uplink_landing_site(1_000.0));
+    luminary.write(MODREG, 63);
+    luminary.write_dp(LAND, radius);
+    luminary.write_dp(LAND + 2, 0.0);
+    luminary.write_dp(LAND + 4, 0.0);
+    luminary.write(WM, 1);
+    luminary.adapt_to_a_still_moon();
+    let (along, across) = arc(&luminary);
+    assert!((along - 1_000.0).abs() < 0.5 && across == 0.0, "{along}");
+    // Once set, it moves at once, keeping its radius.
+    assert!(luminary.uplink_landing_site(280.0));
+    let (along, _) = arc(&luminary);
+    assert!((along - 1_280.0).abs() < 0.5, "{along}");
+    let site = luminary.landing_site();
+    let r = site.iter().map(|x| x * x).sum::<f64>().sqrt();
+    assert!((r - radius * LAND_SCALE).abs() < 1.0, "{r}");
+}
+
+#[test]
 fn a_reference_and_the_jitter_switch() {
     let mut luminary = Luminary::apollo11(&descent());
     assert!(!luminary.reference().verbs.is_empty());

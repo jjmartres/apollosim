@@ -191,6 +191,55 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: planned timeline and checklists around DOI, PDI and landing.
 - **Epics**: APS-70, APS-100.
 
+#### SRC-32 · Apollo 12 Mission Report (MSC-01855)
+
+- **What**: NASA Manned Spacecraft Center post-flight report (March 1970). It includes:
+  - the trajectory parameters at PDI and landing (table 5-III);
+  - the descent's event times (table 4-I);
+  - the mass properties (table A-I) and the propellant loads (section 8.13);
+  - the landing-site update and the pinpoint landing (sections 4.2–4.3).
+- **Author**: NASA MSC.
+- **Links**: PDS copy
+  <https://pds-geosciences.wustl.edu/lunar/urn-nasa-pds-apollodoc/document_a12/mission/a12_mission_report.pdf>;
+  NTRS record 19760072997.
+- **Rights**: public use permitted (U.S. government work).
+- **Usage**: the Apollo 12 descent (APS-106). It covers:
+  - PDI at 110:20:38, 8.0 n.mi., 5,566 ft/s and −0.02°, at 6.76° S 7.82° W (table 5-III; the
+    latitude's second digit is hard to read in the scan);
+  - the 4,200 ft downrange correction, inserted about 1.5 min after PDI (§4.2.1; table 4-I:
+    Noun 69 entered at 110:22:27);
+  - the DOI cutoff mass, 33,719.3 lb, and DOI from 33,971.8 lb (table A-I);
+  - the propellant loads: descent 18,429 lb, 1,175 lb left at cutoff; ascent 5,236 lb; RCS
+    634 lb (§8.13);
+  - the event times: P64 at 110:29:11, P66 at 110:30:50 at 368 ft and −8.8 ft/s, the low-level
+    light at 110:31:59.6, contact at 110:32:36; and the landing 535 ft from Surveyor III.
+- **Epics**: APS-100.
+
+#### SRC-33 · Apollo Lunar Surface Journal — Apollo 12, "The Pinpoint Landing"
+
+- **What**: corrected air-to-ground transcript of Apollo 12's descent, with commentary.
+- **Author**: Eric M. Jones (editor) and contributors; NASA transcripts.
+- **Link**: <https://apollojournals.org/alsj/a12/a12.landing.html>.
+- **Rights**: as SRC-06.
+- **Usage**:
+  - CAPCOM's words and times (Carr): "Noun 69 plus 04200" at 110:21:57, the burn-time calls
+    at 110:22:34, 110:23:53, 110:24:39, 110:26:41 and 110:28:38, "Copy P64" at 110:29:17,
+    "Go for landing" at 110:29:45, "Low level" at 110:32:09, "30 seconds" at 110:32:28,
+    "Copy Contact" at 110:32:36 and "stay for T1" at 110:34:44;
+  - the crew's altitude call-outs, for the debrief profile.
+- **Epics**: APS-100.
+
+#### SRC-34 · LROC coordinates of lunar anthropogenic features
+
+- **What**: positions of the Apollo hardware on the Moon measured on Lunar Reconnaissance Orbiter
+  Camera images (28 July 2016, Mean Earth/polar axis frame).
+- **Author**: LROC team, Arizona State University.
+- **Link**: <https://www.lroc.asu.edu/data/support/downloads/2016_LROC_Coordinates_of_Human_Features.pdf>.
+- **Rights**: public NASA mission data.
+- **Usage**: the Apollo 12 target, Surveyor 3, at 3.0162° S, 336.5820° E; Apollo 12's LM at
+  3.0128° S, 336.5781° E.
+- **Epics**: APS-100.
+
 ### Lunar Module hardware
 
 #### SRC-10 · Apollo Operations Handbook, Lunar Module, Volume I: Subsystems Data (September 1969)
@@ -432,7 +481,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
-| APS-100 Further mission phases | SRC-02, SRC-07, SRC-09 | Later phases need their own sources (CSM handbooks, Colossus GSOP). |
+| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Later phases need their own sources (CSM handbooks, Colossus GSOP). |
 
 ## Gaps
 

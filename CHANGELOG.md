@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Apollo 12 (APS-106): `m` on the mission select screen chooses Apollo 12's powered descent to
+  Surveyor III. It starts at GET 110:10:38 from the Apollo 12 mission report's PDI state and
+  LM-6's masses; the computer's navigation is 4,200 ft off downrange until the ground uplinks the
+  landing site update at 110:22:27 (`u` turns it off: the landing then falls about 1.3 km short).
+  Both computers land within 200 m of the Surveyor. CAPCOM speaks Pete Conrad's descent as Gerry
+  Carr called it; the debrief charts the flight against Apollo 12 and gives the distance to
+  Surveyor III. Saved flights record the mission; older saves load as Apollo 11.
+
+### Changed
+
+- The fuel margin "Apollo 11" is now named "as flown", the load of the mission chosen.
+- With six options, the briefing on the mission select screen lists them in two columns when a
+  short terminal leaves too few rows.
+
 ## [0.1.0] - 2026-12-16
 
 ### Fixed

@@ -38,7 +38,7 @@
 use std::time::Duration;
 
 use super::navigation::{Matrix, StateVector, coast, lunar_gravity};
-use crate::trig::{asin, atan2};
+use crate::trig::{asin, atan2, cos, sin};
 
 /// One degree, rad.
 const DEG: f64 = std::f64::consts::PI / 180.0;
@@ -416,6 +416,19 @@ impl Landing {
         }
     }
 
+    /// Moves the site `distance` metres downrange over its sphere: a rotation about the
+    /// stable member's Y axis, from X towards Z (downrange). The ground's landing site update
+    /// (APS-106): Apollo 12's Noun 69 correction, uplinked here, as Luminary099 has no Noun 69.
+    pub fn shift_downrange(&mut self, distance: f64) {
+        let radius = norm(self.site);
+        if radius == 0.0 {
+            return;
+        }
+        let (s, c) = (sin(distance / radius), cos(distance / radius));
+        let [x, y, z] = self.site;
+        self.site = [x * c - z * s, y, x * s + z * c];
+    }
+
     /// Moves the site by the azimuth `az` and elevation `el` increments (rad) seen from the LM at
     /// `position` with its Y axis along `ynb` (REDESIG): the line of sight
     /// d = UNIT(LAND − R) + AZ·YNB − EL·(UNIT(LAND − R) × YNB), kept DEPRCRIT below the horizontal,
@@ -618,6 +631,19 @@ pub(crate) mod tests {
             velocity: back.velocity.map(|v| -v),
             epoch: Duration::ZERO,
         }
+    }
+
+    #[test]
+    fn the_site_moves_downrange_over_its_sphere() {
+        let mut landing = Landing::default();
+        landing.shift_downrange(4_200.0 * FT);
+        let radius = norm(LANDING_SITE);
+        assert!((norm(landing.site) - radius).abs() < 1e-6);
+        let arc = landing.site[2].atan2(landing.site[0]) * radius;
+        assert!((arc - 4_200.0 * FT).abs() < 1e-6, "{arc}");
+        assert_eq!(landing.site[1], 0.0);
+        landing.shift_downrange(-4_200.0 * FT);
+        assert!((landing.site[0] - radius).abs() < 1e-6 && landing.site[2].abs() < 1e-6);
     }
 
     #[test]
