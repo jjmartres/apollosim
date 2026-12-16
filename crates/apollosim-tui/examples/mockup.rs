@@ -16,12 +16,17 @@
 use std::{fs, io, path::Path};
 
 use apollosim_agc::dsky::{Digit, Display, Light, Pair, Register, Sign};
+use apollosim_sim::{
+    debrief::{ALTITUDE, Debrief, RATE, fuel_profile, score},
+    scenario::Sample,
+    touchdown::Outcome,
+};
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     theme::{Flavor, Theme, mix},
     tone::Tone,
     widgets::{
-        Dsky, Entry, Gauge, HalfBlocks, Panel, Pill, Tape, Timeline,
+        DebriefView, Dsky, Entry, Gauge, HalfBlocks, Panel, Pill, Tape, Timeline,
         canvas::{bitmap, overlay},
     },
 };
@@ -59,6 +64,10 @@ const SCENES: &[Scene] = &[
     Scene {
         name: "mission-select",
         draw: draw_mission_select,
+    },
+    Scene {
+        name: "debrief",
+        draw: draw_debrief,
     },
 ];
 
@@ -1128,4 +1137,93 @@ fn buffer_to_html(buf: &Buffer, t: &Theme) -> String {
 <pre>{body}</pre></div></body></html>
 "#
     )
+}
+
+// ---------------------------------------------------------------------------
+// Debrief
+// ---------------------------------------------------------------------------
+
+/// `points` linearly interpolated at `x`, held flat outside them.
+fn interpolate(points: &[(f64, f64)], x: f64) -> f64 {
+    let first = points[0];
+    let last = points[points.len() - 1];
+    if x <= first.0 {
+        return first.1;
+    }
+    if x >= last.0 {
+        return last.1;
+    }
+    let i = points.iter().position(|p| p.0 > x).unwrap_or(1);
+    let (a, b) = (points[i - 1], points[i]);
+    a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0)
+}
+
+fn draw_debrief(frame: &mut Frame, t: &Theme) {
+    let area = frame.area();
+    let buf = frame.buffer_mut();
+    buf.set_style(area, Style::new().bg(t.crust).fg(t.text));
+    let [header, main, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    header_bar(
+        buf,
+        t,
+        header,
+        &["Apollo 11", "Powered descent", "Debrief"],
+        "LANDED",
+        "102:45:52",
+    );
+    footer_bar(
+        buf,
+        t,
+        footer,
+        &[
+            ("r", "replay"),
+            ("esc", "flight"),
+            ("t", "theme"),
+            ("?", "help"),
+            ("q", "quit"),
+        ],
+    );
+    // A flight a little higher and later than Apollo 11, from ten minutes before PDI.
+    let pdi = ALTITUDE[0].0;
+    let fuel = fuel_profile();
+    let trace: Vec<Sample> = (0..=1_380)
+        .map(|i| {
+            let get = pdi - 600.0 + f64::from(i);
+            let late = get - 6.0;
+            let altitude = if get < pdi {
+                50_400.0 - (get - pdi + 600.0) * 1.7
+            } else {
+                interpolate(&ALTITUDE, late) * 1.04
+            };
+            // Building up to the call-outs' 100 ft/s at 102:41:51, then following them.
+            let rate = if late < RATE[0].0 {
+                RATE[0].1 * ((late - pdi) / (RATE[0].0 - pdi)).clamp(0.0, 1.0)
+            } else {
+                interpolate(&RATE, late) * 1.04
+            };
+            Sample {
+                get,
+                altitude,
+                rate,
+                fuel: if get < pdi {
+                    fuel[0].1
+                } else {
+                    interpolate(&fuel, late)
+                },
+            }
+        })
+        .collect();
+    let debrief = Debrief {
+        outcome: Some(Outcome::Nominal),
+        distance: 214.0,
+        fuel: 3.6,
+        speed: Some(1.9),
+        score: Some(score(Outcome::Nominal, 214.0, 3.6, 1.9)),
+    };
+    DebriefView::new(t, &trace, debrief, &fuel).render(main.inner(Margin::new(1, 0)), buf);
 }

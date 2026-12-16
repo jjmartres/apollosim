@@ -14,6 +14,7 @@ use apollosim_agc::{
     reference::Reference,
 };
 use apollosim_sim::{
+    debrief::{Debrief, fuel_profile},
     dps::RATED_THRUST,
     math::Vec3,
     mission::{FIRST, PHASES},
@@ -29,9 +30,9 @@ use apollosim_tui::{
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
     widgets::{
-        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, Dsky, Entry, Fdai,
-        FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect, Panel, Pill, Pixels,
-        PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
+        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, DebriefView, Dsky, Entry,
+        Fdai, FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect, Panel, Pill,
+        Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
         ReferencePanel, TapeMeter, TapeReading, Timeline, blink_on, key_at, log_lines,
     },
 };
@@ -135,13 +136,16 @@ where
         for _ in 0..app.time.advance(t.saturating_sub(last)) {
             // A flight steps its world and its own computer; the cockpit opened directly and the
             // sandbox step `agc`. Nothing flies on the mission select screen.
+            // The debrief holds the flight still.
             match (&mut app.flight, app.screen) {
                 (_, Screen::Missions) => continue,
+                (Some(_), _) if app.debrief => continue,
                 (Some(flight), _) => flight.step(),
                 (None, _) => app.sim.step(agc),
             }
             app.steps += 1;
         }
+        app.watch();
         last = t;
         app.elapsed = t;
         match &app.flight {
@@ -216,6 +220,10 @@ struct App {
     switches: Switches,
     /// Simulation steps taken.
     steps: u64,
+    /// Whether the debrief of the flight is open (APS-73).
+    debrief: bool,
+    /// Whether the debrief has opened by itself for this flight.
+    debriefed: bool,
     /// The pixels of the half-block instruments, reused from frame to frame.
     pixels: RefCell<Pixels>,
     /// The mission select art as last painted: it costs more than a frame.
@@ -256,6 +264,9 @@ struct Search {
     offset: usize,
 }
 
+/// How long the LM rests on the surface before the debrief opens by itself.
+const DEBRIEF_AFTER: Duration = Duration::from_secs(10);
+
 /// How long a DSKY key shows pressed.
 const PRESSED: Duration = Duration::from_millis(150);
 
@@ -280,6 +291,9 @@ impl App {
     fn key(&mut self, code: KeyCode) -> Flow {
         if self.screen == Screen::Missions {
             return self.select_key(code);
+        }
+        if self.debrief && self.flight.is_some() {
+            return self.debrief_key(code);
         }
         if !self.help && self.search.is_some() {
             self.search_key(code);
@@ -307,6 +321,8 @@ impl App {
             Some(Action::View) => {}
             Some(Action::Dsky(key)) => return self.press(key),
             Some(Action::Crew(control)) => self.control(control),
+            Some(Action::Debrief) if self.flight.is_some() => self.debrief = true,
+            Some(Action::Debrief) => {}
             Some(Action::DskyDigit) | None => {}
         }
         Flow::Continue
@@ -364,6 +380,43 @@ impl App {
         }
     }
 
+    /// Opens the debrief by itself once the LM has rested 10 s on the surface, once a flight.
+    fn watch(&mut self) {
+        if let Some(flight) = &self.flight
+            && !self.debriefed
+            && flight.at_rest().is_some_and(|rest| rest >= DEBRIEF_AFTER)
+        {
+            self.debrief = true;
+            self.debriefed = true;
+        }
+    }
+
+    /// A key on the debrief: `r` replays the flight, Esc goes back to it; theme, help and quit
+    /// work besides.
+    fn debrief_key(&mut self, code: KeyCode) -> Flow {
+        match code {
+            KeyCode::Char('r') if !self.help => {
+                if let Some(flight) = &self.flight {
+                    self.flight = Some(Box::new(Flight::replaying(flight.recording())));
+                    self.debrief = false;
+                    self.debriefed = false;
+                }
+            }
+            KeyCode::Esc if !self.help => self.debrief = false,
+            _ => match keys::action(code, self.view) {
+                Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
+                Some(Action::Quit) => return Flow::Quit,
+                Some(Action::Help) => self.help = !self.help,
+                Some(Action::Theme) => {
+                    self.look.flavor = self.look.flavor.next();
+                    return Flow::Themed;
+                }
+                _ => {}
+            },
+        }
+        Flow::Continue
+    }
+
     /// A key on the mission select screen: arrows choose, Enter launches a phase that can be
     /// flown; only theme, help and quit work besides, so that no key reaches the computer.
     fn select_key(&mut self, code: KeyCode) -> Flow {
@@ -380,6 +433,8 @@ impl App {
                     let mut flight = Flight::apollo11(self.options);
                     flight.crew_mut().mode_select_pgncs = self.switches.mode == ModeSelect::Pgncs;
                     self.flight = Some(Box::new(flight));
+                    self.debrief = false;
+                    self.debriefed = false;
                     self.screen = Screen::Cockpit;
                     self.view = View::default();
                 }
@@ -474,7 +529,10 @@ fn draw(frame: &mut Frame, app: &App) {
     match app.screen {
         Screen::Missions => missions(buf, &t, area, app),
         Screen::Dsky => sandbox(buf, &t, area, app),
-        Screen::Cockpit => cockpit(buf, &t, area, app),
+        Screen::Cockpit => match &app.flight {
+            Some(flight) if app.debrief => debrief(buf, &t, area, app, flight),
+            _ => cockpit(buf, &t, area, app),
+        },
     }
     if let Some(search) = &app.search {
         ReferencePanel::new(&t, &app.tables)
@@ -543,6 +601,49 @@ fn missions(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
         keys::footer(true, app.view)
     } else {
         keys::SELECT_FOOTER.to_vec()
+    };
+    KeyHints::new(t, &hints).render(footer, buf);
+}
+
+/// The debrief of `flight`: header, charts and summary, and its keys; the too-small message
+/// below the cockpit's minimum.
+fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) {
+    if Mode::of(area.as_size()) == Mode::TooSmall {
+        TooSmall::new(t).render(area, buf);
+        return;
+    }
+    let [header, main, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let name = Pill::new(t, "APOLLOSIM")
+        .fg(t.crust)
+        .bg(t.mauve)
+        .outside(t.crust);
+    let x = header.x + 1;
+    let width = name.width();
+    name.render(Rect { x, ..header }.intersection(header), buf);
+    let stage = format!(
+        "Apollo 11 · powered descent · debrief · GET {}",
+        flight.get()
+    );
+    put(
+        buf,
+        header,
+        x + width + 1,
+        &stage,
+        Style::new().fg(t.subtext1),
+    );
+    let fuel = fuel_profile();
+    DebriefView::new(t, flight.trace(), Debrief::of(flight), &fuel)
+        .replay(flight.is_replay())
+        .render(main, buf);
+    let hints = if app.help {
+        keys::footer(true, app.view)
+    } else {
+        keys::DEBRIEF_FOOTER.to_vec()
     };
     KeyHints::new(t, &hints).render(footer, buf);
 }
@@ -728,7 +829,11 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     name.render(Rect { x, ..area }.intersection(area), buf);
     x += width + 1;
     let mut stage = match &app.flight {
-        Some(flight) => format!("Apollo 11 · powered descent · P{:02}", flight.lgc.program),
+        Some(flight) => format!(
+            "Apollo 11 · powered descent · P{:02}{}",
+            flight.lgc.program,
+            if flight.is_replay() { " · REPLAY" } else { "" }
+        ),
         None => format!("pre-flight · v{}", env!("CARGO_PKG_VERSION")),
     };
     if c.mode == Mode::Compact {
@@ -1376,7 +1481,11 @@ mod tests {
             ],
         );
         assert!(find(&terminal, "● CDR window").is_some());
-        assert!(find(&terminal, "◆ DSKY · LGC").is_some());
+        assert!(
+            find(&terminal, "◆ DSKY · LGC").is_some(),
+            "{}",
+            screen(&terminal)
+        );
     }
 
     #[test]
@@ -1396,7 +1505,11 @@ mod tests {
         );
         let content = screen(&terminal);
         assert!(content.contains("DSKY · LGC") && !content.contains("MISSION CLOCK"));
-        assert!(find(&terminal, "◆ DSKY · LGC").is_some());
+        assert!(
+            find(&terminal, "◆ DSKY · LGC").is_some(),
+            "{}",
+            screen(&terminal)
+        );
     }
 
     #[test]
@@ -1511,10 +1624,11 @@ mod tests {
         ] {
             script.push((secs(t), press(code)));
         }
-        let (terminal, stats, saved) = run_look(Look::default(), script);
+        // Tall enough for the DSKY's title to show above the help.
+        let (terminal, stats, saved) = run_sized(Look::default(), (160, 52), script);
         let content = screen(&terminal);
         assert!(content.contains("◆ Help") && content.contains("PAUSED"));
-        assert!(find(&terminal, "◆ DSKY · LGC").is_some());
+        assert!(find(&terminal, "◆ DSKY · LGC").is_some(), "{content}");
         assert_eq!(saved, [Flavor::Mocha.next()]);
         assert!(stats.unwrap().steps <= 11);
     }
@@ -1546,7 +1660,7 @@ mod tests {
     fn every_binding_does_something() {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
-                let mut app = if binding.context == "Crew" {
+                let mut app = if binding.context == "Crew" || binding.action == Action::Debrief {
                     App::flying(Options::default())
                 } else {
                     App::cockpit()
@@ -2302,6 +2416,109 @@ mod tests {
         app.type_key(KeyCode::Char('a'));
         app.type_key(KeyCode::Char('o'));
         assert_eq!(app.switches.monitor, QuantityMonitor::Des2);
+    }
+
+    /// Steps the flight of `app` answering PRO until `done`.
+    fn fly_until(app: &mut App, done: impl Fn(&Flight) -> bool) {
+        let flight = app.flight.as_mut().unwrap();
+        while !done(flight) {
+            flight.step();
+            let d = *flight.lgc.display();
+            if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
+                flight.key(Key::Pro.input());
+            }
+        }
+    }
+
+    #[test]
+    fn d_opens_the_debrief_which_holds_the_flight_and_esc_returns() {
+        let (terminal, stats, ..) = on_missions(
+            (160, 48),
+            vec![
+                (secs(1.0), press(KeyCode::Enter)),
+                (secs(2.0), press(KeyCode::Char('d'))),
+                (secs(12.0), press(KeyCode::Char('q'))),
+            ],
+        );
+        let content = screen(&terminal);
+        for part in [
+            "DEBRIEF",
+            "ALTITUDE · ft",
+            "In flight",
+            "r replay",
+            "esc flight",
+        ] {
+            assert!(content.contains(part), "{part}");
+        }
+        assert!(stats.unwrap().steps <= 51, "held while the debrief is open");
+        let mut app = App::flying(Options::default());
+        app.type_key(KeyCode::Char('d'));
+        assert!(app.debrief);
+        app.type_key(KeyCode::Char('?'));
+        app.type_key(KeyCode::Esc);
+        assert!(app.debrief && !app.help, "Esc closes the help first");
+        app.type_key(KeyCode::Char('x'));
+        assert_eq!(
+            app.switches.pointer,
+            PointerScale::default(),
+            "no crew key here"
+        );
+        assert_eq!(app.type_key(KeyCode::Char('t')), Flow::Themed);
+        app.type_key(KeyCode::Esc);
+        assert!(!app.debrief && app.flight.is_some());
+        assert_eq!(app.type_key(KeyCode::Char('d')), Flow::Continue);
+        assert_eq!(app.type_key(KeyCode::Char('q')), Flow::Quit);
+        // Without a flight, d does nothing.
+        let mut app = App::cockpit();
+        app.type_key(KeyCode::Char('d'));
+        assert!(!app.debrief);
+    }
+
+    #[test]
+    fn the_debrief_opens_after_landing_and_r_replays() {
+        let mut app = App::flying(Options::default());
+        fly_until(&mut app, |f| f.at_rest().is_some());
+        app.watch();
+        assert!(!app.debrief, "not before 10 s at rest");
+        fly_until(&mut app, |f| f.at_rest().unwrap() >= DEBRIEF_AFTER);
+        app.watch();
+        assert!(app.debrief);
+        let terminal = drawn(&app, (160, 48));
+        let content = screen(&terminal);
+        assert!(content.contains("Nominal landing"), "{content}");
+        assert!(content.contains("/ 100"));
+        // Once: closed, it stays closed.
+        app.type_key(KeyCode::Esc);
+        app.watch();
+        assert!(!app.debrief);
+        app.type_key(KeyCode::Char('d'));
+        let steps = app.flight().recording().steps;
+        app.type_key(KeyCode::Char('r'));
+        assert!(!app.debrief && app.flight().is_replay());
+        assert_eq!(app.flight().get().to_string(), "102:23:05");
+        let content = screen(&drawn(&app, (160, 48)));
+        assert!(
+            content.contains("powered descent · P63 · REPLAY"),
+            "{content}"
+        );
+        // The replay flies the same flight.
+        let flight = app.flight.as_mut().unwrap();
+        for _ in 0..steps {
+            flight.step();
+        }
+        assert!(flight.at_rest().is_some());
+        let content = screen(&drawn(
+            &App {
+                debrief: true,
+                ..app
+            },
+            (160, 48),
+        ));
+        assert!(content.contains("DEBRIEF · REPLAY"));
+        // Too small.
+        let mut app = App::flying(Options::default());
+        app.debrief = true;
+        assert!(screen(&drawn(&app, (80, 20))).contains("Terminal too small"));
     }
 
     #[test]

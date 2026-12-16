@@ -197,7 +197,46 @@ pub fn initial_state(fuel: FuelMargin) -> State {
     }
 }
 
-/// One run of the descent: the world, the computer, the event log and CAPCOM.
+/// What the crew did at one step (APS-73).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    /// A DSKY key, before the step.
+    Key(Input),
+    /// The crew's controls as set for the step.
+    Crew(Crew),
+}
+
+/// A flight's inputs: enough to fly it again exactly (APS-73).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recording {
+    /// The options it was built with.
+    pub options: Options,
+    /// The seed of its terrain, radar noise and other random numbers.
+    pub seed: u64,
+    /// Steps flown.
+    pub steps: u64,
+    /// The keys and the control changes, with the number of steps flown before them, in order.
+    pub acts: Vec<(u64, Act)>,
+}
+
+/// The flight every second, for the debrief (APS-73).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    /// Ground elapsed time, s.
+    pub get: f64,
+    /// Altitude above the landing-site sphere, ft.
+    pub altitude: f64,
+    /// Altitude rate, ft/s, positive up.
+    pub rate: f64,
+    /// Descent propellant, percent of Apollo 11's load.
+    pub fuel: f64,
+}
+
+/// Steps between two [`Sample`]s: one second.
+const SAMPLE_EVERY: u64 = 50;
+
+/// One run of the descent: the world, the computer, the event log and CAPCOM; what the crew did
+/// and a trace, to replay and debrief it.
 #[derive(Clone, Debug)]
 pub struct Flight {
     /// The simulated world; its clock reads the ground elapsed time.
@@ -208,14 +247,38 @@ pub struct Flight {
     pub events: EventLog,
     capcom: Capcom,
     options: Options,
+    /// What the crew did so far.
+    recording: Recording,
+    /// The controls as last recorded.
+    last_crew: Crew,
+    /// While replaying: the recording played back, the next act and the controls it sets.
+    script: Option<(Recording, usize, Crew)>,
+    /// The flight every second.
+    trace: Vec<Sample>,
+    /// When the vehicle came to rest on the surface.
+    rest: Option<SimClock>,
 }
 
 impl Flight {
     /// The Apollo 11 descent with `options`, at GET 102:23:05, the computer in P63.
     pub fn apollo11(options: Options) -> Self {
+        Self::seeded(options, DEFAULT_SEED)
+    }
+
+    /// The same flight again, its recorded keys and controls played back at their steps, the
+    /// player's own ignored; after the recording's end it flies on without input.
+    pub fn replaying(recording: &Recording) -> Self {
+        let mut flight = Self::seeded(recording.options, recording.seed);
+        let crew = flight.last_crew;
+        flight.script = Some((recording.clone(), 0, crew));
+        flight
+    }
+
+    /// The descent with `options`, its random numbers drawn from `seed`.
+    fn seeded(options: Options, seed: u64) -> Self {
         let start = initial_state(options.fuel);
-        let terrain = Terrain::new(DEFAULT_SEED).boulders(options.boulders);
-        let mut sim = Simulation::new(start, Lm::default(), DEFAULT_SEED)
+        let terrain = Terrain::new(seed).boulders(options.boulders);
+        let mut sim = Simulation::new(start, Lm::default(), seed)
             .with_terrain(terrain)
             .starting_at(SimClock::at(START));
         // The computer trims the engine (APS-46): the model's stand-in trim is off.
@@ -244,12 +307,23 @@ impl Flight {
             mode_control: ModeControl::Auto,
             ..Crew::default()
         };
+        let crew = *sim.crew();
         let mut flight = Flight {
             sim,
             lgc,
             events: EventLog::new(),
             capcom: Capcom::new(),
             options,
+            recording: Recording {
+                options,
+                seed,
+                steps: 0,
+                acts: vec![],
+            },
+            last_crew: crew,
+            script: None,
+            trace: vec![],
+            rest: None,
         };
         // V37E63E: the crew selects the braking phase program.
         for key in [
@@ -261,10 +335,32 @@ impl Flight {
             Key::Digit(3),
             Key::Entr,
         ] {
-            flight.key(key.input());
+            flight.lgc.key(key.input());
         }
         flight.observe();
+        flight.sample();
         flight
+    }
+
+    /// What the crew did so far: the options, the seed, the keys and the control changes.
+    pub fn recording(&self) -> &Recording {
+        &self.recording
+    }
+
+    /// Whether this flight plays a recording back.
+    pub fn is_replay(&self) -> bool {
+        self.script.is_some()
+    }
+
+    /// The flight every second since the start.
+    pub fn trace(&self) -> &[Sample] {
+        &self.trace
+    }
+
+    /// How long the vehicle has rested on the surface, if it has.
+    pub fn at_rest(&self) -> Option<Duration> {
+        self.rest
+            .map(|at| self.get().elapsed().saturating_sub(at.elapsed()))
     }
 
     /// The options it was built with.
@@ -277,8 +373,18 @@ impl Flight {
         self.sim.met()
     }
 
-    /// A DSKY key, to the computer.
+    /// A DSKY key, to the computer, recorded; ignored in a replay.
     pub fn key(&mut self, input: Input) {
+        if self.script.is_none() {
+            self.press(input);
+        }
+    }
+
+    /// Sends and records a DSKY key.
+    fn press(&mut self, input: Input) {
+        self.recording
+            .acts
+            .push((self.recording.steps, Act::Key(input)));
         self.lgc.key(input);
     }
 
@@ -303,11 +409,54 @@ impl Flight {
 
     /// Advances the world, the computer, the log and CAPCOM by one step. Clicks are taken once.
     pub fn step(&mut self) {
+        let n = self.recording.steps;
+        if let Some((recording, next, crew)) = &mut self.script {
+            let mut keys = vec![];
+            while let Some(&(at, act)) = recording.acts.get(*next)
+                && at == n
+            {
+                match act {
+                    Act::Key(input) => keys.push(input),
+                    Act::Crew(c) => *crew = c,
+                }
+                *next += 1;
+            }
+            let crew = *crew;
+            for input in keys {
+                self.press(input);
+            }
+            *self.sim.crew_mut() = crew;
+        }
+        let crew = *self.sim.crew();
+        if crew != self.last_crew {
+            self.recording.acts.push((n, Act::Crew(crew)));
+            self.last_crew = crew;
+        }
         self.sim.step(&mut self.lgc);
+        self.recording.steps += 1;
         let crew = self.sim.crew_mut();
         crew.rod_clicks = 0;
         crew.rhc_clicks = Clicks::default();
         self.observe();
+        if self.rest.is_none() && self.sim.touchdown().landed() {
+            self.rest = Some(self.sim.met());
+        }
+        if self.recording.steps.is_multiple_of(SAMPLE_EVERY) {
+            self.sample();
+        }
+    }
+
+    /// Adds the flight now to the trace.
+    fn sample(&mut self) {
+        let s = self.sim.state();
+        let r = s.position.norm();
+        let up = s.position * (1.0 / r);
+        self.trace.push(Sample {
+            get: self.get().elapsed().as_secs_f64(),
+            altitude: (r - LANDING_SITE_RADIUS) / FT,
+            rate: s.velocity.dot(up) / FT,
+            fuel: s.masses.descent / Dps::loaded().descent * 100.0,
+        });
     }
 
     /// Logs what changed and lets CAPCOM speak.
@@ -628,6 +777,111 @@ mod tests {
             flight.step();
         }
         assert!((vd(&flight) - v0 - FT).abs() < 1e-6, "{v0} {}", vd(&flight));
+    }
+
+    /// Flies with keys and control changes: PRO answers, five clicks right in P64, ATT HOLD and
+    /// ROD clicks in P65; `steps` steps in all.
+    fn piloted(flight: &mut Flight, steps: u64) {
+        for i in 0..steps {
+            let d = *flight.lgc.display();
+            if d.flashing && (d.verb.text() == "99" || d.noun.text() == "64") {
+                flight.key(Key::Pro.input());
+            }
+            let burn = flight.lgc.burn;
+            if flight.lgc.program == 64 && burn.is_some_and(|b| b.redesignation) && i % 100 == 0 {
+                flight.rhc(Clicks {
+                    roll: 1,
+                    ..Clicks::default()
+                });
+            }
+            if flight.lgc.program == 65 {
+                flight.crew_mut().mode_control = ModeControl::AttitudeHold;
+                flight.rod(-1);
+            }
+            if flight.lgc.program == 66 && i % 250 == 0 {
+                flight.rod(1);
+            }
+            flight.step();
+        }
+    }
+
+    fn bits(f: &Flight) -> Vec<u64> {
+        let s = f.sim.state();
+        [
+            s.position.x,
+            s.position.y,
+            s.position.z,
+            s.velocity.x,
+            s.velocity.y,
+            s.velocity.z,
+            s.attitude.w,
+            s.attitude.x,
+            s.masses.descent,
+            s.masses.rcs[0],
+        ]
+        .map(f64::to_bits)
+        .to_vec()
+    }
+
+    #[test]
+    fn a_replay_flies_the_same_flight_to_the_bit() {
+        let mut flight = Flight::apollo11(Options {
+            alarms: true,
+            ..Options::default()
+        });
+        let steps = (PDI - START + Duration::from_secs(700)).as_millis() as u64 / 20;
+        piloted(&mut flight, steps);
+        let recording = flight.recording().clone();
+        assert_eq!(recording.steps, steps);
+        assert_eq!(recording.seed, DEFAULT_SEED);
+        let keys = recording
+            .acts
+            .iter()
+            .filter(|(_, a)| matches!(a, Act::Key(_)));
+        assert!(keys.count() >= 2, "PRO twice at least");
+        assert!(
+            recording.acts.iter().any(
+                |(_, a)| matches!(a, Act::Crew(c) if c.mode_control == ModeControl::AttitudeHold)
+            ),
+            "{:?}",
+            recording.acts
+        );
+        let mut replay = Flight::replaying(&recording);
+        assert!(replay.is_replay() && !flight.is_replay());
+        for _ in 0..steps {
+            // The player's own inputs do nothing in a replay.
+            replay.key(Key::Rset.input());
+            replay.crew_mut().abort = true;
+            replay.rod(5);
+            replay.step();
+        }
+        assert_eq!(bits(&replay), bits(&flight));
+        assert_eq!(replay.lgc.display(), flight.lgc.display());
+        assert_eq!(replay.trace(), flight.trace());
+        assert_eq!(
+            replay.recording(),
+            &recording,
+            "the replay records the same flight"
+        );
+        // After the recording, it flies on.
+        replay.step();
+        assert_eq!(replay.recording().steps, steps + 1);
+    }
+
+    #[test]
+    fn the_trace_samples_every_second() {
+        let mut flight = Flight::apollo11(Options::default());
+        for _ in 0..250 {
+            flight.step();
+        }
+        let trace = flight.trace();
+        assert_eq!(trace.len(), 6, "at the start, then every second");
+        assert_eq!(trace[0].get, START.as_secs_f64());
+        assert_eq!(trace[5].get, START.as_secs_f64() + 5.0);
+        let first = trace[0];
+        assert!((first.fuel - 98.5).abs() < 0.5, "{first:?}");
+        assert!(first.altitude > 49_376.0 && first.rate < 0.0, "{first:?}");
+        assert_eq!(flight.at_rest(), None);
     }
 
     #[test]

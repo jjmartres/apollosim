@@ -27,6 +27,7 @@
 
 pub mod attitude;
 pub mod capcom;
+pub mod debrief;
 pub mod dps;
 pub mod dynamics;
 pub mod events;

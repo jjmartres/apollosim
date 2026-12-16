@@ -1,0 +1,233 @@
+//! The debrief of a flight (APS-73): how it ended, how far from the target, the propellant left,
+//! the touchdown speed and a score; and the Apollo 11 profile to compare its trace with.
+//!
+//! The profile is a set of points, each from a source:
+//! - [SRC-08] table 5-III: PDI at 102:33:05, 49,376 ft; tables 9-XIII to 9-XV: 18,184 lb of
+//!   descent propellant loaded;
+//! - [SRC-06], the Apollo Lunar Surface Journal's landing page (read on 2026-12-16): the
+//!   commentary's altitudes after 102:38:32 (33,500 ft), 102:39:50 (21,000), 102:40:47 (16,000)
+//!   and 102:40:55 (13,500); the crew's call-outs from "5000 … 100 feet per second" at 102:41:51
+//!   to "20 feet, down a half" at 102:45:25; "Contact Light" at 102:45:40; "Eight percent" at
+//!   102:44:00, the low-level light latched at 5.6 % at 102:44:31, "Five percent" at 102:44:45;
+//!   "about 770 pounds of fuel remaining" at landing, from post-flight analysis.
+//!   The commentary's altitudes stand between two lines of the transcript; they are placed at the
+//!   earlier one, which may put them up to 20 s early.
+//!   Aldrin's "You're at 7000" (102:41:10) is left out: no unit, and 6,500 ft below the
+//!   commentary's altitude 15 s earlier.
+//!
+//! The descent propellant at PDI is this simulation's (table B-1 less DOI, see
+//! [`crate::scenario`]). Altitudes are above the landing-site sphere; the call-outs read the
+//! radar, above the local ground.
+//!
+//! The score is a game rule, not a historical one: see [`score`].
+
+use crate::{
+    dps::Dps,
+    moon::LANDING_SITE_RADIUS,
+    scenario::{Flight, FuelMargin, PDI, masses},
+    touchdown::Outcome,
+};
+
+/// One foot, m.
+const FT: f64 = 0.3048;
+
+/// GET in seconds from hours, minutes and seconds.
+const fn get(h: u32, m: u32, s: u32) -> f64 {
+    (h * 3600 + m * 60 + s) as f64
+}
+
+/// Apollo 11's altitude, ft, by GET (s) [SRC-08, SRC-06].
+pub const ALTITUDE: [(f64, f64); 30] = [
+    (get(102, 33, 5), 49_376.0),
+    (get(102, 38, 32), 33_500.0),
+    (get(102, 39, 50), 21_000.0),
+    (get(102, 40, 47), 16_000.0),
+    (get(102, 40, 55), 13_500.0),
+    (get(102, 41, 51), 5_000.0),
+    (get(102, 42, 13), 3_000.0),
+    (get(102, 42, 24), 2_000.0),
+    (get(102, 42, 37), 1_000.0),
+    (get(102, 43, 1), 750.0),
+    (get(102, 43, 7), 700.0),
+    (get(102, 43, 11), 600.0),
+    (get(102, 43, 16), 540.0),
+    (get(102, 43, 26), 400.0),
+    (get(102, 43, 33), 350.0),
+    (get(102, 43, 35), 330.0),
+    (get(102, 43, 46), 300.0),
+    (get(102, 43, 52), 270.0),
+    (get(102, 44, 7), 250.0),
+    (get(102, 44, 16), 220.0),
+    (get(102, 44, 24), 200.0),
+    (get(102, 44, 31), 160.0),
+    (get(102, 44, 40), 120.0),
+    (get(102, 44, 45), 100.0),
+    (get(102, 44, 54), 75.0),
+    (get(102, 45, 8), 60.0),
+    (get(102, 45, 17), 40.0),
+    (get(102, 45, 21), 30.0),
+    (get(102, 45, 25), 20.0),
+    (get(102, 45, 40), 0.0),
+];
+
+/// Apollo 11's altitude rate, ft/s, negative down, by GET (s): the crew's call-outs [SRC-06].
+pub const RATE: [(f64, f64); 24] = [
+    (get(102, 41, 51), -100.0),
+    (get(102, 42, 13), -70.0),
+    (get(102, 42, 24), -50.0),
+    (get(102, 42, 37), -30.0),
+    (get(102, 43, 1), -23.0),
+    (get(102, 43, 7), -21.0),
+    (get(102, 43, 11), -19.0),
+    (get(102, 43, 16), -15.0),
+    (get(102, 43, 26), -9.0),
+    (get(102, 43, 33), -4.0),
+    (get(102, 43, 35), -3.5),
+    (get(102, 43, 46), -3.5),
+    (get(102, 43, 52), -1.5),
+    (get(102, 44, 7), -2.5),
+    (get(102, 44, 16), -3.5),
+    (get(102, 44, 24), -4.5),
+    (get(102, 44, 26), -5.5),
+    (get(102, 44, 31), -6.5),
+    (get(102, 44, 33), -5.5),
+    (get(102, 44, 45), -3.5),
+    (get(102, 44, 54), -0.5),
+    (get(102, 45, 8), -2.5),
+    (get(102, 45, 17), -2.5),
+    (get(102, 45, 25), -0.5),
+];
+
+/// Apollo 11's descent propellant, percent of the load, by GET (s), after the PDI point
+/// ([`fuel_profile`]): the call-outs, then about 770 lb left at contact, of 18,184 lb loaded
+/// [SRC-06; SRC-08 tables 9-XIII to 9-XV].
+pub const FUEL: [(f64, f64); 4] = [
+    (get(102, 44, 0), 8.0),
+    (get(102, 44, 31), 5.6),
+    (get(102, 44, 45), 5.0),
+    (get(102, 45, 40), 770.0 / 18_184.0 * 100.0),
+];
+
+/// Apollo 11's descent propellant, percent of the load: at PDI (this simulation's initial load),
+/// then [`FUEL`].
+pub fn fuel_profile() -> Vec<(f64, f64)> {
+    let pdi = masses(FuelMargin::Apollo11).descent / Dps::loaded().descent * 100.0;
+    let mut points = vec![(PDI.as_secs_f64(), pdi)];
+    points.extend(FUEL);
+    points
+}
+
+/// How a flight did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Debrief {
+    /// How it ended; `None` while in flight.
+    pub outcome: Option<Outcome>,
+    /// Distance from the target over the surface, m.
+    pub distance: f64,
+    /// Descent propellant left, percent of Apollo 11's load.
+    pub fuel: f64,
+    /// Vertical speed at touchdown, ft/s down; `None` before.
+    pub speed: Option<f64>,
+    /// Out of 100; `None` while in flight.
+    pub score: Option<u8>,
+}
+
+impl Debrief {
+    /// The debrief of `flight` as it is now.
+    pub fn of(flight: &Flight) -> Self {
+        let s = flight.sim.state();
+        let up = s.position * (1.0 / s.position.norm());
+        let target = up - crate::math::Vec3::new(1.0, 0.0, 0.0);
+        let distance = target.norm() * LANDING_SITE_RADIUS;
+        let fuel = s.masses.descent / Dps::loaded().descent * 100.0;
+        let assessment = flight.sim.touchdown().assessment();
+        let outcome = assessment.map(|a| a.outcome);
+        let speed = assessment.map(|a| a.vertical / FT);
+        Debrief {
+            outcome,
+            distance,
+            fuel,
+            speed,
+            score: outcome.map(|o| score(o, distance, fuel, speed.unwrap_or(0.0))),
+        }
+    }
+}
+
+/// The score, out of 100: a game rule, not a historical one. Nothing for a crash, a tip-over, an
+/// abort or dry tanks; else 40 for a nominal landing (20 for a hard one), up to 30 for accuracy
+/// (30 at the target, nothing at 1 km or more from it, `distance` in m), up to 20 for the
+/// propellant left (20 at 10 % of the load or more, `fuel` in percent), up to 10 for softness
+/// (10 at rest, nothing at 10 ft/s down or more, `speed` in ft/s).
+pub fn score(outcome: Outcome, distance: f64, fuel: f64, speed: f64) -> u8 {
+    let base = match outcome {
+        Outcome::Nominal => 40.0,
+        Outcome::HardLanding => 20.0,
+        _ => return 0,
+    };
+    let share = |x: f64| x.clamp(0.0, 1.0);
+    let total = base
+        + 30.0 * share(1.0 - distance / 1_000.0)
+        + 20.0 * share(fuel / 10.0)
+        + 10.0 * share(1.0 - speed.abs() / 10.0);
+    // At most 100: the cast cannot truncate.
+    total.round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario::{Options, START};
+    use apollosim_agc::{Agc, dsky::Key};
+
+    #[test]
+    fn the_profile_is_in_time_order_and_falls() {
+        for series in [&ALTITUDE[..], &RATE[..], &FUEL[..], &fuel_profile()] {
+            assert!(series.windows(2).all(|w| w[0].0 < w[1].0), "{series:?}");
+        }
+        assert!(ALTITUDE.windows(2).all(|w| w[0].1 > w[1].1));
+        assert_eq!(ALTITUDE[0], (PDI.as_secs_f64(), 49_376.0));
+        assert_eq!(ALTITUDE[29].0, get(102, 45, 40));
+        assert!(RATE.iter().all(|&(_, r)| r < 0.0));
+        let fuel = fuel_profile();
+        assert!((fuel[0].1 - 98.5).abs() < 0.5, "{fuel:?}");
+        assert!((fuel[4].1 - 4.23).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_score_rule() {
+        assert_eq!(score(Outcome::Nominal, 0.0, 10.0, 0.0), 100);
+        assert_eq!(score(Outcome::Nominal, 2_000.0, 0.0, 12.0), 40);
+        assert_eq!(
+            score(Outcome::HardLanding, 500.0, 5.0, 5.0),
+            20 + 15 + 10 + 5
+        );
+        for o in [
+            Outcome::Crash,
+            Outcome::TipOver,
+            Outcome::Abort,
+            Outcome::FuelExhausted,
+        ] {
+            assert_eq!(score(o, 0.0, 50.0, 0.0), 0);
+        }
+    }
+
+    #[test]
+    fn in_flight_there_is_no_score_and_the_no_input_landing_scores_well() {
+        let mut flight = Flight::apollo11(Options::default());
+        let d = Debrief::of(&flight);
+        assert_eq!((d.outcome, d.score, d.speed), (None, None, None));
+        assert!(d.distance > 400_000.0, "{d:?}");
+        assert!(flight.trace()[0].get == START.as_secs_f64());
+        while flight.at_rest().is_none() {
+            flight.step();
+            let display = *flight.lgc.display();
+            if display.flashing && (display.verb.text() == "99" || display.noun.text() == "64") {
+                flight.key(Key::Pro.input());
+            }
+        }
+        let d = Debrief::of(&flight);
+        assert_eq!(d.outcome, Some(Outcome::Nominal), "{d:?}");
+        assert!(d.distance < 1_000.0 && d.fuel > 0.0, "{d:?}");
+        assert!(d.score.unwrap() >= 70, "{d:?}");
+    }
+}

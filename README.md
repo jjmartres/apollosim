@@ -25,6 +25,8 @@ around the **Apollo Guidance Computer (AGC)**.
 | --- | --- |
 | ![Mission select](assets/screenshots/mission-select-mocha.png) | ![1202 alarm](assets/screenshots/alarm-1202-mocha.png) |
 
+![Debrief: the flight against Apollo 11's altitude, altitude rate and propellant](assets/screenshots/debrief-mocha.png)
+
 ### Themes
 
 The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — press `t` to switch.
@@ -95,8 +97,10 @@ The descent starts at GET 102:23:05, ten minutes before powered descent initiati
 mission report's orbit, with LM-5's masses and the computer in P63. Answer PRO (`p`) when the
 computer asks to ignite (flashing V99), and again at the flashing V06N64 in P64: the computer
 then flies the LM down to the target. Or take over: in P64 the hand controller moves the landing
-point, in P65 ATT HOLD and a rate-of-descent click start P66. `Esc` leaves the flight for the
-mission select screen. In the cockpit:
+point, in P65 ATT HOLD and a rate-of-descent click start P66. Ten seconds after the LM comes to
+rest, the debrief opens: altitude, altitude rate and propellant against Apollo 11's, and a score
+out of 100; `r` replays the flight exactly, `Esc` goes back to it (`d` opens it at any time).
+`Esc` leaves the flight for the mission select screen. In the cockpit:
 
 | Key | Action |
 | --- | --- |
@@ -114,6 +118,7 @@ mission select screen. In the cockpit:
 | arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |
 | `m` / `x` / `o` | MODE SEL (LDG RADAR, PGNCS, AGS), X-POINTER SCALE (HI, LO), PRPLNT QTY MON (DES 1, DES 2, OFF) |
 | `A` / `S` | ABORT / ABORT STAGE |
+| `d` | Debrief: the flight against Apollo 11 and a score; there `r` replays it, `Esc` returns |
 | `q` or `Esc` | Quit (`Esc` leaves a flight first) |
 
 The DSKY runs a simplified Lunar Guidance Computer that speaks the flight software's verbs and
