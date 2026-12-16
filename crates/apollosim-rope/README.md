@@ -1,7 +1,9 @@
 # apollosim-rope
 
-The **core rope**: assembly or loading of the AGC fixed memory (Luminary099 for the LM,
-Comanche055 for the CM) used by the emulator, from the original source code.
+The **core rope**: the AGC fixed memory used by the emulator, 36 banks of 1,024 15-bit words.
+`Rope::luminary099()` reads the proofed octal listing of the rope flown on Apollo 11
+(`data/Luminary099.binsource`, public domain) and checks every bank's sum
+([ADR 0002](../../docs/adr/0002-rope-from-octal-listing.md)).
 
 | | |
 | --- | --- |
@@ -9,4 +11,4 @@ Comanche055 for the CM) used by the emulator, from the original source code.
 | May depend on | no other apollosim crate |
 | Must never depend on | any other apollosim crate, `ratatui`, `ratatui-*`, `crossterm` |
 
-The rule is enforced in CI by `scripts/check-layering.sh`. Placeholder until APS-81.
+The rule is enforced in CI by `scripts/check-layering.sh`.

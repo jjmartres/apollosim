@@ -79,6 +79,9 @@ version = "0.1.0-rc.1"
 [[package]]
 name = "apollosim-rope"
 version = "0.1.0-rc.1"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "apollosim-sim"
