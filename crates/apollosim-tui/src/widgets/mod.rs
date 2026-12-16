@@ -83,7 +83,9 @@ pub use gauge::Gauge;
 pub use help::{HelpOverlay, Section};
 pub use hints::{Hint, KeyHints};
 pub use light::StatusLight;
-pub use mission_select::{ART_FROM, ART_WIDTH, ArtCache, COMING_SOON, MissionSelect, TALL_FROM};
+pub use mission_select::{
+    ART_FROM, ART_WIDTH, ArtCache, COMING_SOON, Choice, MissionSelect, TALL_FROM,
+};
 pub use panel::Panel;
 pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use propulsion::{LogLine, PropulsionPanel, PropulsionReading, QuantityMonitor, log_lines};

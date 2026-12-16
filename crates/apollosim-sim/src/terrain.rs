@@ -103,6 +103,8 @@ const REACH: f64 = 1.5;
 pub struct Terrain {
     seed: u64,
     craters: bool,
+    /// Whether the boulder fields are there (APS-72's difficulty option).
+    boulders: bool,
 }
 
 impl Terrain {
@@ -111,6 +113,7 @@ impl Terrain {
         Terrain {
             seed,
             craters: true,
+            boulders: true,
         }
     }
 
@@ -119,7 +122,19 @@ impl Terrain {
         Terrain {
             seed: 0,
             craters: false,
+            boulders: false,
         }
+    }
+
+    /// The same terrain with (`true`) or without its boulder fields, the scattered blocks and
+    /// West crater's; the craters stay.
+    pub fn boulders(self, boulders: bool) -> Self {
+        Terrain { boulders, ..self }
+    }
+
+    /// Whether the boulder fields are there.
+    pub fn has_boulders(&self) -> bool {
+        self.boulders
     }
 
     /// Its seed.
@@ -277,6 +292,9 @@ impl Terrain {
 
     /// Calls `visit` with the boulder of one cell of `field`, if it has one.
     fn boulder_cell(&self, field: &Field, jx: i64, jy: i64, visit: &mut impl FnMut(f64, f64, f64)) {
+        if !self.boulders {
+            return;
+        }
         let mut rng = Rng::seeded(cell_seed(self.seed, field.stream, jx, jy));
         if !rng.next_u64().is_multiple_of(field.sparse) {
             return;
@@ -573,6 +591,26 @@ mod tests {
         let inside = h.iter().filter(|&&x| x < 0.0).count();
         assert!(inside > 100, "{inside} samples inside craters");
         assert!(h.iter().filter(|&&x| x > 0.0).count() > 100);
+    }
+
+    #[test]
+    fn boulders_can_be_removed_and_the_craters_stay() {
+        let with = Terrain::new(7);
+        let without = Terrain::new(7).boulders(false);
+        let (mut blocks, mut same) = (0, true);
+        for i in -200..200 {
+            for j in -50..50 {
+                let (d, c) = (f64::from(i) * 3.1 - 400.0, f64::from(j) * 2.9);
+                blocks += usize::from(with.boulder(d, c) > 0.0);
+                assert_eq!(without.boulder(d, c), 0.0);
+                same &= with.height(d, c) == without.height(d, c);
+                let s = without.surface(d, c, 0.5);
+                assert_eq!(s.height, without.height(d, c), "{d} {c}");
+            }
+        }
+        assert!(blocks > 100, "{blocks}");
+        assert!(same, "the craters do not move");
+        assert_eq!(Terrain::new(7).boulders(true), with);
     }
 
     #[test]

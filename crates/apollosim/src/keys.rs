@@ -27,6 +27,29 @@ pub enum Action {
     Dsky(Key),
     /// Presses the DSKY digit key typed (`0`–`9`).
     DskyDigit,
+    /// Works a crew control (APS-72).
+    Crew(Control),
+}
+
+/// A crew control: a switch or a hand-controller click, acting on the flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// The mode control switch: AUTO or ATT HOLD.
+    Mode,
+    /// One rate-of-descent switch click: +1 DESCENT+ (slower), −1 DESCENT−.
+    Rod(i8),
+    /// One hand-controller click: roll, pitch and yaw, each −1, 0 or +1.
+    Rhc(i8, i8, i8),
+    /// The MODE SEL switch: LDG RADAR, PGNCS, AGS.
+    ModeSelect,
+    /// The X-POINTER SCALE switch: HI or LO.
+    PointerScale,
+    /// The PRPLNT QTY MON switch: DES 1, DES 2, OFF.
+    Monitor,
+    /// The ABORT push button.
+    Abort,
+    /// The ABORT STAGE push button.
+    AbortStage,
 }
 
 /// Which focus a binding (or a footer entry) applies to.
@@ -61,7 +84,7 @@ pub struct Binding {
     pub context: &'static str,
     /// The keys as shown in the help.
     pub keys: &'static str,
-    /// What they do.
+    /// What they do; empty for the second key of a pair, which the first one's row lists.
     pub text: &'static str,
     /// The footer entry, or `None` if not in the footer.
     pub footer: Option<Footer>,
@@ -93,7 +116,7 @@ const fn bind(
 }
 
 use Focus::{Any, Dsky, Window};
-use KeyCode::{Char, Enter, Esc, Tab};
+use KeyCode::{Char, Down, Enter, Esc, Left, Right, Tab, Up};
 
 /// Every key binding, in the order shown.
 pub const BINDINGS: &[Binding] = &[
@@ -227,6 +250,132 @@ pub const BINDINGS: &[Binding] = &[
         Action::Dsky(Key::Rset),
     ),
     bind(
+        "Crew",
+        "a",
+        "Mode control: AUTO or ATT HOLD (then a ROD click starts P66)",
+        None,
+        Any,
+        &[Char('a')],
+        Action::Crew(Control::Mode),
+    ),
+    bind(
+        "Crew",
+        "] or [",
+        "Rate-of-descent switch: DESCENT+ (1 ft/s slower) or DESCENT-",
+        None,
+        Any,
+        &[Char(']')],
+        Action::Crew(Control::Rod(1)),
+    ),
+    bind(
+        "Crew",
+        "[",
+        "",
+        None,
+        Any,
+        &[Char('[')],
+        Action::Crew(Control::Rod(-1)),
+    ),
+    bind(
+        "Crew",
+        "↑ or ↓",
+        "Hand controller pitch click: the site farther or nearer in P64",
+        None,
+        Any,
+        &[Up],
+        Action::Crew(Control::Rhc(0, -1, 0)),
+    ),
+    bind(
+        "Crew",
+        "↓",
+        "",
+        None,
+        Any,
+        &[Down],
+        Action::Crew(Control::Rhc(0, 1, 0)),
+    ),
+    bind(
+        "Crew",
+        "← or →",
+        "Hand controller roll click: the site left or right in P64",
+        None,
+        Any,
+        &[Left],
+        Action::Crew(Control::Rhc(-1, 0, 0)),
+    ),
+    bind(
+        "Crew",
+        "→",
+        "",
+        None,
+        Any,
+        &[Right],
+        Action::Crew(Control::Rhc(1, 0, 0)),
+    ),
+    bind(
+        "Crew",
+        ", or .",
+        "Hand controller yaw click, left or right",
+        None,
+        Any,
+        &[Char(',')],
+        Action::Crew(Control::Rhc(0, 0, -1)),
+    ),
+    bind(
+        "Crew",
+        ".",
+        "",
+        None,
+        Any,
+        &[Char('.')],
+        Action::Crew(Control::Rhc(0, 0, 1)),
+    ),
+    bind(
+        "Crew",
+        "m",
+        "MODE SEL: LDG RADAR, PGNCS or AGS, the tapes' source",
+        None,
+        Any,
+        &[Char('m')],
+        Action::Crew(Control::ModeSelect),
+    ),
+    bind(
+        "Crew",
+        "x",
+        "X-POINTER SCALE: HI (200 ft/s) or LO (20 ft/s)",
+        None,
+        Any,
+        &[Char('x')],
+        Action::Crew(Control::PointerScale),
+    ),
+    bind(
+        "Crew",
+        "o",
+        "PRPLNT QTY MON: DES 1, DES 2 or OFF",
+        None,
+        Any,
+        &[Char('o')],
+        Action::Crew(Control::Monitor),
+    ),
+    bind(
+        "Crew",
+        "A or S",
+        "ABORT or ABORT STAGE",
+        None,
+        Any,
+        &[Char('A')],
+        Action::Crew(Control::Abort),
+    ),
+    bind(
+        "Crew",
+        "S",
+        "",
+        None,
+        Any,
+        &[Char('S')],
+        Action::Crew(Control::AbortStage),
+    ),
+    bind(
         "View",
         "tab",
         "Window or DSKY: shown (compact layout) or focused (full)",
@@ -265,7 +414,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "General",
         "q or Esc",
-        "Quit (Esc closes the help first)",
+        "Quit (Esc closes the help first, then leaves a flight)",
         Some(("q", "quit", 8, Any)),
         Any,
         &[Char('q'), Esc],
@@ -358,7 +507,7 @@ pub fn sections() -> Vec<Section<'static>> {
         heading: "Mission select",
         rows: SELECT_ROWS.to_vec(),
     }];
-    for b in BINDINGS {
+    for b in BINDINGS.iter().filter(|b| !b.text.is_empty()) {
         match sections.iter_mut().find(|s| s.heading == b.context) {
             Some(section) => section.rows.push((b.keys, b.text)),
             None => sections.push(Section {
@@ -413,16 +562,30 @@ mod tests {
         for focus in FOCUSES {
             let mut seen = vec![];
             for b in BINDINGS.iter().filter(|b| b.focus.includes(focus)) {
-                assert!(
-                    !b.codes.is_empty() && !b.keys.is_empty() && !b.text.is_empty(),
-                    "{b:?}"
-                );
+                assert!(!b.codes.is_empty() && !b.keys.is_empty(), "{b:?}");
                 for code in b.codes {
                     assert!(!seen.contains(code), "{code:?} bound twice for {focus:?}");
                     seen.push(*code);
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_unlisted_binding_is_the_second_key_of_the_row_before() {
+        for pair in BINDINGS.windows(2) {
+            let [first, second] = pair else {
+                unreachable!()
+            };
+            if second.text.is_empty() {
+                assert!(!first.text.is_empty(), "{second:?}");
+                assert!(
+                    first.keys.ends_with(&format!("or {}", second.keys)),
+                    "{first:?} {second:?}"
+                );
+            }
+        }
+        assert!(!BINDINGS[0].text.is_empty());
     }
 
     #[test]
@@ -474,7 +637,26 @@ mod tests {
         for n in 0..=9u8 {
             both(Char(char::from(b'0' + n)), Action::Dsky(Key::Digit(n)));
         }
-        assert_eq!(action(Char('x'), View::Window), None);
+        assert_eq!(action(Char('z'), View::Window), None);
+        use KeyCode::{Down, Left, Right, Up};
+        for (code, control) in [
+            (Char('a'), Control::Mode),
+            (Char(']'), Control::Rod(1)),
+            (Char('['), Control::Rod(-1)),
+            (Up, Control::Rhc(0, -1, 0)),
+            (Down, Control::Rhc(0, 1, 0)),
+            (Left, Control::Rhc(-1, 0, 0)),
+            (Right, Control::Rhc(1, 0, 0)),
+            (Char(','), Control::Rhc(0, 0, -1)),
+            (Char('.'), Control::Rhc(0, 0, 1)),
+            (Char('m'), Control::ModeSelect),
+            (Char('x'), Control::PointerScale),
+            (Char('o'), Control::Monitor),
+            (Char('A'), Control::Abort),
+            (Char('S'), Control::AbortStage),
+        ] {
+            both(code, Action::Crew(control));
+        }
     }
 
     #[test]
@@ -496,14 +678,22 @@ mod tests {
         let headings: Vec<_> = s.iter().map(|s| s.heading).collect();
         assert_eq!(
             headings,
-            ["Mission select", "Mission", "DSKY", "View", "General"]
+            [
+                "Mission select",
+                "Mission",
+                "DSKY",
+                "Crew",
+                "View",
+                "General"
+            ]
         );
         assert_eq!(s[0].rows, SELECT_ROWS);
+        let listed = || BINDINGS.iter().filter(|b| !b.text.is_empty());
         assert_eq!(
             s.iter().map(|s| s.rows.len()).sum::<usize>(),
-            BINDINGS.len() + SELECT_ROWS.len()
+            listed().count() + SELECT_ROWS.len()
         );
-        for b in BINDINGS {
+        for b in listed() {
             let section = s.iter().find(|s| s.heading == b.context).unwrap();
             assert!(section.rows.contains(&(b.keys, b.text)));
         }
@@ -518,13 +708,20 @@ mod tests {
     #[test]
     fn help_text_has_a_line_per_binding() {
         let text = help_text();
-        for heading in ["Mission select:", "Mission:", "DSKY:", "View:", "General:"] {
+        for heading in [
+            "Mission select:",
+            "Mission:",
+            "DSKY:",
+            "Crew:",
+            "View:",
+            "General:",
+        ] {
             assert!(
                 text.contains(&format!("\n  {heading}\n")),
                 "{heading}\n{text}"
             );
         }
-        for b in BINDINGS {
+        for b in BINDINGS.iter().filter(|b| !b.text.is_empty()) {
             assert_eq!(
                 text.lines()
                     .filter(|l| l.trim_start().starts_with(b.keys) && l.ends_with(b.text))

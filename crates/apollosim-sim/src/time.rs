@@ -26,6 +26,14 @@ pub struct SimClock {
 }
 
 impl SimClock {
+    /// The clock at `elapsed`, rounded down to a whole [`STEP`]: a mission that starts at a ground
+    /// elapsed time (APS-72).
+    pub fn at(elapsed: Duration) -> Self {
+        SimClock {
+            steps: u64::try_from(elapsed.as_micros() / u128::from(STEP_US)).unwrap_or(u64::MAX),
+        }
+    }
+
     /// Advances the clock by one [`STEP`].
     pub fn step(&mut self) {
         self.steps += 1;
@@ -156,6 +164,17 @@ impl TimeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clock_can_start_at_a_ground_elapsed_time() {
+        let get = Duration::from_secs(102 * 3600 + 23 * 60 + 5);
+        let mut clock = SimClock::at(get);
+        assert_eq!(clock.elapsed(), get);
+        assert_eq!(clock.to_string(), "102:23:05");
+        clock.step();
+        assert_eq!(clock.elapsed(), get + STEP);
+        assert_eq!(SimClock::at(Duration::from_millis(59)).steps(), 2);
+    }
 
     const MS: Duration = Duration::from_millis(1);
 

@@ -397,7 +397,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-40 LM flight dynamics | SRC-10, SRC-11, SRC-12, SRC-13, SRC-14, SRC-15, SRC-17, SRC-25, SRC-26, SRC-27, SRC-28, SRC-08, SRC-21 | Mass properties of LM-5 to be confirmed (gap). |
 | APS-50 Out-the-window view | SRC-18, SRC-19, SRC-20, SRC-24, SRC-29, SRC-06, SRC-08, SRC-10, SRC-01, SRC-26, SRC-28 | LPD reticle geometry from SRC-18. |
 | APS-60 Flight instruments | SRC-16, SRC-10, SRC-11, SRC-12, SRC-01 (`LANDING_ANALOG_DISPLAYS.agc`), SRC-15, SRC-06, SRC-08 | |
-| APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI: gap. |
+| APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
 | APS-80 AGC emulation (Luminary099) | SRC-01, SRC-03, SRC-04, SRC-05 | Core-rope image provenance decided in APS-81. |
 | APS-90 Packaging & distribution | — | No historical content. |
 | APS-100 Further mission phases | SRC-02, SRC-07, SRC-09 | Later phases need their own sources (CSM handbooks, Colossus GSOP). |
@@ -408,8 +408,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | --- | --- | --- | --- |
 | GSOP for Luminary 1A (R-567 Sections 4/5 at the Apollo 11 revision) | Intended crew procedures and equations exactly as flown | APS-20, APS-30, APS-70 | SRC-23 (Luminary 1E/1C) cross-checked against the Luminary099 code (SRC-01) |
 | LM Operations Handbook at the LM-5 revision (Vol I and Vol II procedures) | Exact LM-5 limits and crew procedures | APS-40, APS-60, APS-70 | SRC-10 (LM 6+), SRC-12 (LM-5 to LM-9 schematics), SRC-11 (later) |
-| LM-5 mass properties and propellant load at powered descent initiation | Correct dynamics and fuel margins | APS-40, APS-70 | SRC-17 (to be checked for LM-5), SRC-08 |
-| State vector and initial conditions at PDI (position, velocity, attitude) | Start of the descent scenario | APS-70 | SRC-08, SRC-21, SRC-22 |
+| LM-5 mass at powered descent initiation | Correct dynamics and fuel margins | APS-40, APS-70 | Partly closed (APS-72): SRC-08 table B-1 gives the LM unmanned and full at transposition and docking (33,294.5 lb) and tables 9-XIII to 9-XV the loads; the descent propellant burned by DOI comes from the rocket equation with table 7-V's 76.4 ft/s; the crew's mass and the RCS propellant used before PDI are not reported (not added, tanks full) |
+| Attitude at PDI; state vector in selenographic axes | An exact start of the descent | APS-70 | Partly closed (APS-72): SRC-08 tables 5-III (best estimate: 1.037°N, 39.371°E, 49,376 ft) and 7-II (102:33:05, 5,564.9 ft/s, 0.03°) give the PDI point, placed in the orbit plane at its arc to the table 5-IV target in the non-rotating site frame; the attitude is the computer's own (P63 orients the LM before ignition) |
 | Descent telemetry time histories (altitude, velocity, throttle, attitude) | Calibration and golden tests of the descent | APS-30, APS-40, APS-70 | SRC-08 and SRC-21 plots; `a11/A11TrajectoryAnalysis.pdf` on the ALSJ, not yet reviewed |
 | Descent engine nozzle exit below the gimbal pivot | Footpad and probe heights, hence the LUNAR CONTACT altitude | APS-40 | 1.5 m placeholder plus the 19 in skirt clearance of SRC-28 |
 | Blowing-dust density, reach and streak motion; LM stage proportions | Exact obscuration and shadow outline near the ground | APS-50 | Onset (100 ft) and behaviour from SRC-08/SRC-06; opacity, reach, streaks and the stage split are placeholders |

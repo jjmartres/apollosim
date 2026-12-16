@@ -144,7 +144,11 @@ impl<'a> CrossPointer<'a> {
             Some(v) => format!("{v:+.0}"),
             None => "OFF".to_owned(),
         };
-        let readout = format!("FWD {} LAT {} FT/S", value(r.forward), value(r.lateral));
+        let mut readout = format!("FWD {} LAT {} FT/S", value(r.forward), value(r.lateral));
+        if readout.chars().count() > usize::from(area.width) {
+            // Narrow: the short form.
+            readout = format!("F{} L{}", value(r.forward), value(r.lateral));
+        }
         if area.width < 8 || area.height < 4 {
             if area.height > 0 {
                 put(buf, area, area.x, area.y, &readout, text);
@@ -274,6 +278,29 @@ mod tests {
         forward: 100,
         lateral: -20,
     };
+
+    #[test]
+    fn a_narrow_indicator_shortens_its_read_out() {
+        let t = Theme::default();
+        let reading = CrossPointerReading {
+            forward: Some(12.0),
+            lateral: Some(-3.0),
+            source: ModeSelect::Pgncs,
+            scale: PointerScale::Lo,
+        };
+        let shown = |width| {
+            let area = Rect::new(0, 0, width, 9);
+            let mut buf = Buffer::empty(area);
+            CrossPointer::new(&t, reading).render(area, &mut buf, &mut Pixels::new());
+            (0..width).map(|x| buf[(x, 8)].symbol()).collect::<String>()
+        };
+        assert!(
+            shown(30).starts_with("FWD +12 LAT -3 FT/S"),
+            "{}",
+            shown(30)
+        );
+        assert!(shown(13).starts_with("F+12 L-3"), "{}", shown(13));
+    }
 
     #[test]
     fn the_cross_pointer_switch_picks_the_source() {

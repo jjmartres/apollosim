@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Apollo 11 powered descent scenario (APS-72): launching "05 Powered descent" flies it. The
+  simulation's `scenario::Flight::apollo11` starts at GET 102:23:05, ten minutes before PDI, on the
+  orbit through the mission report's best-estimate PDI point (49,376 ft, 5,564.9 ft/s, 0.03°, at
+  the arc between 1.037°N 39.371°E and the 0.691°N 23.72°E target), with LM-5's masses (table
+  B-1 less the loads, the descent propellant less descent orbit insertion), the computer in P63,
+  the crew's switches in the descent configuration, the event log and CAPCOM. With PRO answered
+  at V99 and V06N64 only, the computer lands within 1 km of the target: ignition near 102:33:05,
+  P64 at 102:41:27 (flown: 102:41:32). The cockpit shows every instrument live: the commander's
+  window with the sky, the designated site, the shadow and the dust; the DSKY; the FDAI; the
+  ALT/ALT RATE tapes and the cross-pointer; the propulsion panel; the mission log with CAPCOM; the
+  header gives the program and the GET. Difficulty options on the select screen: `a` the Apollo 11
+  alarms (`--apollo11-alarms` turns it on first), `b` the boulder fields (`Terrain::boulders`),
+  `f` the fuel margin (−300 or −600 lb). `Esc` leaves the flight for the select screen.
+- Crew controls bound to keys (APS-72, the APS-111 proposal): `a` mode control AUTO or ATT HOLD,
+  `]`/`[` rate-of-descent clicks, the arrows and `,` `.` hand-controller clicks (the landing point
+  in P64), `m` MODE SEL, `x` X-POINTER SCALE, `o` PRPLNT QTY MON, `A` ABORT and `S` ABORT STAGE;
+  listed in the help (now in two columns, wrapped, when one does not fit) and `--help`.
+- `SimClock::at` starts a clock at a ground elapsed time; `Simulation::with_terrain` and
+  `starting_at` build a run on a given terrain and clock; the cross-pointer shortens its read-out
+  when narrow.
+
 - Mission select screen (APS-71): `apollosim` now opens a title screen, as in the mock-up, with
   the Earthrise art, the APOLLOSIM title, the nine phases of Apollo 11 and the chosen phase's
   briefing (difficulty, duration, program alarms). `↑`/`↓` (or `k`/`j`) choose and `Enter`
@@ -294,6 +315,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Launching the powered descent from the mission select screen builds the Apollo 11 flight
+  instead of an idle cockpit at MET 000:00:00 (APS-72).
 - A positive pitch trim drive tilts the descent engine thrust toward −Z, the flight software's
   convention (it tilted toward +Z) (APS-110).
 - RSET also clears the alarm codes that N09 shows, as the flight software's ERROR routine does

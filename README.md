@@ -87,7 +87,16 @@ No state is shown by colour alone:
 
 The simulator starts on the mission select screen: `↑`/`↓` (or `k`/`j`) choose a phase of
 Apollo 11 and `Enter` launches it. Only the powered descent can be flown so far; the other phases
-are marked "coming soon". In the cockpit:
+are marked "coming soon". Before launching it, `a` turns the Apollo 11 program alarms on or off,
+`b` the boulder fields around the site, and `f` cycles the fuel margin (Apollo 11's load, 300 lb
+or 600 lb less).
+
+The descent starts at GET 102:23:05, ten minutes before powered descent initiation, on the
+mission report's orbit, with LM-5's masses and the computer in P63. Answer PRO (`p`) when the
+computer asks to ignite (flashing V99), and again at the flashing V06N64 in P64: the computer
+then flies the LM down to the target. Or take over: in P64 the hand controller moves the landing
+point, in P65 ATT HOLD and a rate-of-descent click start P66. `Esc` leaves the flight for the
+mission select screen. In the cockpit:
 
 | Key | Action |
 | --- | --- |
@@ -100,7 +109,12 @@ are marked "coming soon". In the cockpit:
 | `+` / `-` (DSKY focused) | DSKY sign keys |
 | Mouse click | Presses the DSKY key under the pointer |
 | `/` | Verb, noun and program reference, drawn from the computer's own tables: type to filter, arrows and page keys to scroll, `Esc` to close |
-| `q` or `Esc` | Quit |
+| `a` | Mode control: AUTO or ATT HOLD |
+| `]` / `[` | Rate-of-descent switch: one DESCENT+ (1 ft/s slower) or DESCENT− click |
+| arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |
+| `m` / `x` / `o` | MODE SEL (LDG RADAR, PGNCS, AGS), X-POINTER SCALE (HI, LO), PRPLNT QTY MON (DES 1, DES 2, OFF) |
+| `A` / `S` | ABORT / ABORT STAGE |
+| `q` or `Esc` | Quit (`Esc` leaves a flight first) |
 
 The DSKY runs a simplified Lunar Guidance Computer that speaks the flight software's verbs and
 nouns:
@@ -116,8 +130,8 @@ computer:
 - `space` pauses, and the panel title then says PAUSED;
 - it needs 61×36 for the full DSKY, or 120×26 for the side-by-side one.
 
-To re-live the Apollo 11 program alarms, add `--apollo11-alarms`, for example
-`apollosim dsky --apollo11-alarms`. The computer then carries the descent workload, and the
+To re-live the Apollo 11 program alarms, add `--apollo11-alarms` (on the mission select screen,
+the alarms option then starts on), for example `apollosim dsky --apollo11-alarms`. The computer then carries the descent workload, and the
 rendezvous radar steals 15% of its time, as it did on Apollo 11:
 1. COMP ACTY flickers, and the load fits.
 2. Key a monitor verb, as Buzz Aldrin did: `VERB 16 NOUN 68 ENTR`.

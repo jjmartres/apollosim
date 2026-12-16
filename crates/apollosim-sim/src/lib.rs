@@ -37,6 +37,7 @@ pub mod moon;
 pub mod radar;
 pub mod rcs;
 pub mod rng;
+pub mod scenario;
 pub mod shape;
 pub mod simulation;
 pub mod sky;
