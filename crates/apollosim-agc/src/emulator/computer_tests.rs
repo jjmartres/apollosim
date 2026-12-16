@@ -184,3 +184,97 @@ fn luminary099_is_operated_from_the_keyboard() {
     );
     assert_eq!(agc.cpu().restarts(), 0);
 }
+
+// ----- validation: Luminary099's own self-check (APS-85) -----
+
+/// Clears the cold-start alarm, then starts self-check option 10 (erasable and fixed memory)
+/// with V21N27E 00010E.
+fn self_check(agc: &mut Computer) {
+    use Key::{Digit, Entr, Noun, Rset, Verb};
+    run(agc, 3.0);
+    keys(agc, &[Rset]);
+    keys(
+        agc,
+        &[Verb, Digit(2), Digit(1), Noun, Digit(2), Digit(7), Entr],
+    );
+    keys(
+        agc,
+        &[Digit(0), Digit(0), Digit(0), Digit(1), Digit(0), Entr],
+    );
+    assert_eq!(agc.display().r[0].text(), " 00010");
+}
+
+/// V05N08: the alarm data, R3 the self-check's error count.
+fn self_check_errors(agc: &mut Computer) -> String {
+    use Key::{Digit, Entr, Noun, Verb};
+    keys(
+        agc,
+        &[Verb, Digit(0), Digit(5), Noun, Digit(0), Digit(8), Entr],
+    );
+    run(agc, 0.5);
+    agc.display().r[2].text()
+}
+
+#[test]
+fn self_check_runs_clean_on_the_flown_rope() {
+    let mut agc = luminary();
+    self_check(&mut agc);
+    // A full pass over erasable and fixed memory takes about a minute; let two run.
+    run(&mut agc, 130.0);
+    assert!(!agc.display().light(Light::Prog));
+    assert_eq!(self_check_errors(&mut agc), " 00000");
+    assert_eq!(agc.cpu().restarts(), 0);
+}
+
+#[test]
+fn self_check_finds_a_corrupted_rope_word() {
+    let rope = apollosim_rope::Rope::luminary099();
+    let mut banks = Box::new(*rope.banks());
+    banks[0o37][0o100] ^= 1;
+    let mut agc = Computer::new(banks);
+    self_check(&mut agc);
+    let mut seconds = 0;
+    while !agc.display().light(Light::Prog) {
+        run(&mut agc, 1.0);
+        seconds += 1;
+        assert!(seconds < 130, "no alarm");
+    }
+    use Key::{Digit, Entr, Noun, Verb};
+    keys(
+        &mut agc,
+        &[Verb, Digit(0), Digit(5), Noun, Digit(0), Digit(9), Entr],
+    );
+    run(&mut agc, 0.5);
+    assert_eq!(agc.display().r[0].text(), " 01102", "self-check alarm");
+    assert_eq!(self_check_errors(&mut agc), " 00001");
+}
+
+#[test]
+fn show_banksum_matches_every_bank() {
+    use Key::{Digit, Entr, Rset, Verb};
+    let mut agc = luminary();
+    run(&mut agc, 3.0);
+    keys(&mut agc, &[Rset]);
+    keys(&mut agc, &[Verb, Digit(9), Digit(1), Entr]);
+    for bank in 0..0o44_u32 {
+        if bank > 0 {
+            keys(&mut agc, &[Verb, Digit(3), Digit(3), Entr]);
+        }
+        run(&mut agc, 2.0);
+        let display = agc.display();
+        assert_eq!(
+            display.noun.text(),
+            "01",
+            "bank {bank:o}: {}",
+            text(display)
+        );
+        let number = format!(" {bank:05o}");
+        let complement = format!(" {:05o}", 0o77777 - bank);
+        assert_eq!(display.r[1].text(), number, "R2: the bank");
+        let sum = display.r[0].text();
+        assert!(
+            sum == number || sum == complement,
+            "bank {bank:o}: sum {sum}"
+        );
+    }
+}

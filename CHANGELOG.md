@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Emulator validation (APS-85): Luminary099's self-check (option 10) runs clean for two full
+  passes, catches a corrupted rope word with alarm 01102, and SHOW-BANKSUM matches all 36 banks.
+
 - The emulated computer and its DSKY (APS-84): `emulator::Computer` implements `Agc`.
   - Channel 10 relay words drive the digits, signs and warning lamps, and channels 11 and 13
     drive the other lamps.
