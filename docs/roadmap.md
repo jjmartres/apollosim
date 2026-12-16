@@ -1412,6 +1412,14 @@ AGC self-check programs and reference traces, so that its accuracy is proven.
 - The AGC self-check (SELF-CHECK / Validation suite) runs to completion.
 - Instruction traces match a reference emulator on recorded scenarios.
 
+**Notes:** Luminary099's own checks run on the emulator, through the DSKY (tests in
+`emulator/computer_tests.rs`). Self-check option 10 (V21N27E 00010E: erasable and fixed memory)
+makes two full passes on the flown rope with no error. A single flipped bit in bank 37 is caught
+after about 64 s (alarm 01102, one error in V05N08). SHOW-BANKSUM (V91, V33) shows every bank's
+sum equal to ± its number. The Virtual AGC Validation suite needs yaYUL to assemble, and trace
+comparison needs yaAGC built and run locally; neither is done yet. APS-83's instruction-by-
+instruction review against the yaAGC engine (SRC-31) stands in for them.
+
 ### APS-86 · [Story] Spacecraft interfaces for the emulator
 
 | Field | Value |
