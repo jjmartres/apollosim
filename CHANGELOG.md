@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Flight recorder, replay and debrief (APS-73). A flight records its options, seed, DSKY keys and
+  every change of the crew's controls by step (`scenario::Recording`); `Flight::replaying` flies
+  it again to the bit, the player's own inputs ignored, REPLAY in the header. A one-second trace
+  keeps the altitude, altitude rate and descent propellant (`scenario::Sample`). The debrief
+  (`d` in flight, and by itself 10 s after the LM comes to rest) charts them against Apollo 11's
+  sourced profile (`debrief::ALTITUDE`, `RATE`, `fuel_profile`: SRC-08 at PDI, the ALSJ
+  commentary and the crew's call-outs) and gives the outcome, the distance from the target, the
+  propellant left, the touchdown speed and a score out of 100 (a game rule: `debrief::score`);
+  `r` replays, `Esc` returns to the flight. The tui's `DebriefView` draws it; a "debrief"
+  mock-up joins the screenshots.
+
 - Apollo 11 powered descent scenario (APS-72): launching "05 Powered descent" flies it. The
   simulation's `scenario::Flight::apollo11` starts at GET 102:23:05, ten minutes before PDI, on the
   orbit through the mission report's best-estimate PDI point (49,376 ft, 5,564.9 ft/s, 0.03°, at

@@ -5,7 +5,8 @@ terminal lifecycle (raw mode, alternate screen, event loop). It also owns the pl
 file (`settings.toml` in the platform configuration folder; see the
 [settings](../../README.md#settings)). It opens on the mission select screen; launching the
 powered descent flies the Apollo 11 scenario (`apollosim_sim::scenario`) in the cockpit, every
-instrument drawn from it, the crew's controls bound to keys (`keys.rs`).
+instrument drawn from it, the crew's controls bound to keys (`keys.rs`); the debrief and the
+replay follow the landing.
 
 | | |
 | --- | --- |

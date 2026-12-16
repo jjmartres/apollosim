@@ -29,6 +29,8 @@ pub enum Action {
     DskyDigit,
     /// Works a crew control (APS-72).
     Crew(Control),
+    /// Opens the debrief of the flight (APS-73).
+    Debrief,
 }
 
 /// A crew control: a switch or a hand-controller click, acting on the flight.
@@ -147,6 +149,15 @@ pub const BINDINGS: &[Binding] = &[
         Window,
         &[Char('-')],
         Action::Slower,
+    ),
+    bind(
+        "Mission",
+        "d",
+        "Debrief: the flight against Apollo 11, a score; r replays, Esc returns",
+        None,
+        Any,
+        &[Char('d')],
+        Action::Debrief,
     ),
     bind(
         "DSKY",
@@ -457,6 +468,35 @@ pub const SELECT_ROWS: [(&str, &str); 2] = [
     ("Enter", "Launch it (phases coming soon cannot be launched)"),
 ];
 
+/// The footer of the debrief (APS-73).
+pub const DEBRIEF_FOOTER: [Hint<'static>; 5] = [
+    Hint {
+        key: "r",
+        label: "replay",
+        priority: 9,
+    },
+    Hint {
+        key: "esc",
+        label: "flight",
+        priority: 9,
+    },
+    Hint {
+        key: "t",
+        label: "theme",
+        priority: 6,
+    },
+    Hint {
+        key: "?",
+        label: "help",
+        priority: 7,
+    },
+    Hint {
+        key: "q",
+        label: "quit",
+        priority: 8,
+    },
+];
+
 /// The footer of the mission select screen.
 pub const SELECT_FOOTER: [Hint<'static>; 5] = [
     Hint {
@@ -638,6 +678,7 @@ mod tests {
             both(Char(char::from(b'0' + n)), Action::Dsky(Key::Digit(n)));
         }
         assert_eq!(action(Char('z'), View::Window), None);
+        both(Char('d'), Action::Debrief);
         use KeyCode::{Down, Left, Right, Up};
         for (code, control) in [
             (Char('a'), Control::Mode),

@@ -55,6 +55,7 @@
 
 pub mod canvas;
 mod cross_pointer;
+mod debrief;
 mod dsky;
 mod fdai;
 mod gauge;
@@ -75,6 +76,7 @@ pub mod window;
 
 pub use canvas::{HalfBlocks, Pixels};
 pub use cross_pointer::{CrossPointer, CrossPointerReading, PointerScale, pointer_deflection};
+pub use debrief::{DebriefView, outcome_name};
 pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};
 pub use fdai::{
     Fdai, FdaiReading, RateScale, error_deflection, rate_deflection, readouts, stable_to_body,

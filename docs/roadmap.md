@@ -1237,6 +1237,13 @@ can compare it with Apollo 11.
 - The debrief shows altitude/velocity/fuel charts against the Apollo 11 profile,
   plus a score.
 
+**Notes:** the flight records its options, seed, DSKY keys and crew-control changes by step;
+`Flight::replaying` flies them again bit for bit (tested with PRO answers, redesignation, ATT
+HOLD and ROD clicks). The one-second trace is charted against the sourced Apollo 11 points
+(`apollosim_sim::debrief`): SRC-08 at PDI, the ALSJ commentary's altitudes (placed at the line
+they follow, up to 20 s early) and the crew's call-outs. The score is a game rule. Recordings are
+not yet saved to disk: that is for APS-74.
+
 ### APS-74 · [Story] Save and resume
 
 | Field | Value |
