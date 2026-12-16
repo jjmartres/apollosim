@@ -1182,6 +1182,12 @@ screen, so that I can start where I like.
 - Matches the mock-up: phase list, briefing, difficulty and duration.
 - Phases not yet implemented are shown as "coming soon" and cannot be launched.
 
+**Notes:** `apollosim` opens the screen; the phases come from `apollosim_sim::mission::PHASES`
+(only 05 Powered descent can be flown: 12 min from PDI to contact per SRC-06, difficulty 3 and
+alarms 1201 · 1202 as in the mock-up; no figures are given for the phases coming soon). Enter
+opens the pre-flight cockpit, which the descent scenario fills (APS-72), and going back to the
+screen from the cockpit comes with it. The Earthrise art takes 12 ms to paint, so it is cached.
+
 ### APS-72 · [Story] Apollo 11 powered descent scenario
 
 | Field | Value |

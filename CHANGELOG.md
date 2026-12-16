@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Mission select screen (APS-71): `apollosim` now opens a title screen, as in the mock-up, with
+  the Earthrise art, the APOLLOSIM title, the nine phases of Apollo 11 and the chosen phase's
+  briefing (difficulty, duration, program alarms). `↑`/`↓` (or `k`/`j`) choose and `Enter`
+  launches. Only the powered descent can be flown: it opens the cockpit, and the mission clock
+  starts there, from 000:00:00. The other phases read "coming soon" and cannot be launched. On
+  this screen no key reaches the computer; `t`, `?` and `q` work as everywhere. The phases come
+  from one catalogue, the simulation's `mission::PHASES`; the screen is the `MissionSelect`
+  widget, whose art is kept in an `ArtCache` (12 ms to paint at 160×46, 0.12 ms a frame after).
+  `apollosim dsky` still opens the DSKY sandbox directly.
 - CAPCOM call-outs (APS-65): the simulation's `capcom::Capcom` speaks when the vehicle's state
   calls for it, with the words and delays of the Apollo 11 transcript: the Go on a 1201 or 1202
   alarm (27 s for the first, 6 s and "Same type" after), the throttle down acknowledged, "looking

@@ -60,8 +60,10 @@ pub struct Options {
 /// The screen the command line asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Screen {
-    /// The cockpit.
+    /// The mission select screen, where the simulator starts (APS-71).
     #[default]
+    Missions,
+    /// The cockpit, once a phase is launched.
     Cockpit,
     /// A full-screen DSKY to practise on (`apollosim dsky`).
     Dsky,
@@ -626,7 +628,7 @@ mod tests {
             theme: None,
             nerd_font: Some(true),
             colors: Some(ColorMode::Palette256),
-            screen: Screen::Cockpit,
+            screen: Screen::Missions,
             apollo11_alarms: false,
         };
         let (look, _) = play_with(options, ColorDepth::TrueColor, &file, 0);
