@@ -1388,6 +1388,12 @@ widget, so that the real software can be operated from the keyboard.
   keystrokes raise KEYRUPT through channel 15.
 - Luminary099 boots, and V35 (lamp test) and V16N36 work interactively.
 
+**Notes:** `apollosim-agc::emulator::Computer` puts the CPU behind the `Agc` interface. Relay
+words on channel 10 set the digits, signs and row-12 lamps; channels 11 and 13 and the GOJAM latch
+drive the other lamps (SRC-04, SRC-31); keycodes go to channel 15 with KEYRUPT1 and PRO holds
+channel 32 bit 14 for 0.25 s. Luminary099 boots to the cold-start alarm 1107 (V05N09), and V35 and
+V16N36 work (tested). Choosing it in the application comes with APS-87.
+
 ### APS-85 · [Story] Self-check validation
 
 | Field | Value |

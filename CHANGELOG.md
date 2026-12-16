@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The emulated computer and its DSKY (APS-84): `emulator::Computer` implements `Agc`.
+  - Channel 10 relay words drive the digits, signs and warning lamps, and channels 11 and 13
+    drive the other lamps.
+  - Keys raise KEYRUPT1 through channel 15; PRO goes to channel 32.
+  - Luminary099 answers V05N09, V35 (lamp test) and V16N36 from the keyboard.
+
 - AGC counters, timers and alarms (APS-83).
   - The scaler times TIME1 to TIME6 and LOSCALAR/HISCALAR (channels 4 and 3).
   - Counter sequences (PINC, MINC, PCDU, MCDU, DINC, SHINC, SHANC) steal a memory cycle each;
