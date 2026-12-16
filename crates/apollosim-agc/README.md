@@ -21,6 +21,10 @@ AGC emulator (`emulator`, APS-80, in progress):
   - every basic instruction and extracode, timed in memory cycles (11.72 µs);
   - INDEX through the B register, as on the hardware;
   - interrupts in priority order, with ZRUPT/BRUPT and RESUME.
+- Counters and alarms (APS-83): the scaler (1/3200 s) drives TIME1–TIME6 and channels 3–4;
+  counter sequences steal one memory cycle each (`Cpu::count`); the TC trap, rupt lock and night
+  watchman restart the computer (GOJAM), latching their bit in channel 77.
+- Behaviour the manual leaves open follows the Virtual AGC engine (SRC-31).
 - The rope is passed in as banks of words: this crate does not depend on `apollosim-rope`
   except in its tests.
 
