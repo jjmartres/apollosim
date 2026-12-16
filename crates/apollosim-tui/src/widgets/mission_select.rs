@@ -44,7 +44,12 @@ pub struct MissionSelect<'a> {
     theme: &'a Theme,
     phases: &'a [Phase],
     chosen: usize,
+    options: &'a [Choice<'a>],
 }
+
+/// A difficulty option shown in the briefing of a phase that can be flown: its key, its name and
+/// its setting, e.g. `("a", "alarms", "off")`.
+pub type Choice<'a> = (&'a str, &'a str, &'a str);
 
 impl<'a> MissionSelect<'a> {
     /// The screen for `phases` with `chosen` (clamped to the list) chosen, drawn with `theme`.
@@ -53,7 +58,13 @@ impl<'a> MissionSelect<'a> {
             theme,
             phases,
             chosen,
+            options: &[],
         }
+    }
+
+    /// Lists the difficulty `options` under the briefing of a phase that can be flown.
+    pub fn options(self, options: &'a [Choice<'a>]) -> Self {
+        Self { options, ..self }
     }
 }
 
@@ -273,11 +284,25 @@ impl MissionSelect<'_> {
                 .render(Rect::new(x, y, width, 1).intersection(row), buf);
             x = x.saturating_add(width + 1);
         }
+        if phase.flight.is_none() {
+            return;
+        }
+        for (y, (key, name, value)) in (y.saturating_add(2)..inner.bottom()).zip(self.options) {
+            let x = put_span(buf, inner, inner.x, y, key, Style::new().fg(t.mauve));
+            let x = put_span(buf, inner, x + 1, y, name, body);
+            put(buf, inner, x + 1, y, value, Style::new().fg(t.lavender));
+        }
     }
 }
 
+/// Writes `text` at (`x`, `y`) inside `clip`; returns the column after it.
+fn put_span(buf: &mut Buffer, clip: Rect, x: u16, y: u16, text: &str, style: Style) -> u16 {
+    put(buf, clip, x, y, text, style);
+    x.saturating_add(u16::try_from(text.chars().count()).unwrap_or(u16::MAX))
+}
+
 /// `text` cut into lines of at most `width` characters at spaces (a longer word is cut).
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     let mut line = String::new();
     for word in text.split_whitespace() {
@@ -670,6 +695,32 @@ mod tests {
         let mut fresh = Buffer::empty(wide);
         MissionSelect::new(&latte, &PHASES, FIRST).render(wide, &mut fresh);
         assert_eq!(buf, fresh);
+    }
+
+    #[test]
+    fn the_options_are_listed_for_a_phase_that_can_be_flown() {
+        let options = [("a", "alarms", "on"), ("f", "fuel margin", "tight")];
+        let theme = Theme::default();
+        let area = Rect::new(0, 0, 120, 34);
+        let draw_with = |chosen| {
+            let mut buf = Buffer::empty(area);
+            MissionSelect::new(&theme, &PHASES, chosen)
+                .options(&options)
+                .render(area, &mut buf);
+            text(&buf)
+        };
+        let flown = draw_with(FIRST);
+        assert!(flown.contains("a alarms on"), "{flown}");
+        assert!(flown.contains("f fuel margin tight"), "{flown}");
+        let soon = draw_with(0);
+        assert!(!soon.contains("alarms on"), "{soon}");
+        // Without options, the screen is unchanged.
+        assert_eq!(
+            text(&draw(120, 34, FIRST)),
+            flown
+                .replace("a alarms on", "           ")
+                .replace("f fuel margin tight", "                   ")
+        );
     }
 
     #[test]

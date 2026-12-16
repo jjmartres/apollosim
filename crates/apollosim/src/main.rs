@@ -46,7 +46,10 @@ fn main() -> ExitCode {
         &mut io::stdout(),
         &mut io::stderr(),
         |options| {
-            let screen = options.screen;
+            let launch = app::Start {
+                screen: options.screen,
+                alarms: options.apollo11_alarms,
+            };
             // The simplified Lunar Guidance Computer, idling in P00, or loaded as on Apollo 11.
             let mut lgc = if options.apollo11_alarms {
                 Lgc::apollo11_alarms()
@@ -66,7 +69,7 @@ fn main() -> ExitCode {
                     let result = app::run(
                         &mut terminal,
                         look,
-                        screen,
+                        launch,
                         save,
                         &mut lgc,
                         || start.elapsed(),

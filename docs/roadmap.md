@@ -1186,7 +1186,7 @@ screen, so that I can start where I like.
 (only 05 Powered descent can be flown: 12 min from PDI to contact per SRC-06, difficulty 3 and
 alarms 1201 · 1202 as in the mock-up; no figures are given for the phases coming soon). Enter
 opens the pre-flight cockpit, which the descent scenario fills (APS-72), and going back to the
-screen from the cockpit comes with it. The Earthrise art takes 12 ms to paint, so it is cached.
+screen from the cockpit comes with it (both done in APS-72). The Earthrise art takes 12 ms to paint, so it is cached.
 
 ### APS-72 · [Story] Apollo 11 powered descent scenario
 
@@ -1207,6 +1207,16 @@ touchdown, so that I can live the real landing.
   sources.
 - With no input, the simplified AGC lands within 1 km of the nominal target.
 - Difficulty options: alarms on/off, landing site boulder field, fuel margin.
+
+**Notes:** `apollosim_sim::scenario::Flight::apollo11` starts at GET 102:23:05 (PDI − 10 min)
+on the orbit through the SRC-08 best-estimate PDI point, with LM-5's masses (table B-1 less the
+loads; the DOI propellant by the rocket equation) and the computer in P63; the descent
+configuration sets AUTO, the computer in control, auto throttle and the engine armed. Answering
+PRO at V99 and V06N64 only, it lands within 1 km of the target (P64 at 102:41:27, flown
+102:41:32); every option combination still lands. The options are chosen on the select screen
+(`a`, `b`, `f`); the cockpit draws every instrument live; `Esc` returns to the select screen.
+The crew's controls, proposed as APS-111, are bound to keys here: without them the descent
+could not be flown by hand. A flying frame takes about 1.5 ms at 160×48 in release.
 
 ### APS-73 · [Story] Flight recorder, replay and debrief
 

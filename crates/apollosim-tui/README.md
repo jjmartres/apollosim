@@ -61,7 +61,7 @@ DSKY (`widgets`):
 Help and footer (`widgets`):
 - `ReferencePanel` is the verb/noun cheat sheet of a computer's `Reference`: a filter line, then
   the matching verbs, nouns (one line per register: layout, unit, name) and programs, scrolled.
-- `HelpOverlay` is a centred panel listing key bindings by `Section`, cleared beneath and clipped to its area.
+- `HelpOverlay` is a centred panel listing key bindings by `Section`, cleared beneath and clipped to its area; taller than the area, it lays the sections out in two columns, the actions wrapped.
 - `KeyHints` is a one-row footer of `Hint`s. It drops whole entries, lowest priority first, when the row is too narrow.
 
 Layout (`layout`):

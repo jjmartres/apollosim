@@ -109,6 +109,18 @@ impl<M: Model> Simulation<M> {
         self.commands = agc.step(STEP, &self.sensors);
     }
 
+    /// The same simulation on `terrain` (APS-72: the boulder option).
+    pub fn with_terrain(mut self, terrain: Terrain) -> Self {
+        self.terrain = terrain;
+        self
+    }
+
+    /// The same simulation with its clock at `met`: a run that starts at a ground elapsed time.
+    pub fn starting_at(mut self, met: SimClock) -> Self {
+        self.met = met;
+        self
+    }
+
     /// The mission elapsed time.
     pub fn met(&self) -> SimClock {
         self.met

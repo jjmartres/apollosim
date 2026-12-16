@@ -46,6 +46,11 @@ It holds:
 - **CAPCOM** (`capcom`): Mission Control's call-outs triggered by the vehicle's state (alarms,
   throttle down, burn time, P64, DES QTY, shutdown after contact) with the delays of the Apollo 11
   transcript, each said once.
+- **Scenario** (`scenario`): the Apollo 11 powered descent. `Flight::apollo11(Options)` builds the
+  world ten minutes before PDI (GET 102:23:05) from SRC-08's PDI point, target and LM-5 masses,
+  with the simplified computer in P63, the event log and CAPCOM; `Flight::step` advances them
+  together; `rod` and `rhc` take the crew's clicks for one step. Options: the Apollo 11 alarms,
+  the boulder fields, the fuel margin (`FuelMargin`).
 - **Attitude** (`attitude`): `RigidBody<M>` turns a model's torque into angular acceleration with
   Euler's equations; the inertia follows the mass through the flight software's own one-jet
   acceleration fits. `simulation::Lm` is the LM in flight: `RigidBody<Gravity<(Dps, Rcs)>>`.

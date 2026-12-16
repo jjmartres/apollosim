@@ -3,7 +3,9 @@
 The **application**: the `apollosim` executable. It wires the layers together and owns the
 terminal lifecycle (raw mode, alternate screen, event loop). It also owns the player's settings
 file (`settings.toml` in the platform configuration folder; see the
-[settings](../../README.md#settings)). Today it shows the cockpit shell with the pre-flight information.
+[settings](../../README.md#settings)). It opens on the mission select screen; launching the
+powered descent flies the Apollo 11 scenario (`apollosim_sim::scenario`) in the cockpit, every
+instrument drawn from it, the crew's controls bound to keys (`keys.rs`).
 
 | | |
 | --- | --- |

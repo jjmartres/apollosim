@@ -10,11 +10,18 @@ use std::{cell::RefCell, io, time::Duration};
 use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key},
+    io::{Clicks, ModeControl},
     reference::Reference,
 };
 use apollosim_sim::{
+    dps::RATED_THRUST,
+    math::Vec3,
     mission::{FIRST, PHASES},
+    moon::sun,
+    rcs,
+    scenario::{Flight, Options},
     simulation::Simulation,
+    sky::{sky, stars},
     time::TimeControl,
 };
 use apollosim_tui::{
@@ -22,12 +29,14 @@ use apollosim_tui::{
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
     widgets::{
-        ArtCache, Dsky, HelpOverlay, Hint, KeyHints, MissionSelect, Panel, Pill, ReferencePanel,
-        blink_on, key_at,
+        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, Dsky, Entry, Fdai,
+        FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect, Panel, Pill, Pixels,
+        PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
+        ReferencePanel, TapeMeter, TapeReading, Timeline, blink_on, key_at, log_lines,
     },
 };
 
-use crate::keys::{self, Action};
+use crate::keys::{self, Action, Control};
 use crate::settings::Screen;
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
@@ -55,6 +64,15 @@ pub struct Look {
     pub depth: ColorDepth,
 }
 
+/// Where a run starts: the screen, and the alarms option's first setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Start {
+    /// The mission select screen, the cockpit or the DSKY sandbox.
+    pub screen: Screen,
+    /// The Apollo 11 alarms option's first setting on the mission select screen.
+    pub alarms: bool,
+}
+
 /// What a run did, for tests and diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -67,7 +85,8 @@ pub struct Stats {
 /// Runs the simulator until a quit key (`q` or `Esc`) or an error.
 ///
 /// - `look` is how to draw; `t` switches to the next flavor and hands it to `save`.
-/// - `screen` is the cockpit or the DSKY sandbox, where the DSKY always has the focus.
+/// - `start` is the screen (the mission select screen, the cockpit or the DSKY sandbox, where the
+///   DSKY always has the focus) and the Apollo 11 alarms option's first setting.
 /// - `agc` is the computer: DSKY keys go to it, each simulation step steps it (with neutral
 ///   sensor data until the flight dynamics exist, APS-40), and the DSKY panel shows its display.
 /// - `now` gives monotonic real time since an arbitrary origin.
@@ -80,7 +99,7 @@ pub struct Stats {
 pub fn run<B, S, C, E>(
     terminal: &mut Terminal<B>,
     look: Look,
-    screen: Screen,
+    start: Start,
     mut save: S,
     agc: &mut dyn Agc,
     mut now: C,
@@ -93,6 +112,7 @@ where
     C: FnMut() -> Duration,
     E: FnMut(Duration) -> io::Result<Option<Event>>,
 {
+    let Start { screen, alarms } = start;
     let mut app = App {
         look,
         screen,
@@ -101,6 +121,10 @@ where
             Screen::Dsky => View::Dsky,
         },
         chosen: FIRST,
+        options: Options {
+            alarms,
+            ..Options::default()
+        },
         ..App::default()
     };
     let mut frames = 0;
@@ -109,17 +133,27 @@ where
     loop {
         let t = now();
         for _ in 0..app.time.advance(t.saturating_sub(last)) {
-            // The MET, the vehicle and the computer advance together; the commands drive nothing
-            // until the descent engine exists (APS-42). Nothing flies on the mission select
-            // screen: the clock starts at launch.
-            if app.screen != Screen::Missions {
-                app.sim.step(agc);
+            // A flight steps its world and its own computer; the cockpit opened directly and the
+            // sandbox step `agc`. Nothing flies on the mission select screen.
+            match (&mut app.flight, app.screen) {
+                (_, Screen::Missions) => continue,
+                (Some(flight), _) => flight.step(),
+                (None, _) => app.sim.step(agc),
             }
+            app.steps += 1;
         }
         last = t;
         app.elapsed = t;
-        app.dsky = *agc.display();
-        app.tables = agc.reference();
+        match &app.flight {
+            Some(flight) => {
+                app.dsky = *flight.lgc.display();
+                app.tables = flight.lgc.reference();
+            }
+            None => {
+                app.dsky = *agc.display();
+                app.tables = agc.reference();
+            }
+        }
         let completed = terminal.draw(|frame| draw(frame, &app))?;
         app.area = completed.area;
         frames += 1;
@@ -136,11 +170,14 @@ where
                 Flow::Quit => {
                     return Ok(Stats {
                         frames,
-                        steps: app.sim.met().steps(),
+                        steps: app.steps,
                     });
                 }
                 Flow::Themed => save(app.look.flavor),
-                Flow::Keypad(input) => agc.key(input),
+                Flow::Keypad(input) => match &mut app.flight {
+                    Some(flight) => flight.key(input),
+                    None => agc.key(input),
+                },
                 Flow::Continue => {}
             }
             // Take whatever else is pending, then redraw.
@@ -171,6 +208,16 @@ struct App {
     screen: Screen,
     /// The phase chosen on the mission select screen, an index in [`PHASES`].
     chosen: usize,
+    /// The difficulty options chosen on the mission select screen.
+    options: Options,
+    /// The flight launched from the mission select screen, if any (APS-72).
+    flight: Option<Box<Flight>>,
+    /// The instrument switches.
+    switches: Switches,
+    /// Simulation steps taken.
+    steps: u64,
+    /// The pixels of the half-block instruments, reused from frame to frame.
+    pixels: RefCell<Pixels>,
     /// The mission select art as last painted: it costs more than a frame.
     art: RefCell<ArtCache>,
     /// The main view: shown in compact mode, focused in full mode; always the DSKY in the sandbox.
@@ -189,6 +236,17 @@ struct App {
     pressed: Option<(Key, Duration)>,
     /// The area of the last frame, to find what a click hits.
     area: Rect,
+}
+
+/// The instrument switches the crew sets: the sources and scales of what the instruments show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Switches {
+    /// MODE SEL: the tapes' and the cross-pointer's source.
+    mode: ModeSelect,
+    /// X-POINTER SCALE.
+    pointer: PointerScale,
+    /// PRPLNT QTY MON.
+    monitor: QuantityMonitor,
 }
 
 /// The open reference panel: what is typed, and how far it is scrolled.
@@ -228,8 +286,12 @@ impl App {
             return Flow::Continue;
         }
         match keys::action(code, self.view) {
-            // Esc closes the help first; q always quits.
+            // Esc closes the help first, then leaves a flight; q always quits.
             Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
+            Some(Action::Quit) if self.flight.is_some() && code == KeyCode::Esc => {
+                self.flight = None;
+                self.screen = Screen::Missions;
+            }
             Some(Action::Quit) => return Flow::Quit,
             Some(Action::Help) => self.help = !self.help,
             Some(Action::Reference) if !self.help => self.search = Some(Search::default()),
@@ -244,9 +306,62 @@ impl App {
             Some(Action::View) if self.screen == Screen::Cockpit => self.view = self.view.toggle(),
             Some(Action::View) => {}
             Some(Action::Dsky(key)) => return self.press(key),
+            Some(Action::Crew(control)) => self.control(control),
             Some(Action::DskyDigit) | None => {}
         }
         Flow::Continue
+    }
+
+    /// Works a crew control. The instrument switches turn without a flight too; the others act
+    /// on the flight only.
+    fn control(&mut self, control: Control) {
+        let s = &mut self.switches;
+        match control {
+            Control::ModeSelect => {
+                s.mode = match s.mode {
+                    ModeSelect::LandingRadar => ModeSelect::Pgncs,
+                    ModeSelect::Pgncs => ModeSelect::Ags,
+                    ModeSelect::Ags => ModeSelect::LandingRadar,
+                };
+            }
+            Control::PointerScale => {
+                s.pointer = match s.pointer {
+                    PointerScale::Hi => PointerScale::Lo,
+                    PointerScale::Lo => PointerScale::Hi,
+                };
+            }
+            Control::Monitor => {
+                s.monitor = match s.monitor {
+                    QuantityMonitor::Des1 => QuantityMonitor::Des2,
+                    QuantityMonitor::Des2 => QuantityMonitor::Off,
+                    QuantityMonitor::Off => QuantityMonitor::Des1,
+                };
+            }
+            _ => {}
+        }
+        let pgncs = self.switches.mode == ModeSelect::Pgncs;
+        let Some(flight) = &mut self.flight else {
+            return;
+        };
+        flight.crew_mut().mode_select_pgncs = pgncs;
+        match control {
+            Control::Mode => {
+                let crew = flight.crew_mut();
+                crew.mode_control = match crew.mode_control {
+                    ModeControl::Auto => ModeControl::AttitudeHold,
+                    _ => ModeControl::Auto,
+                };
+            }
+            Control::Rod(clicks) => flight.rod(i32::from(clicks)),
+            Control::Rhc(roll, pitch, yaw) => flight.rhc(Clicks {
+                roll: i32::from(roll),
+                pitch: i32::from(pitch),
+                yaw: i32::from(yaw),
+            }),
+            Control::Abort => flight.crew_mut().abort = true,
+            Control::AbortStage => flight.crew_mut().abort_stage = true,
+            Control::ModeSelect | Control::PointerScale | Control::Monitor => {}
+        }
     }
 
     /// A key on the mission select screen: arrows choose, Enter launches a phase that can be
@@ -262,10 +377,16 @@ impl App {
             }
             KeyCode::Enter if !self.help => {
                 if PHASES[self.chosen].flyable() {
+                    let mut flight = Flight::apollo11(self.options);
+                    flight.crew_mut().mode_select_pgncs = self.switches.mode == ModeSelect::Pgncs;
+                    self.flight = Some(Box::new(flight));
                     self.screen = Screen::Cockpit;
                     self.view = View::default();
                 }
             }
+            KeyCode::Char('a') if !self.help => self.options.alarms = !self.options.alarms,
+            KeyCode::Char('b') if !self.help => self.options.boulders = !self.options.boulders,
+            KeyCode::Char('f') if !self.help => self.options.fuel = self.options.fuel.next(),
             _ => match keys::action(code, self.view) {
                 Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
                 Some(Action::Quit) => return Flow::Quit,
@@ -409,7 +530,15 @@ fn missions(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
     let flavor_width = u16::try_from(flavor.chars().count()).unwrap_or(0);
     let fx = header.right().saturating_sub(flavor_width + 1);
     put(buf, header, fx, flavor, Style::new().fg(t.lavender));
-    MissionSelect::new(t, &PHASES, app.chosen).render_cached(main, buf, &mut app.art.borrow_mut());
+    let o = app.options;
+    let options = [
+        ("a", "alarms", if o.alarms { "on" } else { "off" }),
+        ("b", "boulders", if o.boulders { "on" } else { "off" }),
+        ("f", "fuel margin", o.fuel.name()),
+    ];
+    MissionSelect::new(t, &PHASES, app.chosen)
+        .options(&options)
+        .render_cached(main, buf, &mut app.art.borrow_mut());
     let hints = if app.help {
         keys::footer(true, app.view)
     } else {
@@ -455,6 +584,10 @@ fn cockpit(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
             header(buf, t, &c, app);
             let hints = footer(app);
             KeyHints::new(t, &hints).render(c.footer, buf);
+            if let Some(flight) = &app.flight {
+                instruments(buf, t, &c, app, flight);
+                return;
+            }
             if let Some(window) = c.window {
                 let panel = Panel::new(t, "CDR window · pre-flight")
                     .accent(t.blue)
@@ -482,6 +615,96 @@ fn cockpit(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
     }
 }
 
+/// The cockpit in flight: the commander's window, the DSKY, the FDAI, the tapes and the
+/// cross-pointer, the propulsion panel and the mission log, all read from `flight`.
+fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Flight) {
+    let sim = &flight.sim;
+    let state = sim.state();
+    let commands = sim.commands();
+    let sensors = sim.sensors();
+    let dps = &sim.model().inner().inner().0;
+    let get = flight.get().elapsed().as_secs_f64();
+    let actual = dps.thrust() / RATED_THRUST;
+    let mut pixels = app.pixels.borrow_mut();
+    if let Some(window) = c.window {
+        let panel = Panel::new(t, "CDR window")
+            .accent(t.blue)
+            .focused(app.view == View::Window);
+        let inner = panel.block().inner(window);
+        panel.render(window, buf);
+        let catalogue = stars(get);
+        let mut view =
+            CommanderWindow::new(t, sim.terrain(), state.position, state.attitude, sun())
+                .sky(sky(get), &catalogue)
+                .shadow()
+                .dust(actual, get);
+        if let Some(burn) = &flight.lgc.burn {
+            let [x, y, z] = burn.landing.site;
+            view = view.site(Vec3::new(x, y, z));
+        }
+        view.render(inner, buf, &mut pixels);
+    }
+    if let Some(dsky) = c.dsky {
+        dsky_panel(buf, t, dsky, "DSKY · LGC", app.view == View::Dsky, app);
+    }
+    let fdai = instrument(buf, t, c.fdai, "FDAI", t.lavender);
+    let r = state.rates;
+    Fdai::new(
+        t,
+        FdaiReading {
+            cdu: sensors.imu.cdu,
+            rates: [r.x, r.y, r.z],
+            needles: commands.needles,
+            scale: RateScale::Fine,
+        },
+    )
+    .render(fdai, buf, &mut pixels);
+    let tapes = instrument(buf, t, c.tapes, "ALT · ALT RATE · X-POINTER", t.sapphire);
+    let [meter, pointer] = Layout::horizontal([Constraint::Length(19), Constraint::Fill(1)])
+        .spacing(1)
+        .areas(tapes);
+    let s = app.switches;
+    TapeMeter::new(
+        t,
+        TapeReading::select(s.mode, &sensors.radar, commands.altitude_meter),
+    )
+    .render(meter, buf, &mut pixels);
+    CrossPointer::new(
+        t,
+        CrossPointerReading::select(s.mode, s.pointer, &sensors.radar, commands.cross_pointer),
+    )
+    .render(pointer, buf, &mut pixels);
+    let propulsion = instrument(buf, t, c.propulsion, "PROPULSION", t.peach);
+    PropulsionPanel::new(
+        t,
+        PropulsionReading::new(
+            &dps.propellant(state),
+            s.monitor,
+            commands.thrust,
+            actual,
+            rcs::quantity(state.masses.rcs),
+            dps.low_level(),
+        ),
+    )
+    .render(propulsion, buf);
+    let log = instrument(buf, t, c.log, "MISSION LOG", t.mauve);
+    let lines = log_lines(flight.events.events());
+    let shown = usize::from(log.height).div_ceil(2);
+    let entries: Vec<Entry> = lines[lines.len().saturating_sub(shown)..]
+        .iter()
+        .map(|l| l.entry())
+        .collect();
+    Timeline::new(t, &entries).render(log, buf);
+}
+
+/// An instrument's panel; returns its inside.
+fn instrument(buf: &mut Buffer, t: &Theme, area: Rect, title: &str, accent: Color) -> Rect {
+    let panel = Panel::new(t, title).accent(accent);
+    let inner = panel.block().inner(area);
+    panel.render(area, buf);
+    inner
+}
+
 /// The run state as a pill: the word, not only the colour.
 fn state_pill<'a>(t: &Theme, app: &App) -> Pill<'a> {
     let (state, colour) = if app.time.is_paused() {
@@ -504,17 +727,21 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     let width = name.width();
     name.render(Rect { x, ..area }.intersection(area), buf);
     x += width + 1;
-    let mut stage = format!("pre-flight · v{}", env!("CARGO_PKG_VERSION"));
+    let mut stage = match &app.flight {
+        Some(flight) => format!("Apollo 11 · powered descent · P{:02}", flight.lgc.program),
+        None => format!("pre-flight · v{}", env!("CARGO_PKG_VERSION")),
+    };
     if c.mode == Mode::Compact {
         stage = format!("{stage} › {}", app.view.name());
     }
     put(buf, area, x, &stage, Style::new().fg(t.subtext1));
 
     // Right side, from right to left.
-    let met = Pill::new(t, format!("MET {}", app.sim.met()))
-        .fg(t.crust)
-        .bg(t.green)
-        .outside(t.crust);
+    let clock = match &app.flight {
+        Some(flight) => format!("GET {}", flight.get()),
+        None => format!("MET {}", app.sim.met()),
+    };
+    let met = Pill::new(t, clock).fg(t.crust).bg(t.green).outside(t.crust);
     let warp = Pill::new(t, app.time.warp().to_string()).outside(t.crust);
     let flavor = app.look.flavor.name();
     let state = state_pill(t, app).outside(t.crust);
@@ -768,7 +995,10 @@ mod tests {
         let result = run(
             &mut terminal,
             look,
-            screen,
+            Start {
+                screen,
+                alarms: false,
+            },
             |f| saved.push(f),
             agc,
             || now.get(),
@@ -1316,7 +1546,11 @@ mod tests {
     fn every_binding_does_something() {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
-                let mut app = App::cockpit();
+                let mut app = if binding.context == "Crew" {
+                    App::flying(Options::default())
+                } else {
+                    App::cockpit()
+                };
                 if binding.focus == keys::Focus::Dsky {
                     app.view = View::Dsky;
                 }
@@ -1867,7 +2101,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_launches_the_descent_into_the_cockpit_with_the_clock_at_zero() {
+    fn enter_launches_the_descent_into_the_cockpit_ten_minutes_before_pdi() {
         // Ten seconds on the screen, then Enter, then quit on the next frame.
         let (terminal, stats, ..) = on_missions(
             (160, 48),
@@ -1878,9 +2112,20 @@ mod tests {
         );
         assert!(stats.unwrap().steps <= 1, "the clock starts at launch");
         let content = screen(&terminal);
-        assert!(content.contains("pre-flight · v"), "the cockpit");
-        assert!(content.contains("MET 000:00:00"));
+        for part in [
+            "Apollo 11 · powered descent · P63",
+            "GET 102:23:05",
+            "CDR window",
+            "FDAI",
+            "ALT · ALT RATE · X-POINTER",
+            "PROPULSION",
+            "MISSION LOG",
+            "102:23:05  P63",
+        ] {
+            assert!(content.contains(part), "{part}");
+        }
         assert!(!content.contains("Mission phases"));
+        assert!(!content.contains("coming with"), "no placeholder left");
         // Then the clock runs.
         let (_, stats, ..) = on_missions(
             (160, 48),
@@ -1890,6 +2135,188 @@ mod tests {
             ],
         );
         assert!(stats.unwrap().steps >= 49);
+    }
+
+    impl App {
+        /// The Apollo 11 descent just launched with `options`.
+        fn flying(options: Options) -> App {
+            let mut app = App {
+                options,
+                chosen: FIRST,
+                ..App::default()
+            };
+            assert_eq!(app.select_key(KeyCode::Enter), Flow::Continue);
+            assert!(app.flight.is_some());
+            app
+        }
+
+        fn flight(&self) -> &Flight {
+            self.flight.as_ref().expect("a flight")
+        }
+
+        fn type_key(&mut self, code: KeyCode) -> Flow {
+            self.handle(&Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
+        }
+    }
+
+    #[test]
+    fn the_options_are_chosen_on_the_select_screen_and_flown() {
+        let content = screen(&missions_after(""));
+        for part in ["a alarms off", "b boulders on", "f fuel margin Apollo 11"] {
+            assert!(content.contains(part), "{part}");
+        }
+        let content = screen(&missions_after("abff"));
+        for part in ["a alarms on", "b boulders off", "f fuel margin very tight"] {
+            assert!(content.contains(part), "{part}");
+        }
+        let mut app = App {
+            chosen: FIRST,
+            ..App::default()
+        };
+        for c in ['a', 'b', 'f', 'f', 'f'] {
+            app.select_key(KeyCode::Char(c));
+        }
+        app.select_key(KeyCode::Enter);
+        let options = Options {
+            alarms: true,
+            boulders: false,
+            ..Options::default()
+        };
+        assert_eq!(app.flight().options(), options);
+        assert!(!app.flight().sim.terrain().has_boulders());
+    }
+
+    #[test]
+    fn the_alarms_flag_sets_the_first_choice() {
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        let mut script = VecDeque::from([Some(Event::Key(KeyEvent::new(
+            KeyCode::Char('q'),
+            KeyModifiers::NONE,
+        )))]);
+        run(
+            &mut terminal,
+            Look::default(),
+            Start {
+                screen: Screen::Missions,
+                alarms: true,
+            },
+            |_| {},
+            &mut MockAgc::p00(),
+            || Duration::ZERO,
+            |_| Ok(script.pop_front().flatten()),
+        )
+        .unwrap();
+        assert!(screen(&terminal).contains("a alarms on"));
+    }
+
+    #[test]
+    fn esc_leaves_the_flight_for_the_select_screen_and_q_quits() {
+        let mut app = App::flying(Options::default());
+        app.help = true;
+        assert_eq!(app.type_key(KeyCode::Esc), Flow::Continue);
+        assert!(!app.help && app.flight.is_some(), "the help closes first");
+        assert_eq!(app.type_key(KeyCode::Esc), Flow::Continue);
+        assert_eq!(app.screen, Screen::Missions);
+        assert!(app.flight.is_none());
+        // A new launch starts afresh.
+        app.select_key(KeyCode::Enter);
+        assert_eq!(app.flight().get().to_string(), "102:23:05");
+        assert_eq!(app.type_key(KeyCode::Char('q')), Flow::Quit);
+        let (_, stats, ..) = on_missions(
+            (160, 48),
+            vec![
+                (secs(1.0), press(KeyCode::Enter)),
+                (secs(2.0), press(KeyCode::Esc)),
+                (secs(3.0), press(KeyCode::Esc)),
+            ],
+        );
+        assert!(stats.is_ok(), "Esc on the select screen quits");
+    }
+
+    #[test]
+    fn dsky_keys_go_to_the_flight_s_computer() {
+        let (terminal, _, _, agc) = on_missions(
+            (160, 48),
+            vec![
+                (secs(1.0), press(KeyCode::Enter)),
+                (secs(1.1), press(KeyCode::Char('v'))),
+                (secs(1.2), press(KeyCode::Char('1'))),
+                (secs(1.3), press(KeyCode::Char('6'))),
+                (secs(2.0), press(KeyCode::Char('q'))),
+            ],
+        );
+        assert!(agc.keys.is_empty(), "nothing to the sandbox computer");
+        let verb = find(&terminal, "VERB").is_some();
+        assert!(verb);
+        let mut app = App::flying(Options::default());
+        for c in ['v', '1', '6'] {
+            if let Flow::Keypad(input) = app.type_key(KeyCode::Char(c)) {
+                app.flight.as_mut().unwrap().key(input);
+            }
+        }
+        assert_eq!(app.flight().lgc.display().verb.text(), "16");
+    }
+
+    #[test]
+    fn the_crew_keys_work_the_controls() {
+        use apollosim_agc::io::ModeControl;
+        let mut app = App::flying(Options::default());
+        let crew = |app: &App| *app.flight().sim.crew();
+        assert_eq!(crew(&app).mode_control, ModeControl::Auto);
+        assert!(crew(&app).mode_select_pgncs);
+        app.type_key(KeyCode::Char('a'));
+        assert_eq!(crew(&app).mode_control, ModeControl::AttitudeHold);
+        app.type_key(KeyCode::Char('a'));
+        assert_eq!(crew(&app).mode_control, ModeControl::Auto);
+        for code in [KeyCode::Char(']'), KeyCode::Char(']'), KeyCode::Char('[')] {
+            app.type_key(code);
+        }
+        assert_eq!(crew(&app).rod_clicks, 1);
+        for code in [
+            KeyCode::Right,
+            KeyCode::Right,
+            KeyCode::Up,
+            KeyCode::Char('.'),
+            KeyCode::Char(','),
+            KeyCode::Char(','),
+        ] {
+            app.type_key(code);
+        }
+        let clicks = crew(&app).rhc_clicks;
+        assert_eq!((clicks.roll, clicks.pitch, clicks.yaw), (2, -1, -1));
+        app.type_key(KeyCode::Char('m'));
+        assert_eq!(app.switches.mode, ModeSelect::Ags);
+        assert!(!crew(&app).mode_select_pgncs);
+        app.type_key(KeyCode::Char('m'));
+        app.type_key(KeyCode::Char('m'));
+        assert!(crew(&app).mode_select_pgncs);
+        app.type_key(KeyCode::Char('x'));
+        assert_eq!(app.switches.pointer, PointerScale::Hi);
+        app.type_key(KeyCode::Char('o'));
+        assert_eq!(app.switches.monitor, QuantityMonitor::Des2);
+        app.type_key(KeyCode::Char('A'));
+        app.type_key(KeyCode::Char('S'));
+        assert!(crew(&app).abort && crew(&app).abort_stage);
+        // Without a flight, only the instrument switches turn.
+        let mut app = App::cockpit();
+        app.type_key(KeyCode::Char('a'));
+        app.type_key(KeyCode::Char('o'));
+        assert_eq!(app.switches.monitor, QuantityMonitor::Des2);
+    }
+
+    #[test]
+    fn the_compact_cockpit_flies_too() {
+        let (terminal, ..) = on_missions(
+            (120, 36),
+            vec![
+                (secs(1.0), press(KeyCode::Enter)),
+                (secs(1.5), press(KeyCode::Tab)),
+                (secs(2.0), press(KeyCode::Char('q'))),
+            ],
+        );
+        let content = screen(&terminal);
+        assert!(content.contains("GET 102:23:0"), "{content}");
+        assert!(content.contains("DSKY · LGC"));
     }
 
     #[test]
@@ -1958,7 +2385,10 @@ mod tests {
         let result = run(
             &mut terminal,
             Look::default(),
-            Screen::Cockpit,
+            Start {
+                screen: Screen::Cockpit,
+                alarms: false,
+            },
             |_| {},
             &mut MockAgc::p00(),
             || Duration::ZERO,
