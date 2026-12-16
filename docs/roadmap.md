@@ -1525,6 +1525,29 @@ so that I can understand the flight software.
 - A debug panel shows registers, the current bank and the source line from the
   Luminary099 listing; supports breakpoints and single-stepping.
 
+**Notes:** `g` opens the debugger in flight; it needs Luminary099 (`c` on the mission select
+screen).
+
+- `apollosim-rope::SourceMap` maps each rope word to its listing line: file, line, label and
+  text. It is taken from the Virtual AGC yaYUL listing (SRC-04), and every listed word is checked
+  against the rope.
+- `Computer`: breakpoints on fixed-memory words (`emulator::Location`, written `32,2776` or
+  `4020` as in the listing), `halt`, `resume` and `single_step`.
+  - A halted computer runs nothing, and its mission time waits.
+  - A single step runs one instruction, with the counter cycles and interrupt entry before it;
+    the steps run ahead of the mission time.
+- `Flight` holds still while its computer is halted.
+- The panel shows:
+  - halted or running, and the current location;
+  - FB, EB and the instruction count;
+  - A, L, Q, Z, B, and EXTEND, INHINT and RUPT;
+  - the file and line, and the listing around the instruction (`▶`) with its breakpoints (`●`).
+- Keys:
+  - `s` steps; `space` halts or runs;
+  - `b` toggles a breakpoint here; `:` toggles one at an address or label; `x` clears them;
+  - `Esc` closes the panel and lets the computer run.
+  - A breakpoint reached opens the panel.
+
 ---
 
 ## APS-90 · [Epic] Packaging & distribution

@@ -10,6 +10,7 @@ use std::{cell::RefCell, io, path::PathBuf, time::Duration};
 use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key},
+    emulator::{Location, debug::SourceMap},
     io::{Clicks, ModeControl},
     reference::Reference,
 };
@@ -30,10 +31,10 @@ use apollosim_tui::{
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
     widgets::{
-        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, DebriefView, Dsky, Entry,
-        Fdai, FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect, Panel, Pill,
-        Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
-        ReferencePanel, TapeMeter, TapeReading, Timeline, blink_on, key_at, log_lines,
+        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, DebriefView, DebuggerPanel,
+        Dsky, Entry, Fdai, FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect,
+        Panel, Pill, Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor,
+        RateScale, ReferencePanel, TapeMeter, TapeReading, Timeline, blink_on, key_at, log_lines,
     },
 };
 
@@ -252,6 +253,8 @@ struct App {
     help: bool,
     /// The verb/noun reference, while open.
     search: Option<Search>,
+    /// The AGC debugger, while open (APS-88).
+    debug: Option<Debugger>,
     /// The computer's tables, copied each frame, for the reference.
     tables: Reference,
     /// What the DSKY shows: the computer's display, copied each frame.
@@ -280,6 +283,13 @@ struct Switches {
 struct Search {
     query: String,
     offset: usize,
+}
+
+/// The open debugger: the address or label being typed, and its last word to the player.
+#[derive(Debug, Default)]
+struct Debugger {
+    input: Option<String>,
+    notice: Option<String>,
 }
 
 /// How long the LM rests on the surface before the debrief opens by itself.
@@ -318,6 +328,10 @@ impl App {
             self.search_key(code);
             return Flow::Continue;
         }
+        if !self.help && self.debug.is_some() {
+            self.debug_key(code);
+            return Flow::Continue;
+        }
         match keys::action(code, self.view) {
             // Esc closes the help first, then leaves a flight; q always quits.
             Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
@@ -329,6 +343,8 @@ impl App {
             Some(Action::Help) => self.help = !self.help,
             Some(Action::Reference) if !self.help => self.search = Some(Search::default()),
             Some(Action::Reference) => {}
+            Some(Action::Debug) if !self.help => self.debug = Some(Debugger::default()),
+            Some(Action::Debug) => {}
             Some(Action::Pause) => self.time.toggle_pause(),
             Some(Action::Faster) => self.time.faster(),
             Some(Action::Slower) => self.time.slower(),
@@ -453,8 +469,22 @@ impl App {
         self.view = View::default();
     }
 
-    /// Opens the debrief by itself once the LM has rested 10 s on the surface, once a flight.
+    /// Opens the debugger when the computer halts at a breakpoint (APS-88), and the debrief by
+    /// itself once the LM has rested 10 s on the surface, once a flight.
     fn watch(&mut self) {
+        if self.debug.is_none()
+            && let Some(flight) = &self.flight
+            && flight.halted()
+        {
+            let at = flight
+                .luminary()
+                .and_then(|l| l.computer().location())
+                .map_or_else(String::new, |at| format!(" at {at}"));
+            self.debug = Some(Debugger {
+                input: None,
+                notice: Some(format!("halted{at}: the flight holds still")),
+            });
+        }
         if let Some(flight) = &self.flight
             && !self.debriefed
             && flight.at_rest().is_some_and(|rest| rest >= DEBRIEF_AFTER)
@@ -564,6 +594,90 @@ impl App {
         }
     }
 
+    /// A key while the debugger is open (APS-88): it steps, halts or runs the computer, sets
+    /// breakpoints, or closes the debugger, letting the computer run.
+    fn debug_key(&mut self, code: KeyCode) {
+        let Some(debug) = &mut self.debug else {
+            return;
+        };
+        let computer = self
+            .flight
+            .as_mut()
+            .and_then(|f| f.luminary_mut())
+            .map(|l| l.computer_mut());
+        if let Some(input) = &mut debug.input {
+            match code {
+                KeyCode::Esc => debug.input = None,
+                KeyCode::Char(c) => input.push(c),
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Enter => {
+                    let text = debug.input.take().unwrap_or_default();
+                    let text = text.trim();
+                    let source = SourceMap::luminary099();
+                    let at = text.parse::<Location>().ok().or_else(|| {
+                        source.label(text).map(|l| Location {
+                            bank: l.bank,
+                            offset: l.offset,
+                        })
+                    });
+                    debug.notice = Some(match (at, computer) {
+                        (Some(at), Some(computer)) => {
+                            let name = source
+                                .line(at.bank, at.offset)
+                                .and_then(|l| l.label())
+                                .map_or_else(String::new, |label| format!(" ({label})"));
+                            if computer.toggle_breakpoint(at) {
+                                format!("breakpoint at {at}{name}")
+                            } else {
+                                format!("breakpoint at {at}{name} removed")
+                            }
+                        }
+                        (None, _) => format!("no such address or label: {text}"),
+                        (Some(_), None) => "no emulated computer".into(),
+                    });
+                }
+                _ => {}
+            }
+            return;
+        }
+        debug.notice = None;
+        match code {
+            KeyCode::Esc | KeyCode::Char('g') => {
+                if let Some(computer) = computer
+                    && computer.halted()
+                {
+                    computer.resume();
+                }
+                self.debug = None;
+            }
+            KeyCode::Char(':') => debug.input = Some(String::new()),
+            KeyCode::Char(c) => {
+                let Some(computer) = computer else {
+                    return;
+                };
+                match c {
+                    's' => computer.single_step(),
+                    ' ' if computer.halted() => computer.resume(),
+                    ' ' => computer.halt(),
+                    'b' => {
+                        debug.notice = Some(match computer.location() {
+                            Some(at) if computer.toggle_breakpoint(at) => {
+                                format!("breakpoint at {at}")
+                            }
+                            Some(at) => format!("breakpoint at {at} removed"),
+                            None => "no breakpoint in erasable memory".into(),
+                        });
+                    }
+                    'x' => computer.clear_breakpoints(),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Presses a DSKY key: shown pressed, and sent to the computer.
     fn press(&mut self, key: Key) -> Flow {
         self.pressed = Some((key, self.elapsed));
@@ -575,7 +689,9 @@ impl App {
         if self.help {
             return None;
         }
-        if self.search.is_some() && layout::side(self.area).contains((column, row).into()) {
+        if (self.search.is_some() || self.debug.is_some())
+            && layout::side(self.area).contains((column, row).into())
+        {
             return None;
         }
         let dsky = match self.screen {
@@ -617,6 +733,17 @@ fn draw(frame: &mut Frame, app: &App) {
             .offset(search.offset)
             .render(layout::side(area), buf);
     }
+    if let Some(debug) = &app.debug {
+        let computer = app
+            .flight
+            .as_ref()
+            .and_then(|f| f.luminary())
+            .map(|l| l.computer());
+        DebuggerPanel::new(&t, computer, SourceMap::luminary099())
+            .input(debug.input.as_deref())
+            .notice(debug.notice.as_deref())
+            .render(layout::side(area), buf);
+    }
     if app.help {
         let sections = keys::sections();
         HelpOverlay::new(&t, "Help", &sections).render(area, buf);
@@ -628,6 +755,8 @@ fn draw(frame: &mut Frame, app: &App) {
 fn footer(app: &App) -> Vec<Hint<'static>> {
     if app.search.is_some() && !app.help {
         keys::REFERENCE_FOOTER.to_vec()
+    } else if app.debug.is_some() && !app.help {
+        keys::DEBUG_FOOTER.to_vec()
     } else {
         keys::footer(app.help, app.view)
     }
@@ -2986,5 +3115,126 @@ mod tests {
         );
         let content = screen(&with_lgc(Screen::Dsky, (120, 36), "?/"));
         assert!(!content.contains("Verbs · nouns"));
+    }
+
+    #[test]
+    fn g_opens_the_debugger_which_needs_luminary099() {
+        let mut app = App::flying(Options::default());
+        app.type_key(KeyCode::Char('g'));
+        assert!(app.debug.is_some());
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(content.contains("AGC debugger") && content.contains("Choose Luminary099"));
+        assert!(
+            content.contains("s step") && content.contains("esc close"),
+            "{content}"
+        );
+        // Without the emulator the keys do nothing; a click under it presses no DSKY key.
+        for c in ['s', ' ', 'b', 'x', 'z'] {
+            app.type_key(KeyCode::Char(c));
+        }
+        app.type_key(KeyCode::Char(':'));
+        for c in "4020".chars() {
+            app.type_key(KeyCode::Char(c));
+        }
+        app.type_key(KeyCode::Enter);
+        assert_eq!(
+            app.debug.as_ref().unwrap().notice.as_deref(),
+            Some("no emulated computer")
+        );
+        app.type_key(KeyCode::Tab);
+        app.area = Rect::new(0, 0, 160, 48);
+        let side = layout::side(app.area);
+        assert_eq!(app.key_under(side.x + 1, side.y + 1), None);
+        app.type_key(KeyCode::Esc);
+        assert!(app.debug.is_none() && app.flight.is_some());
+        // Under the help, g does nothing.
+        app.help = true;
+        app.type_key(KeyCode::Char('g'));
+        assert!(app.debug.is_none());
+    }
+
+    #[test]
+    fn the_debugger_breaks_steps_and_runs_luminary099() {
+        use apollosim_sim::scenario::ComputerChoice;
+        let mut app = App::flying(Options {
+            computer: ComputerChoice::Luminary099,
+            ..Options::default()
+        });
+        let notice = |app: &App| app.debug.as_ref().and_then(|d| d.notice.clone());
+        let computer = |app: &App| app.flight().luminary().unwrap().computer().clone();
+        let typed = |app: &mut App, text: &str| {
+            app.type_key(KeyCode::Char(':'));
+            for c in text.chars() {
+                app.type_key(KeyCode::Char(c));
+            }
+            app.type_key(KeyCode::Enter);
+        };
+        app.type_key(KeyCode::Char('g'));
+        typed(&mut app, "P63LM");
+        assert_eq!(
+            notice(&app).as_deref(),
+            Some("breakpoint at 32,2776 (P63LM)")
+        );
+        typed(&mut app, "p63lm");
+        assert_eq!(
+            notice(&app).as_deref(),
+            Some("breakpoint at 32,2776 (P63LM) removed")
+        );
+        typed(&mut app, "NOWHERE");
+        assert_eq!(
+            notice(&app).as_deref(),
+            Some("no such address or label: NOWHERE")
+        );
+        // Typing: backspace and Esc.
+        app.type_key(KeyCode::Char(':'));
+        app.type_key(KeyCode::Char('9'));
+        app.type_key(KeyCode::Backspace);
+        app.type_key(KeyCode::Up);
+        assert_eq!(app.debug.as_ref().unwrap().input.as_deref(), Some(""));
+        app.type_key(KeyCode::Esc);
+        assert!(app.debug.as_ref().unwrap().input.is_none());
+        typed(&mut app, "4020");
+        assert_eq!(notice(&app).as_deref(), Some("breakpoint at 4020"));
+        app.type_key(KeyCode::Esc);
+        assert!(app.debug.is_none());
+        // T4RUPT comes within a few steps: the flight holds and the debugger opens.
+        for _ in 0..20 {
+            app.flight.as_mut().unwrap().step();
+        }
+        assert!(app.flight().halted());
+        app.watch();
+        assert_eq!(
+            notice(&app).as_deref(),
+            Some("halted at 4020: the flight holds still")
+        );
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(
+            content.contains("HALTED at 4020") && content.contains("INTERRUPT_LEAD_INS.agc"),
+            "{content}"
+        );
+        let done = computer(&app).cpu().instructions();
+        app.type_key(KeyCode::Char('s'));
+        assert_eq!(computer(&app).cpu().instructions(), done + 1);
+        app.type_key(KeyCode::Char('b'));
+        assert_eq!(notice(&app).as_deref(), Some("breakpoint at 4021"));
+        app.type_key(KeyCode::Char('b'));
+        assert_eq!(notice(&app).as_deref(), Some("breakpoint at 4021 removed"));
+        app.type_key(KeyCode::Char('x'));
+        assert!(computer(&app).breakpoints().is_empty());
+        app.type_key(KeyCode::Char(' '));
+        assert!(!app.flight().halted());
+        app.type_key(KeyCode::Char(' '));
+        assert!(app.flight().halted());
+        // Closing lets the computer run.
+        app.type_key(KeyCode::Char('g'));
+        assert!(app.debug.is_none() && !app.flight().halted());
+        app.type_key(KeyCode::Char('g'));
+        app.type_key(KeyCode::Char(' '));
+        app.type_key(KeyCode::Esc);
+        assert!(!app.flight().halted());
     }
 }

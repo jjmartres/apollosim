@@ -5,6 +5,10 @@ The **core rope**: the AGC fixed memory used by the emulator, 36 banks of 1,024 
 (`data/Luminary099.binsource`, public domain) and checks every bank's sum
 ([ADR 0002](../../docs/adr/0002-rope-from-octal-listing.md)).
 
+`SourceMap::luminary099()` gives the listing line behind each word (`data/Luminary099.map`, made
+from the Virtual AGC assembly listing, its words checked against the rope): file, line, label and
+source text, for the emulator's debugger (APS-88).
+
 | | |
 | --- | --- |
 | Layer | bottom |

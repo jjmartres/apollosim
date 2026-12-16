@@ -283,3 +283,74 @@ fn show_banksum_matches_every_bank() {
         );
     }
 }
+
+#[test]
+fn locations_are_written_and_read_as_in_the_listing() {
+    use super::super::debug::Location;
+    let at = |bank, offset| Location { bank, offset };
+    assert_eq!(Location::at(0o2776, 0o32), Some(at(0o32, 0o776)));
+    assert_eq!(Location::at(0o4020, 0o32), Some(at(2, 0o20)));
+    assert_eq!(Location::at(0o7777, 0), Some(at(3, 0o1777)));
+    assert_eq!(Location::at(0o1777, 0o32), None);
+    assert_eq!(at(0o32, 0o776).to_string(), "32,2776");
+    assert_eq!(at(2, 0o20).to_string(), "4020");
+    assert_eq!("32,2776".parse(), Ok(at(0o32, 0o776)));
+    assert_eq!(" 4020 ".parse(), Ok(at(2, 0o20)));
+    assert_eq!("6000".parse(), Ok(at(3, 0)));
+    for bad in ["44,2000", "32,1777", "32,4000", "1777", "x", "32,x"] {
+        assert!(bad.parse::<Location>().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_breakpoint_halts_luminary_until_resumed_and_single_steps_go_one_instruction() {
+    use super::super::debug::Location;
+    let mut agc = luminary();
+    run(&mut agc, 1.0);
+    assert!(!agc.halted() && agc.breakpoints().is_empty());
+    // T4RUPT's lead-in, every 120 ms.
+    let t4rupt: Location = "4020".parse().unwrap();
+    assert!(agc.toggle_breakpoint(t4rupt));
+    run(&mut agc, 0.2);
+    assert!(agc.halted());
+    assert_eq!(agc.location(), Some(t4rupt));
+    // Halted, it runs nothing however long it is stepped.
+    let cycles = agc.cpu().cycles();
+    run(&mut agc, 1.0);
+    assert_eq!((agc.cpu().cycles(), agc.location()), (cycles, Some(t4rupt)));
+    let done = agc.cpu().instructions();
+    agc.single_step();
+    assert!(agc.halted());
+    assert_eq!(agc.cpu().instructions(), done + 1);
+    assert_eq!(
+        agc.location(),
+        Some(Location {
+            offset: 0o21,
+            ..t4rupt
+        })
+    );
+    // Let go, it stops at the next T4RUPT.
+    agc.resume();
+    run(&mut agc, 0.02);
+    assert!(!agc.halted() || agc.location() == Some(t4rupt));
+    run(&mut agc, 0.2);
+    assert!(agc.halted());
+    assert_eq!(agc.location(), Some(t4rupt));
+    // Released from a breakpoint, it passes it once.
+    agc.resume();
+    agc.single_step();
+    assert_ne!(agc.location(), Some(t4rupt));
+    assert!(!agc.toggle_breakpoint(t4rupt));
+    agc.resume();
+    run(&mut agc, 0.5);
+    assert!(!agc.halted());
+    agc.toggle_breakpoint(t4rupt);
+    agc.clear_breakpoints();
+    agc.halt();
+    let cycles = agc.cpu().cycles();
+    run(&mut agc, 0.1);
+    assert!(agc.halted() && agc.cpu().cycles() == cycles);
+    agc.resume();
+    run(&mut agc, 0.1);
+    assert!(agc.cpu().cycles() > cycles);
+}

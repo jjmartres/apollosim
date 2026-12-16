@@ -84,7 +84,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   public domain. Hosted document scans carry no individual statement (unknown).
 - **Usage**: checking transcriptions against the scans, assembler and emulator behaviour, DSKY
   behaviour, document library.
-- **Epics**: APS-20, APS-80.
+- **Epics**: APS-20, APS-80 (the source map of the debugger, APS-88, is taken from the annotated
+  listing).
 
 #### SRC-05 · Luminary099 verb, noun and program lists
 

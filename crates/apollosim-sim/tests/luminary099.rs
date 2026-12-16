@@ -178,3 +178,27 @@ fn cycle_stealing_and_v16n68_raise_1202_as_on_apollo_11() {
     }
     panic!("no 1202: {:?}", flight.alarms());
 }
+
+#[test]
+fn a_halted_luminary099_holds_the_flight_still() {
+    let mut flight = luminary099(false);
+    assert!(!flight.halted());
+    assert!(Flight::apollo11(Options::default()).luminary().is_none());
+    let t4rupt = "4020".parse().unwrap();
+    let computer = flight.luminary_mut().unwrap().computer_mut();
+    computer.toggle_breakpoint(t4rupt);
+    for _ in 0..10 {
+        flight.step();
+    }
+    assert!(flight.halted());
+    let (get, steps) = (flight.get(), flight.recording().steps);
+    for _ in 0..10 {
+        flight.step();
+    }
+    assert_eq!((flight.get(), flight.recording().steps), (get, steps));
+    let computer = flight.luminary_mut().unwrap().computer_mut();
+    computer.clear_breakpoints();
+    computer.resume();
+    flight.step();
+    assert!(flight.get().elapsed() > get.elapsed());
+}

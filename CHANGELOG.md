@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Emulator debugging tools (APS-88): `g` opens the AGC debugger in flight.
+  - It shows the computer halted or running, A, L, Q, Z, B, the banks and the listing around the
+    instruction about to run, with its Luminary099 file and line.
+  - Single steps, halt and run, breakpoints on the current instruction, an address or a label.
+    A halted computer holds the flight still, and a breakpoint opens the debugger.
+  - `apollosim-rope::SourceMap`: the Luminary099 listing line of every rope word.
+
 - Fly the descent with Luminary099 (APS-87): `c` on the mission select screen chooses the
   computer, the simplified one or Luminary099 on the emulator (`Options::computer`, saved with
   the flight).

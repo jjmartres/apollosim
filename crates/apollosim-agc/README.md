@@ -35,6 +35,8 @@ AGC emulator (`emulator`, APS-80, in progress):
   state vectors, the landing REFSMMAT, mass, TLAND and clock written from a `Descent`. The
   simulated Moon does not rotate: once P63 has set the landing site, it is put back on the
   simulation's +X axis and the lunar rotation vector held at zero while a landing program runs.
+- `debug::Location` and `Computer` breakpoints, `halt`, `resume` and `single_step` (APS-88): a
+  halted computer runs nothing and its mission time waits; single steps run ahead of it.
 - DOWNRUPT comes every 20 ms (the telemetry's pace), and keys pressed together reach the program
   0.15 s apart (APS-87).
 
