@@ -89,7 +89,8 @@ jobs:
       - name: Extract
         run: |
           mkdir out
-          if [ "$EXT" = zip ]; then unzip -q "$ARCHIVE.zip" -d out
+          # Windows runners ship no unzip: PowerShell's Expand-Archive extracts the zip there.
+          if [ "$EXT" = zip ]; then pwsh -NoProfile -Command "Expand-Archive -Path '$ARCHIVE.zip' -DestinationPath out -Force"
           else tar -xzf "$ARCHIVE.tar.gz" -C out; fi
           ls -l out
       - name: Run apollosim --version
