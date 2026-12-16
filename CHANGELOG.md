@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spacecraft interfaces for the emulator (APS-86): `emulator::Spacecraft`.
+  - The IMU CDUs and PIPAs, landing radar reads, crew switches, clicks and hand controller go in
+    through counters and channels.
+  - The engine, throttle, trim, radar position, jets, needles and landing analog displays come
+    out.
+  - The rendezvous radar CDU jitter of Apollo 11 can be switched on.
+
 - Emulator validation (APS-85): Luminary099's self-check (option 10) runs clean for two full
   passes, catches a corrupted rope word with alarm 01102, and SHOW-BANKSUM matches all 36 banks.
 

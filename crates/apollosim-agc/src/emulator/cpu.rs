@@ -104,7 +104,7 @@ pub enum Interrupt {
     T4,
     /// A main DSKY key.
     Key1,
-    /// A navigation DSKY key (absent in the LM).
+    /// KEYRUPT2, MARKRUPT in the LM: optics marks and the rate-of-descent switch (channel 16).
     Key2,
     /// An uplink word in INLINK.
     Uplink,
