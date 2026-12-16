@@ -1,7 +1,8 @@
 //! The missions and their phases offered on the mission select screen: one catalogue, the single
 //! source of mission data for the front-end and the scenarios.
 //!
-//! Two missions can be flown, each through its powered descent: Apollo 11 and Apollo 12 (APS-106).
+//! Three missions can be flown, each through its powered descent: Apollo 11, Apollo 12 (APS-106)
+//! and Apollo 14 (APS-113).
 //! The other phases are listed as coming soon, without invented difficulty or duration.
 //!
 //! Apollo 12's descent data come from its mission report [SRC-32]:
@@ -22,6 +23,22 @@
 //! - The DOI cutoff mass stands for the mass at PDI: the RCS propellant used in the coast is not
 //!   reported.
 //! - Both sites lie on the simulation's landing-site sphere.
+//!
+//! Apollo 14's descent data come from its mission report [SRC-35]:
+//! - table 6-III: PDI at 108:02:26.5, 7.8 n.mi., 5,565.6 ft/s, flight-path angle +0.08°, at
+//!   7.38° S 1.57° W; touchdown at 108:15:09.3;
+//! - table A-II and §8.11: the LM at PDI ignition 34,067.8 lb; descent propellant loaded
+//!   18,417.2 lb, none burned before PDI (the CSM made DOI, docked); ascent 5,225.2 lb; RCS 634 lb;
+//! - table 8-V: the +2,800 ft landing site update at 108:04:49.8;
+//! - §8.6: the ABORT switch sending its discrete by itself, and the workaround.
+//!
+//! The target is the LM's LROC position [SRC-34], 3.64589° S, 342.52806° E, moved 55 ft south and
+//! 165 ft west: the mission report puts the landing 55 ft north and 165 ft east of it (§6.2.2).
+//!
+//! Adaptations (APS-113): the abort switch is failed for the whole scenario (on the day the
+//! discrete came and went); the workaround is keyed in Luminary099's terms (see
+//! [`APOLLO14_WORKAROUND`]); the 1,800 ft target error left after the update and the landing radar
+//! scale problem are not modelled.
 
 use std::time::Duration;
 
@@ -182,6 +199,50 @@ pub const PHASES_12: [Phase; 9] = {
     phases
 };
 
+/// Apollo 14's phases: Apollo 11's, its descent to Fra Mauro with the failed ABORT switch.
+pub const PHASES_14: [Phase; 9] = {
+    let mut phases = PHASES;
+    phases[FIRST] = Phase {
+        number: "05",
+        name: "Powered descent",
+        programs: "LM · P63 → P66",
+        heading: "Powered descent — Fra Mauro",
+        briefing: "Antares' ABORT switch is failed. At V99 let TIG pass, key V21N01E 1011E 107E, \
+                   PRO; after ignition V25N07E 105E 400E 0E, then V21N01E 1011E 77E.",
+        flight: Some(Flight {
+            difficulty: 4,
+            // PDI 108:02:26.5 to touchdown 108:15:09.3 [SRC-35 table 6-III].
+            minutes: 13,
+            alarms: &[],
+        }),
+    };
+    phases
+};
+
+/// Apollo 14's workaround as Luminary099 takes it (APS-113), each entry with when it is keyed.
+///
+/// Flown on Luminary178 [SRC-36, SRC-37]: `V21N01E 1010E 107E` before ignition (the mode register
+/// says P71, so the abort check lets the discrete pass), the throttle-up by hand at TIG + 26 s,
+/// `V25N07E 101E 200E 1E` (ZOOMFLAG: throttle-up done, guidance steering on),
+/// `V25N07E 105E 400E 0E` (LETABORT reset) and `V21N01E 1010E 77E` (P63 back).
+///
+/// Luminary099 keeps the mode register at 1011 and has no ZOOMFLAG: at TIG it schedules the
+/// throttle-up and the landing guidance (P63ZOOM) only if the mode register reads 63 [SRC-01
+/// `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`, TIG-0, `CHECKMM 63`]. So the first entry waits
+/// at the flashing V99 until TIG has passed, and PRO comes after it; ignition sets LETABORT with
+/// the mode register already 71 [`P70-P71.agc`, 10,11, P71NOW?].
+pub const APOLLO14_WORKAROUND: [(&str, &str); 3] = [
+    (
+        "at the flashing V99, after TIG, then PRO",
+        "V21N01E1011E107E",
+    ),
+    ("after ignition", "V25N07E105E400E0E"),
+    ("after ignition", "V21N01E1011E77E"),
+];
+
+/// The entry that enables the abort programs again (the switch still failed, P70 follows).
+pub const APOLLO14_REENABLE: &str = "V25N07E105E400E1E";
+
 /// A mission whose powered descent can be flown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Mission {
@@ -190,17 +251,20 @@ pub enum Mission {
     Apollo11,
     /// Apollo 12, November 1969: Intrepid to Surveyor III, in the Ocean of Storms.
     Apollo12,
+    /// Apollo 14, February 1971: Antares to Fra Mauro, with a failed ABORT switch.
+    Apollo14,
 }
 
 impl Mission {
     /// Every mission, in order.
-    pub const ALL: [Mission; 2] = [Mission::Apollo11, Mission::Apollo12];
+    pub const ALL: [Mission; 3] = [Mission::Apollo11, Mission::Apollo12, Mission::Apollo14];
 
     /// Its name.
     pub fn name(self) -> &'static str {
         match self {
             Mission::Apollo11 => "Apollo 11",
             Mission::Apollo12 => "Apollo 12",
+            Mission::Apollo14 => "Apollo 14",
         }
     }
 
@@ -209,6 +273,7 @@ impl Mission {
         match self {
             Mission::Apollo11 => "July 1969",
             Mission::Apollo12 => "November 1969",
+            Mission::Apollo14 => "February 1971",
         }
     }
 
@@ -217,6 +282,7 @@ impl Mission {
         match self {
             Mission::Apollo11 => "Eagle",
             Mission::Apollo12 => "Intrepid",
+            Mission::Apollo14 => "Antares",
         }
     }
 
@@ -225,6 +291,7 @@ impl Mission {
         match self {
             Mission::Apollo11 => &PHASES,
             Mission::Apollo12 => &PHASES_12,
+            Mission::Apollo14 => &PHASES_14,
         }
     }
 
@@ -233,6 +300,7 @@ impl Mission {
         match self {
             Mission::Apollo11 => &APOLLO11,
             Mission::Apollo12 => &APOLLO12,
+            Mission::Apollo14 => &APOLLO14,
         }
     }
 
@@ -241,6 +309,7 @@ impl Mission {
         match self {
             Mission::Apollo11 => "apollo11",
             Mission::Apollo12 => "apollo12",
+            Mission::Apollo14 => "apollo14",
         }
     }
 
@@ -254,7 +323,8 @@ impl Mission {
     pub fn next(self) -> Mission {
         match self {
             Mission::Apollo11 => Mission::Apollo12,
-            Mission::Apollo12 => Mission::Apollo11,
+            Mission::Apollo12 => Mission::Apollo14,
+            Mission::Apollo14 => Mission::Apollo11,
         }
     }
 }
@@ -322,6 +392,8 @@ pub struct Descent {
     pub update: Option<SiteUpdate>,
     /// The debrief's reference points.
     pub profile: debrief::Profile,
+    /// Whether the ABORT switch sends its discrete by itself (Apollo 14).
+    pub abort_fault: bool,
 }
 
 impl Descent {
@@ -354,6 +426,7 @@ pub const APOLLO11: Descent = Descent {
     landing: Duration::from_secs(755),
     update: None,
     profile: debrief::APOLLO11,
+    abort_fault: false,
 };
 
 /// Apollo 12's descent [SRC-32, SRC-34].
@@ -382,6 +455,37 @@ pub const APOLLO12: Descent = Descent {
         downrange: 4_200.0,
     }),
     profile: debrief::APOLLO12,
+    abort_fault: false,
+};
+
+/// Apollo 14's descent [SRC-35, SRC-34].
+pub const APOLLO14: Descent = Descent {
+    pdi: Duration::from_millis((108 * 3600 + 2 * 60 + 26) * 1000 + 500),
+    // 7.8 n.mi.
+    altitude: 7.8 * 1852.0 / 0.3048,
+    speed: 5_565.6,
+    flight_path: 0.08,
+    pdi_point: (-7.38, -1.57),
+    // The LM at 3.64589° S, 342.52806° E [SRC-34], less 55 ft north and 165 ft east [SRC-35
+    // §6.2.2] on a 1,737.4 km Moon: 0.00055° of latitude, 0.00166° of longitude.
+    target: (-3.64644, 342.52806 - 360.0 - 0.00166),
+    target_name: "Fra Mauro target",
+    masses: MassData::AfterDoi {
+        total: 34_067.8,
+        descent_loaded: 18_417.2,
+        // DOI was made by the CSM, docked.
+        doi_burned: 0.0,
+        ascent: 5_225.2,
+        rcs: 634.0,
+    },
+    // PDI 108:02:26.5 to touchdown 108:15:09.3.
+    landing: Duration::from_secs(763),
+    update: Some(SiteUpdate {
+        at: Duration::from_millis((108 * 3600 + 4 * 60 + 49) * 1000 + 800),
+        downrange: 2_800.0,
+    }),
+    profile: debrief::APOLLO14,
+    abort_fault: true,
 };
 
 #[cfg(test)]
@@ -398,11 +502,37 @@ mod tests {
     }
 
     #[test]
-    fn two_missions_cycle_and_save_by_word() {
+    fn apollo14_figures_are_the_mission_reports() {
+        let d = Mission::Apollo14.descent();
+        assert_eq!(
+            d.start(),
+            Duration::from_millis((107 * 3600 + 52 * 60 + 26) * 1000 + 500)
+        );
+        assert!((d.altitude - 47_393.7).abs() < 0.1, "{}", d.altitude);
+        assert!(d.abort_fault && !APOLLO11.abort_fault && !APOLLO12.abort_fault);
+        assert_eq!(d.update.map(|u| u.downrange), Some(2_800.0));
+        assert_eq!(Mission::Apollo14.lm(), "Antares");
+        assert!(PHASES_14[FIRST].heading.contains("Fra Mauro"));
+        // The briefing gives the adapted keys.
+        for (_, keys) in APOLLO14_WORKAROUND {
+            let spaced = keys.replace("1011E", " 1011E ").replace("105E", " 105E ");
+            assert!(
+                PHASES_14[FIRST]
+                    .briefing
+                    .replace(' ', "")
+                    .contains(&keys.replace(' ', "")),
+                "{spaced}"
+            );
+        }
+        assert!(APOLLO14_REENABLE.ends_with("1E"));
+    }
+
+    #[test]
+    fn three_missions_cycle_and_save_by_word() {
         assert_eq!(Mission::default(), Mission::Apollo11);
         for m in Mission::ALL {
             assert_eq!(Mission::from_word(m.word()), Some(m));
-            assert_eq!(m.next().next(), m);
+            assert_eq!(m.next().next().next(), m);
             assert_eq!(m.phases().iter().position(Phase::flyable), Some(FIRST));
             let d = m.descent();
             assert_eq!(d.start() + Duration::from_secs(600), d.pdi);

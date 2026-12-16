@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Both computers land within 200 m of the Surveyor. CAPCOM speaks Pete Conrad's descent as Gerry
   Carr called it; the debrief charts the flight against Apollo 12 and gives the distance to
   Surveyor III. Saved flights record the mission; older saves load as Apollo 11.
+- Apollo 14 (APS-113): `m` also chooses Apollo 14's descent to Fra Mauro, from GET 107:52:26
+  with the Apollo 14 mission report's PDI state and LM-8's masses, and its failed ABORT switch.
+  Without the workaround both computers start P70 at ignition and the flight ends as an abort;
+  with it, keyed as adapted to Luminary099 (at the flashing V99 after TIG `V21N01E 1011E 107E`
+  then PRO; after ignition `V25N07E 105E 400E 0E` and `V21N01E 1011E 77E`), Antares lands within
+  200 m of its target. `V25N07E 105E 400E 1E` enables the aborts again. CAPCOM speaks Fred
+  Haise's calls and reads the keys up; the debrief charts the flight against Apollo 14.
+- Simplified computer: nouns 01 (machine address, then the word) and 07 (set or reset bits) over
+  a small erasable model (MODREG at 1011, LETABORT in FLAGWRD9 at 105); P63IGN sets LETABORT,
+  TIG-0 schedules the throttle-up only in P63, and R10 starts P70 or P71 on the ABORT or ABORT
+  STAGE discrete.
 
 ### Changed
 

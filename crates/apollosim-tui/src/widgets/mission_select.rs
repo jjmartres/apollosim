@@ -775,6 +775,27 @@ mod tests {
     }
 
     #[test]
+    fn apollo14_briefs_the_workaround() {
+        use apollosim_sim::mission::PHASES_14;
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 160, 46);
+        let mut buf = Buffer::empty(area);
+        MissionSelect::new(&t, &PHASES_14, FIRST)
+            .mission(Mission::Apollo14)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for part in [
+            "Apollo 14 · February 1971",
+            "Powered descent — Fra Mauro",
+            "ABORT switch",
+            "V21N01E",
+            "77E",
+        ] {
+            assert!(s.contains(part), "{part}\n{s}");
+        }
+    }
+
+    #[test]
     fn the_chosen_index_is_clamped() {
         assert_eq!(text(&draw(120, 34, 99)), text(&draw(120, 34, 8)));
     }

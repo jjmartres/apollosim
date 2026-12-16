@@ -62,6 +62,55 @@ pub const APOLLO12: Profile = Profile {
     fuel: &FUEL_12,
 };
 
+/// Apollo 14's profile.
+pub const APOLLO14: Profile = Profile {
+    altitude: &ALTITUDE_14,
+    rate: &RATE_14,
+    fuel: &FUEL_14,
+};
+
+/// Apollo 14's altitude, ft: PDI [SRC-35 table 6-III], then Mitchell's call-outs [SRC-36], then
+/// touchdown at 108:15:09.
+pub const ALTITUDE_14: [(f64, f64); 14] = [
+    (get(108, 2, 26) + 0.5, 7.8 * 1852.0 / FT),
+    (get(108, 10, 23), 14_000.0),
+    (get(108, 11, 44), 3_000.0),
+    (get(108, 11, 57), 2_000.0),
+    (get(108, 12, 11), 1_500.0),
+    (get(108, 12, 23), 1_000.0),
+    (get(108, 12, 56), 500.0),
+    (get(108, 13, 7), 340.0),
+    (get(108, 13, 38), 170.0),
+    (get(108, 14, 28), 110.0),
+    (get(108, 14, 43), 90.0),
+    (get(108, 14, 55), 50.0),
+    (get(108, 14, 59), 40.0),
+    (get(108, 15, 9) + 0.3, 0.0),
+];
+
+/// Apollo 14's altitude rate, ft/s, from Mitchell's call-outs [SRC-36].
+pub const RATE_14: [(f64, f64); 8] = [
+    (get(108, 11, 46), -75.0),
+    (get(108, 11, 57), -48.0),
+    (get(108, 12, 23), -27.0),
+    (get(108, 12, 56), -16.0),
+    (get(108, 13, 38), -2.0),
+    (get(108, 14, 28), -3.0),
+    (get(108, 14, 43), -5.0),
+    (get(108, 14, 59), -3.0),
+];
+
+/// Apollo 14's descent propellant, percent: Mitchell's call-outs [SRC-36], then the 794.0 lb of
+/// the 18,417.2 lb load left at engine cutoff, 108:15:11 [SRC-35 §8.11.1].
+pub const FUEL_14: [(f64, f64); 6] = [
+    (get(108, 12, 56), 10.0),
+    (get(108, 13, 26), 9.0),
+    (get(108, 13, 38), 8.0),
+    (get(108, 14, 1), 7.0),
+    (get(108, 14, 35), 6.0),
+    (get(108, 15, 11), 794.0 / 18_417.2 * 100.0),
+];
+
 /// One foot, m.
 const FT: f64 = 0.3048;
 

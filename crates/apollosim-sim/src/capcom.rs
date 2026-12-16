@@ -85,6 +85,18 @@ pub enum Callout {
     CopyContact,
     /// Apollo 12: stay for the first lift-off opportunity.
     StayForT1,
+    /// Apollo 14: the go for powered descent.
+    GoForFraMauro,
+    /// Apollo 14: the burn going well, at 1, 3, 4, 5 or 8 minutes.
+    GoAt(u8),
+    /// Apollo 14: the throttle-down time, 6 min 40 s.
+    ThrottleDownAt,
+    /// Apollo 14: Go for landing.
+    AntaresGoForLanding,
+    /// Apollo 14, adapted: the workaround's first entry, read up before TIG.
+    WorkaroundBeforeTig,
+    /// Apollo 14, adapted: the workaround's last two entries, read up after ignition.
+    WorkaroundAfterIgnition,
 }
 
 impl Callout {
@@ -121,6 +133,23 @@ impl Callout {
             Self::LowLevel => "Low level.".to_owned(),
             Self::CopyContact => "Roger. Copy Contact.".to_owned(),
             Self::StayForT1 => "Intrepid, Houston. You're stay for T1.".to_owned(),
+            Self::GoForFraMauro => "Antares, Houston. You're Go for Fra Mauro.".to_owned(),
+            Self::GoAt(1) => "Antares, Houston. You're Go at one.".to_owned(),
+            Self::GoAt(3) => "And, Antares; you're Go at 3.".to_owned(),
+            Self::GoAt(4) => "Antares, you're Go at 4.".to_owned(),
+            Self::GoAt(n) => format!("Antares, Houston. You're Go at {n}."),
+            Self::ThrottleDownAt => "Okay, 6 plus 40 is throttle down, Antares.".to_owned(),
+            Self::AntaresGoForLanding => {
+                "Okay, Antares; Houston. You're go for landing.".to_owned()
+            }
+            Self::WorkaroundBeforeTig => "Antares, Houston. Abort bit still set. At the flashing \
+                                          Verb 99, let TIG go by, then Verb 21 Noun 01 Enter, \
+                                          1011 Enter, 107 Enter, and Proceed."
+                .to_owned(),
+            Self::WorkaroundAfterIgnition => "Antares, Houston. Now Verb 25 Noun 07 Enter, 105 \
+                                              Enter, 400 Enter, 0 Enter; then Verb 21 Noun 01 \
+                                              Enter, 1011 Enter, 77 Enter."
+                .to_owned(),
         }
     }
 }
@@ -147,6 +176,10 @@ const THROTTLE_DOWN: Duration = Duration::from_secs(5);
 const THROTTLED: f64 = 0.9;
 /// One mission's call-outs: each with its delay, in seconds, after its trigger.
 struct Script {
+    /// By time from the start of the scenario (ten minutes before PDI).
+    start: &'static [(u64, Callout)],
+    /// By time from ignition, whatever the program.
+    ignition: &'static [(u64, Callout)],
     /// Acknowledge the throttle down.
     throttle_down: bool,
     /// By burn time.
@@ -164,6 +197,8 @@ struct Script {
 /// Apollo 11's: Go for landing 26 s after P64; the DES QTY light 94 s before Bingo, with calls
 /// 60 and 30 s before it; the shutdown call-out and the "Tranquility" reply 12 and 21 s after.
 const APOLLO11: Script = Script {
+    start: &[],
+    ignition: &[],
     throttle_down: true,
     burn: &[
         (420, Callout::LookingGreat(7)),
@@ -178,6 +213,8 @@ const APOLLO11: Script = Script {
 
 /// Apollo 12's [SRC-33].
 const APOLLO12: Script = Script {
+    start: &[],
+    ignition: &[],
     throttle_down: false,
     burn: &[
         (116, Callout::LookingGood(2)),
@@ -192,10 +229,38 @@ const APOLLO12: Script = Script {
     shutdown: &[(128, Callout::StayForT1)],
 };
 
+/// Apollo 14's [SRC-36], times from PDI at 108:02:26.5: Fred Haise's calls, plus two read-ups
+/// of the workaround in Luminary099's terms, an adaptation: the first where the crew started
+/// keying it (107:58:13, 347 s after the start), the second just after ignition.
+const APOLLO14: Script = Script {
+    start: &[
+        (347, Callout::WorkaroundBeforeTig),
+        (385, Callout::GoForFraMauro),
+    ],
+    ignition: &[(5, Callout::WorkaroundAfterIgnition)],
+    throttle_down: false,
+    burn: &[
+        (65, Callout::GoAt(1)),
+        (183, Callout::GoAt(3)),
+        (240, Callout::GoAt(4)),
+        (308, Callout::GoAt(5)),
+        (343, Callout::ThrottleDownAt),
+        (480, Callout::GoAt(8)),
+    ],
+    // P64 at 108:11:09.8, Go for landing at 108:11:37.
+    p64: &[(27, Callout::AntaresGoForLanding)],
+    // The low-level light about 711 s after ignition (108:14:17.5): "Low level" at 108:14:25,
+    // "60 seconds" at 108:14:52.
+    low_level: &[(8, Callout::LowLevel), (35, Callout::Fuel(60))],
+    contact: &[],
+    shutdown: &[],
+};
+
 /// Mission Control's voice loop.
 #[derive(Clone, Debug, Default)]
 pub struct Capcom {
     mission: Mission,
+    start: Option<Duration>,
     last: Situation,
     ignition: Option<Duration>,
     alarm_answered: bool,
@@ -216,6 +281,7 @@ impl Capcom {
         match self.mission {
             Mission::Apollo11 => &APOLLO11,
             Mission::Apollo12 => &APOLLO12,
+            Mission::Apollo14 => &APOLLO14,
         }
     }
 
@@ -239,10 +305,17 @@ impl Capcom {
                 self.once(t + FIRST_ALARM, Callout::GoOnThatAlarm);
             }
         }
+        let script = self.script();
+        let start = *self.start.get_or_insert(t);
+        for &(at, callout) in script.start {
+            self.once(start + Duration::from_secs(at), callout);
+        }
         if o.engine_on && !last.engine_on && self.ignition.is_none() {
             self.ignition = Some(t);
+            for &(at, callout) in script.ignition {
+                self.once(t + Duration::from_secs(at), callout);
+            }
         }
-        let script = self.script();
         let after = |s: u64| t + Duration::from_secs(s);
         if script.throttle_down
             && o.engine_on
@@ -447,6 +520,49 @@ mod tests {
         );
         // Never without an ignition.
         assert!(run(600, |_| Situation::default()).is_empty());
+    }
+
+    #[test]
+    fn apollo14_has_haises_calls_and_the_workaround() {
+        // The scenario starts 600 s before PDI; ignition at 610 s, P64 at 1133 s, the low-level
+        // light at 1320 s, contact at 1370 s.
+        let said = run_for(Mission::Apollo14, 1_400, |t| {
+            let mut s = burning(if t >= 1_133.0 { 64 } else { 63 });
+            s.observation.engine_on = (610.0..1_371.0).contains(&t);
+            s.observation.des_qty = t >= 1_320.0;
+            s.observation.contact = t >= 1_370.0;
+            s.thrust = if t >= 1_000.0 { 0.6 } else { 0.925 };
+            s
+        });
+        assert_eq!(
+            said,
+            [
+                (347, Callout::WorkaroundBeforeTig),
+                (385, Callout::GoForFraMauro),
+                (615, Callout::WorkaroundAfterIgnition),
+                (675, Callout::GoAt(1)),
+                (793, Callout::GoAt(3)),
+                (850, Callout::GoAt(4)),
+                (918, Callout::GoAt(5)),
+                (953, Callout::ThrottleDownAt),
+                (1_090, Callout::GoAt(8)),
+                (1_160, Callout::AntaresGoForLanding),
+                (1_328, Callout::LowLevel),
+                (1_355, Callout::Fuel(60)),
+            ]
+        );
+        assert!(
+            Callout::WorkaroundBeforeTig
+                .text()
+                .contains("1011 Enter, 107 Enter")
+        );
+        assert!(
+            Callout::WorkaroundAfterIgnition
+                .text()
+                .contains("105 Enter, 400 Enter, 0")
+        );
+        assert_eq!(Callout::GoAt(8).text(), "Antares, Houston. You're Go at 8.");
+        assert_eq!(Callout::GoAt(5).text(), "Antares, Houston. You're Go at 5.");
     }
 
     #[test]

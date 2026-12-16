@@ -54,6 +54,7 @@ pub struct Simulation<M: Model = Coast> {
     sensors: Sensors,
     crew: Crew,
     touchdown: Touchdown,
+    abort_fault: bool,
 }
 
 impl Default for Simulation<Coast> {
@@ -78,6 +79,7 @@ impl<M: Model> Simulation<M> {
             sensors: Sensors::default(),
             crew: Crew::default(),
             touchdown: Touchdown::default(),
+            abort_fault: false,
         }
     }
 
@@ -103,10 +105,30 @@ impl<M: Model> Simulation<M> {
             self.state.rates = Vec3::ZERO;
         }
         self.sensors.crew = self.crew;
+        // A failed ABORT switch sends the discrete to the computer, not to the crew's hand.
+        self.sensors.crew.abort |= self.abort_fault;
         self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
         let gravity = (self.model.gravity(&before), self.model.gravity(&self.state));
         self.sensors.imu = self.imu.measure(&before, &self.state, gravity, STEP);
         self.commands = agc.step(STEP, &self.sensors);
+    }
+
+    /// Whether the ABORT switch sends its discrete by itself (APS-113: Apollo 14's failed switch,
+    /// a solder ball shorting its contacts). The computer sees ABORT; the crew did not press it,
+    /// so the descent does not end.
+    pub fn set_abort_fault(&mut self, on: bool) {
+        self.abort_fault = on;
+    }
+
+    /// The computer started an abort program: the descent ends as an abort (APS-113).
+    pub fn computer_abort(&mut self) {
+        self.touchdown.computer_abort(&self.state, &self.terrain);
+    }
+
+    /// Whether the ABORT switch fault is on.
+    #[must_use]
+    pub fn abort_fault(&self) -> bool {
+        self.abort_fault
     }
 
     /// The same simulation on `terrain` (APS-72: the boulder option).
@@ -1046,6 +1068,18 @@ mod tests {
         0xc086_5be9_af2f_ec75,
         0,
     ];
+
+    #[test]
+    fn a_failed_abort_switch_reaches_the_computer_but_does_not_end_the_flight() {
+        // APS-113 FR-004: Apollo 14's ABORT discrete, sent with nobody pressing the button.
+        let (mut sim, mut pilot) = pre_pdi();
+        assert!(!sim.abort_fault());
+        sim.set_abort_fault(true);
+        sim.step(&mut pilot);
+        assert!(sim.abort_fault());
+        assert!(sim.sensors().crew.abort && !sim.crew().abort);
+        assert!(sim.touchdown().assessment().is_none());
+    }
 
     #[test]
     fn the_crew_aborts_through_the_simulation() {

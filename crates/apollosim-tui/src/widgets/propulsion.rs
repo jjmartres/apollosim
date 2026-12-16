@@ -210,13 +210,20 @@ pub fn log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine
                         | Callout::Tranquility
                         | Callout::IntrepidGoForLanding
                         | Callout::CopyContact
-                        | Callout::StayForT1 => Tone::Good,
-                        Callout::Fuel(_) | Callout::LowLevel => Tone::Warn,
+                        | Callout::StayForT1
+                        | Callout::GoForFraMauro
+                        | Callout::AntaresGoForLanding => Tone::Good,
+                        Callout::Fuel(_)
+                        | Callout::LowLevel
+                        | Callout::WorkaroundBeforeTig
+                        | Callout::WorkaroundAfterIgnition => Tone::Warn,
                         Callout::ThrottleDown
                         | Callout::LookingGreat(_)
                         | Callout::LookingGood(_)
                         | Callout::CopyP64
-                        | Callout::SiteUpdate => Tone::Info,
+                        | Callout::SiteUpdate
+                        | Callout::GoAt(_)
+                        | Callout::ThrottleDownAt => Tone::Info,
                     };
                     (format!("CAPCOM: {}", callout.text()), tone)
                 }
@@ -470,6 +477,12 @@ mod tests {
             assert_eq!(line(c).1, Tone::Info);
         }
         assert_eq!(line(Callout::LowLevel).1, Tone::Warn);
+        assert_eq!(line(Callout::WorkaroundBeforeTig).1, Tone::Warn);
+        assert_eq!(line(Callout::WorkaroundAfterIgnition).1, Tone::Warn);
+        assert_eq!(line(Callout::GoForFraMauro).1, Tone::Good);
+        assert_eq!(line(Callout::AntaresGoForLanding).1, Tone::Good);
+        assert_eq!(line(Callout::GoAt(3)).1, Tone::Info);
+        assert_eq!(line(Callout::ThrottleDownAt).1, Tone::Info);
     }
 
     #[test]

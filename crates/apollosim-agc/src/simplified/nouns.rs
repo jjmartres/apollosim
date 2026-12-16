@@ -14,6 +14,32 @@ use crate::reference::{Base, Component, Format, Format::*, Noun};
 /// The nouns of the subset, from NNADTAB and NNTYPTAB. N69 is SPARE in Luminary099, so it is not
 /// here.
 pub(crate) const NOUNS: &[Noun] = &[
+    // 01 SPECIFY ADDRESS (FRACTIONAL): a machine-address noun; PINBALL asks for the address
+    // (in R3) before the data. Its three words from that address (APS-113).
+    Noun {
+        number: 1,
+        name: "SPECIFY ADDRESS (FRACTIONAL)",
+        components: [
+            c("WORD AT THE ADDRESS", Octal),
+            c("WORD AT THE ADDRESS + 1", Octal),
+            c("WORD AT THE ADDRESS + 2", Octal),
+        ],
+        base: Base::Octal,
+        loadable: true,
+    },
+    // 07 (NNADTAB: "ECADR OF WORD TO BE MODIFIED, ONES FOR BITS TO BE MODIFIED, 1 TO SET OR 0
+    // TO RESET SELECTED BITS"): 3COMP OCTAL ONLY (APS-113).
+    Noun {
+        number: 7,
+        name: "SET OR RESET BITS OF A WORD",
+        components: [
+            c("ECADR OF WORD TO BE MODIFIED", Octal),
+            c("ONES FOR BITS TO BE MODIFIED", Octal),
+            c("1 TO SET OR 0 TO RESET SELECTED BITS", Octal),
+        ],
+        base: Base::Octal,
+        loadable: true,
+    },
     // 09 ALARM CODES (FAILREG): 3COMP OCTAL ONLY.
     Noun {
         number: 9,
@@ -189,6 +215,10 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
             feet(g.altitude),
         ],
         68 => [pos7(g.slant_range), round(g.time_to_go), feet(g.delta_h)],
+        1 => {
+            let at = lgc.machine_address().unwrap_or(0);
+            [0, 1, 2].map(|i| i64::from(lgc.read_erasable(at.wrapping_add(i))))
+        }
         _ => [0; 3],
     }
 }
@@ -252,6 +282,33 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
             }
             let centis = u64::try_from((h * 60 + m) * 6000 + cs).map_err(|_| Rejected)?;
             lgc.clock = Duration::from_millis(centis * 10);
+            Ok(())
+        }
+        1 => {
+            let at = lgc.machine_address().ok_or(Rejected)?;
+            for (i, v) in (0u16..).zip(values) {
+                if let Some(v) = v {
+                    let word = u16::try_from(v & 0o77777).map_err(|_| Rejected)?;
+                    lgc.write_erasable(at + i, word);
+                }
+            }
+            Ok(())
+        }
+        7 => {
+            let [Some(at), Some(bits), Some(set)] = values else {
+                return Err(Rejected);
+            };
+            let (at, bits) = (
+                u16::try_from(at).map_err(|_| Rejected)?,
+                u16::try_from(bits & 0o77777).map_err(|_| Rejected)?,
+            );
+            let word = lgc.read_erasable(at);
+            let word = match set {
+                1 => word | bits,
+                0 => word & !bits,
+                _ => return Err(Rejected),
+            };
+            lgc.write_erasable(at, word);
             Ok(())
         }
         _ => Err(Rejected),
@@ -364,7 +421,7 @@ mod tests {
             [Format::Vel3, Format::MinSec, Format::Vel3]
         );
         // N69 is SPARE in Luminary099; anything else is outside the subset.
-        for n in [0, 1, 10, 65, 69, 99] {
+        for n in [0, 2, 10, 65, 69, 99] {
             assert!(noun(n).is_none(), "N{n}");
         }
     }

@@ -40,6 +40,7 @@ pub use navigation::{
 };
 pub use r10::{LandingDisplays, Outputs, PASS, Source};
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::Agc;
@@ -94,6 +95,11 @@ pub struct Lgc {
     pub program: u8,
     /// Whether landing radar updates are permitted (V57 sets it, V36 clears it).
     pub lr_updates: bool,
+    /// LETABORT (FLAGWRD9 bit 400): the abort programs are enabled. P63IGN sets it at ignition,
+    /// P68 clears it (APS-113).
+    pub let_abort: bool,
+    /// Erasable words loaded by nouns 01 and 07 that this computer does not model otherwise.
+    erasable: BTreeMap<u16, u16>,
     /// Attitude and state vector from the IMU (SERVICER); load a state vector to start it.
     pub navigation: Navigation,
     /// The digital autopilot: runs with the mode control switch at AUTO or ATT HOLD.
@@ -127,6 +133,8 @@ impl Lgc {
             guidance: Guidance::default(),
             program: 0,
             lr_updates: false,
+            let_abort: false,
+            erasable: BTreeMap::new(),
             navigation: Navigation::default(),
             dap: Dap::default(),
             burn: None,
@@ -139,7 +147,43 @@ impl Lgc {
     }
 }
 
+/// MODREG, Luminary099's major mode register: the program number, in binary [SRC-01].
+pub const MODREG: u16 = 0o1011;
+/// FLAGWRD9, the flag word of LETABORT [SRC-01].
+pub const FLAGWRD9: u16 = 0o105;
+/// LETABBIT: LETABORT's bit in FLAGWRD9 (flag 141).
+pub const LETABBIT: u16 = 0o400;
+
 impl Lgc {
+    /// The erasable word at `address` as nouns 01 and 07 see it: MODREG is the program, FLAGWRD9
+    /// carries LETABORT in bit 400; any other word is the one last loaded there, else zero.
+    pub fn read_erasable(&self, address: u16) -> u16 {
+        let kept = self.erasable.get(&address).copied().unwrap_or(0);
+        match address {
+            MODREG => u16::from(self.program),
+            FLAGWRD9 if self.let_abort => kept | LETABBIT,
+            FLAGWRD9 => kept & !LETABBIT,
+            _ => kept,
+        }
+    }
+
+    /// Loads the erasable word at `address` (nouns 01 and 07). Loading MODREG changes the program
+    /// the computer checks but not the one PROG shows, as in Luminary099, where only NEWMODEX
+    /// displays it (Apollo 14's workaround relied on that).
+    pub fn write_erasable(&mut self, address: u16, word: u16) {
+        let word = word & 0o77777;
+        match address {
+            MODREG => self.program = u8::try_from(word & 0o177).unwrap_or(0),
+            FLAGWRD9 => {
+                self.let_abort = word & LETABBIT != 0;
+                self.erasable.insert(address, word & !LETABBIT);
+            }
+            _ => {
+                self.erasable.insert(address, word);
+            }
+        }
+    }
+
     /// The ground's landing site update (APS-106): moves the landing site of the burn under way
     /// `downrange` metres downrange. Apollo 12's crew keyed such a correction with Noun 69 in
     /// Luminary116; Luminary099, which this computer follows, has no Noun 69, so the ground
@@ -309,7 +353,7 @@ mod tests {
             ]
         );
         let nouns: Vec<u8> = r.nouns.iter().map(|n| n.number).collect();
-        assert_eq!(nouns, [9, 36, 43, 60, 61, 62, 63, 64, 68]);
+        assert_eq!(nouns, [1, 7, 9, 36, 43, 60, 61, 62, 63, 64, 68]);
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
         assert_eq!(programs, [0, 63, 64, 65, 66, 68]);
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
