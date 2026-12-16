@@ -212,6 +212,8 @@ Simplified Lunar Guidance Computer (`simplified`):
 
   | Noun | R1 | R2 | R3 |
   | --- | --- | --- | --- |
+  | N01 | the word at the address keyed first, in R3 (octal) | the next word | the one after |
+  | N07 | ECADR of the word (octal) | ones for the bits | 1 to set or 0 to reset |
   | N09 | alarm code 1 (octal) | alarm code 2 (octal) | alarm code 3 (octal) |
   | N36 | clock hours | minutes | seconds (0XX.XX) |
   | N60 | horizontal velocity (XXXX.X ft/s) | altitude rate (XXXX.X ft/s) | computed altitude (XXXXX. ft) |
@@ -219,6 +221,14 @@ Simplified Lunar Guidance Computer (`simplified`):
   | N64 | LPD time left and LPD angle (D1D2, D4D5) | altitude rate | computed altitude |
   | N68 | slant range (XXXX.X nmi) | time to go (MM SS) | LR minus computed altitude (ft) |
 
+- Erasable words (APS-113), for N01 and N07: MODREG (1011) is the program checked, loaded
+  without changing PROG, as Luminary099 does; FLAGWRD9 (105) bit 400 is LETABORT, which P63IGN
+  sets at ignition and P68 clears; any other erasable word is kept as loaded. At TIG-0 the
+  throttle-up and the landing guidance are scheduled only if the program is 63 (`CHECKMM 63`).
+  The abort check of R10 (routine 10,11 of `P70-P71.agc`): with LETABORT set and the program not
+  71, ABORT STAGE starts P71, else ABORT starts P70 unless the program is 70. The abort programs
+  are shown, not flown: the flight ends as an abort. The burn goes on while the mode register
+  says 70 or 71.
 - Deviations, deliberate:
   - **N69**: not implemented; it is SPARE in Luminary099.
   - **Verbs and nouns outside the subset**: OPR ERR, where the flight software did more.

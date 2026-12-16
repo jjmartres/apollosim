@@ -126,6 +126,26 @@ keyed the update as Noun 69; Luminary099 has no Noun 69, so here the ground upli
 computer. The debrief charts the flight against Apollo 12's and gives the distance to
 Surveyor III.
 
+`m` again chooses Apollo 14 and its descent to Fra Mauro, from GET 107:52:26 with the Apollo 14
+mission report's PDI state and LM-8's masses. Antares' ABORT switch is failed: it sends its
+discrete to the computer by itself. If nothing is done, the computer starts P70 at ignition and
+the descent ends as an abort. The crew keyed a workaround on the DSKY; here it is adapted to
+Luminary099 and works with either computer:
+
+1. At the flashing V99, let TIG pass without PRO, key `V21N01E 1011E 107E` (the mode register
+   says P71, so the abort check lets the discrete pass), then PRO: ignition comes a few seconds
+   late, the throttle-up still at TIG + 26 s.
+2. After ignition, `V25N07E 105E 400E 0E` (LETABORT reset: no aborts from the switch).
+3. Then `V21N01E 1011E 77E` (P63 back in the mode register).
+
+`V25N07E 105E 400E 1E` asks for aborts again, and with the switch still failed the computer
+starts P70. Apollo 14 flew Luminary178, where Mitchell keyed MODREG at 1010 before ignition,
+pushed the throttle up by hand and set ZOOMFLAG; Luminary099 has neither ZOOMFLAG nor the same
+addresses, and it schedules the throttle-up and the guidance at TIG only if the program is still
+63, so the first entry waits for TIG. CAPCOM reads the keys up, and Houston uplinks the
++2,800 ft landing site update at 108:04:49.8 (`u` turns it off). The debrief charts the flight
+against Apollo 14's.
+
 With Luminary099 the computer asks what the real one asked. PRO the flashing V06N61 (landing
 site and time); at V50N25 R1 00014, ENTR skips the fine alignment (the platform is perfect); at
 V50N18, PRO lets the computer turn the LM to the ignition attitude, then ENTR accepts it; PRO the

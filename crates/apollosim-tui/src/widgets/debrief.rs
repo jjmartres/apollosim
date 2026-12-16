@@ -276,6 +276,7 @@ impl DebriefView<'_> {
             match self.mission {
                 Mission::Apollo11 => "   SRC-06, SRC-08",
                 Mission::Apollo12 => "   SRC-32, SRC-33",
+                Mission::Apollo14 => "   SRC-35, SRC-36",
             },
             Style::new().fg(t.subtext0),
         );
@@ -351,6 +352,38 @@ mod tests {
             assert!(s.contains(part), "{part}\n{s}");
         }
         assert!(!s.contains("Apollo 11"), "{s}");
+    }
+
+    #[test]
+    fn apollo14_is_charted_against_its_own_profile() {
+        let t = Theme::default();
+        let start = Mission::Apollo14.descent().start().as_secs_f64();
+        let trace: Vec<Sample> = trace()
+            .into_iter()
+            .map(|s| Sample {
+                get: s.get - ALTITUDE[0].0 + 600.0 + start,
+                ..s
+            })
+            .collect();
+        let fuel = fuel_profile(Mission::Apollo14);
+        let area = Rect::new(0, 0, 160, 46);
+        let mut buf = Buffer::empty(area);
+        let debrief = Debrief {
+            target: "Fra Mauro target",
+            ..landed()
+        };
+        DebriefView::new(&t, &trace, debrief, &fuel)
+            .mission(Mission::Apollo14)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for part in [
+            "FROM FRA MAURO TARGET",
+            "Apollo 14",
+            "SRC-35, SRC-36",
+            "107:5",
+        ] {
+            assert!(s.contains(part), "{part}\n{s}");
+        }
     }
 
     #[test]

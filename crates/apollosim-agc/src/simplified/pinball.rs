@@ -99,6 +99,8 @@ struct Load {
     noun: u8,
     /// Index into the verb's components of the one being loaded.
     at: usize,
+    /// A machine-address noun's address is asked first, in R3.
+    addressing: bool,
     values: [Option<i64>; 3],
 }
 
@@ -128,6 +130,8 @@ pub(crate) struct Pinball {
     crew: bool,
     /// A program display request held behind the crew.
     waiting: Option<(u8, u8)>,
+    /// The machine address last specified for noun 01 (MPAC+2).
+    address: Option<u16>,
 }
 
 /// The components a load verb loads, which are also the registers it uses.
@@ -162,6 +166,11 @@ fn number_of(typed: &[char]) -> Option<u8> {
 }
 
 impl Lgc {
+    /// The machine address last specified for noun 01, if any.
+    pub(crate) fn machine_address(&self) -> Option<u16> {
+        self.pinball.address
+    }
+
     /// Handles a key press (KEYRUPT1, or PRO on channel 32).
     pub(crate) fn press(&mut self, input: Input) {
         let key = match input {
@@ -452,16 +461,24 @@ impl Lgc {
     fn start_load(&mut self, verb: u8, noun: u8) {
         let components = load_components(verb);
         self.pinball.monitor = None;
+        // Noun 01 is a machine-address noun: the address first, in R3 (REQADD).
+        let addressing = noun == 1;
         self.pinball.load = Some(Load {
             verb,
             noun,
             at: 0,
+            addressing,
             values: [None; 3],
         });
         for &k in components {
             self.display.r[k] = Register::BLANK;
         }
-        self.pinball.entry = Entry::Data(components[0]);
+        self.pinball.entry = if addressing {
+            self.display.r[2] = Register::BLANK;
+            Entry::Data(2)
+        } else {
+            Entry::Data(components[0])
+        };
         self.pinball.typed.clear();
         self.display.flashing = true;
     }
@@ -485,6 +502,21 @@ impl Lgc {
         let typed = &self.pinball.typed;
         let decimal = matches!(typed.first(), Some('+' | '-'));
         let digits: String = typed.iter().filter(|c| c.is_ascii_digit()).collect();
+        if load.addressing {
+            // An erasable address: octal, unsigned, up to 3777 (E-memory).
+            let address = u16::from_str_radix(&digits, 8)
+                .ok()
+                .filter(|&a| a <= 0o3777);
+            let Some(address) = address.filter(|_| !decimal) else {
+                return self.operator_error();
+            };
+            self.pinball.address = Some(address);
+            load.addressing = false;
+            self.pinball.typed.clear();
+            self.pinball.load = Some(load);
+            self.pinball.entry = Entry::Data(load_components(load.verb)[0]);
+            return;
+        }
         // A decimal value needs a sign and five digits; the load stays, flashing
         // ("ALARM IF L/ 5 CHAR IN FOR DATA, BUT LEAVE REQRET - AND FLASH ON").
         let wrong_base = decimal != (noun.base == Base::Decimal);
@@ -1073,5 +1105,45 @@ pub(crate) mod tests {
                 "P{program:02}"
             );
         }
+    }
+
+    #[test]
+    fn noun_01_asks_for_the_address_then_loads_the_word() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V21N01E");
+        assert!(lgc.display().flashing);
+        keys(&mut lgc, "1011E");
+        assert_eq!(lgc.display().r[2].text(), " 1011 ");
+        assert_eq!(lgc.machine_address(), Some(0o1011));
+        keys(&mut lgc, "107E");
+        assert!(!lgc.display().flashing && !lgc.display().light(Light::OprErr));
+        // MODREG: the program the computer checks, not the one shown.
+        assert_eq!(lgc.program, 71);
+        assert_eq!(lgc.display().prog, Pair::number(0).unwrap());
+        // Another word is kept and shown back by V01 N01.
+        keys(&mut lgc, "V21N01E1234E52E");
+        assert_eq!(lgc.read_erasable(0o1234), 0o52);
+        keys(&mut lgc, "V01N01E");
+        assert_eq!(lgc.display().r[0].text(), " 00052");
+        // A fixed-memory address is refused.
+        keys(&mut lgc, "V21N01E4000E");
+        assert!(lgc.display().light(Light::OprErr));
+    }
+
+    #[test]
+    fn noun_07_sets_or_resets_bits() {
+        let mut lgc = Lgc::new();
+        keys(&mut lgc, "V25N07E105E400E1E");
+        assert!(lgc.let_abort);
+        assert_eq!(lgc.read_erasable(super::super::FLAGWRD9), 0o400);
+        keys(&mut lgc, "V25N07E105E400E0E");
+        assert!(!lgc.let_abort);
+        keys(&mut lgc, "V25N07E1234E21E1E");
+        keys(&mut lgc, "V25N07E1234E1E0E");
+        assert_eq!(lgc.read_erasable(0o1234), 0o20);
+        // Only 1 or 0: the load is refused and recycled.
+        keys(&mut lgc, "R");
+        keys(&mut lgc, "V25N07E105E400E2E");
+        assert!(lgc.display().light(Light::OprErr) && !lgc.let_abort);
     }
 }

@@ -1716,7 +1716,10 @@ I can live the workaround that saved the landing.
 
 **Notes:** Apollo 14 flew Luminary178. Luminary099's `LETABORT` flag and the P70/P71 checks
 (`P70-P71.agc`, SRC-01) are the parts the workaround must defeat. The spec writes down the exact
-keys, from the listing.
+keys, from the listing. Settled in `specs/113-apollo14`: Luminary099 keeps MODREG at 1011 and
+schedules the throttle-up at TIG only in P63, so the adapted keys wait at the flashing V99 until
+TIG has passed (`V21N01E 1011E 107E`, then PRO), then `V25N07E 105E 400E 0E` and
+`V21N01E 1011E 77E` after ignition; the simplified computer gains nouns 01 and 07 to take them.
 
 ### APS-102 · [Story] Lunar ascent and orbit insertion
 

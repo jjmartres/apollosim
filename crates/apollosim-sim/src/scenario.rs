@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use apollosim_agc::{
     Agc,
-    dsky::{Display, Input, Key},
+    dsky::{Display, Input, Key, Pair},
     emulator::{Descent, Luminary},
     io::{Clicks, Crew, Deflection, ModeControl},
     simplified::{Lgc, StateVector, coast},
@@ -661,6 +661,7 @@ impl Flight {
         let mut sim = Simulation::new(start, Lm::default(), seed)
             .with_terrain(terrain)
             .starting_at(SimClock::at(descent.start()));
+        sim.set_abort_fault(descent.abort_fault);
         // The computer trims the engine (APS-46): the model's stand-in trim is off.
         sim.model_mut()
             .inner_mut()
@@ -903,6 +904,11 @@ impl Flight {
         }
         self.uplink_site_update();
         self.sim.step(self.computer.agc_mut());
+        // An abort program shown in PROG ends the descent (APS-113).
+        let prog = self.display().prog;
+        if [70, 71].into_iter().any(|p| Pair::number(p) == Some(prog)) {
+            self.sim.computer_abort();
+        }
         self.recording.steps += 1;
         let crew = self.sim.crew_mut();
         crew.rod_clicks = 0;
@@ -1469,6 +1475,16 @@ mod tests {
             };
             assert_eq!(Recording::from_text(&r.to_text()), Ok(r));
         }
+        let apollo14 = Recording {
+            options: Options {
+                mission: Mission::Apollo14,
+                ..recording.options
+            },
+            ..recording.clone()
+        };
+        let saved = apollo14.to_text();
+        assert!(saved.contains("mission=apollo14"), "{saved}");
+        assert_eq!(Recording::from_text(&saved), Ok(apollo14));
         // Blank lines and spaces at the ends are let through.
         let loose = text.replace('\n', " \n\n");
         assert_eq!(Recording::from_text(&loose), Ok(recording));

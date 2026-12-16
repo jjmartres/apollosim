@@ -90,6 +90,9 @@ pub struct Burn {
     pub lit: Option<Duration>,
     /// Whether the throttle went up to the FTP.
     pub zoomed: bool,
+    /// Decided at TIG-0: whether the throttle-up and the landing guidance are scheduled (P63ZOOM
+    /// is, after `CHECKMM 63`, only if the program is then 63) (APS-113).
+    pub zoom_armed: Option<bool>,
     /// The thrust command, a fraction of rated thrust.
     pub thrust: f64,
     /// REDFLAG: redesignation permitted (PRO at V06N64).
@@ -123,6 +126,7 @@ impl Burn {
             go: false,
             lit: None,
             zoomed: false,
+            zoom_armed: None,
             thrust: MIN_THROTTLE,
             redesignation: false,
             increments: (0.0, 0.0),
@@ -249,6 +253,8 @@ impl Lgc {
         if self.burn.is_some() {
             self.end_burn();
         }
+        // P68: no more aborts from the descent.
+        self.let_abort = false;
         self.dap.set_deadband(WIDE_DEADBAND);
         let (latitude, longitude) = coordinates(state.position);
         self.guidance.latitude = latitude;
@@ -292,7 +298,8 @@ impl Lgc {
             ullage: false,
             position2: false,
         };
-        if self.burn.is_some() && !matches!(self.program, 63..=66) {
+        // The burn survives MODREG loaded with 70 or 71 (Apollo 14's workaround).
+        if self.burn.is_some() && !matches!(self.program, 63..=66 | 70 | 71) {
             self.end_burn();
         }
         let Some(mut burn) = self.burn else {
@@ -313,10 +320,11 @@ impl Lgc {
             if cycled {
                 self.guidance.delta_v_total += self.navigation.delta_v();
             }
-            if !burn.zoomed && now >= tig + ZOOMTIME {
+            if burn.zoom_armed == Some(true) && !burn.zoomed && now >= tig + ZOOMTIME {
                 burn.zoomed = true;
                 burn.thrust = FTP_COMMAND;
             }
+            self.abort_monitor(sensors);
             burn.rod_clicks += sensors.crew.rod_clicks;
             for (sum, p) in burn.rod_pulses.iter_mut().zip(sensors.imu.pipa) {
                 *sum += i64::from(p);
@@ -344,6 +352,24 @@ impl Lgc {
         }
     }
 
+    /// R10's abort check (routine 10,11 [SRC-01 `P70-P71.agc`]): with LETABORT set and the
+    /// program not 71, ABORT STAGE starts P71; else, the program not 70, ABORT starts P70. The
+    /// abort programs themselves are not flown: PROG shows them and the descent ends.
+    fn abort_monitor(&mut self, sensors: &Sensors) {
+        if !self.let_abort || self.program == 71 {
+            return;
+        }
+        let program = if sensors.crew.abort_stage {
+            71
+        } else if self.program != 70 && sensors.crew.abort {
+            70
+        } else {
+            return;
+        };
+        self.program = program;
+        self.display.prog = Pair::number(program).unwrap_or(Pair::BLANK);
+    }
+
     fn countdown(&mut self, burn: &mut Burn, now: Duration, tig: Duration) {
         if burn.stage == Stage::Countdown {
             if now + V99 >= tig {
@@ -362,7 +388,13 @@ impl Lgc {
             }
         }
         if burn.stage == Stage::Enable {
+            // TIG-0: the throttle-up is scheduled only in P63 (CHECKMM 63).
+            if now >= tig && burn.zoom_armed.is_none() {
+                burn.zoom_armed = Some(self.program == 63);
+            }
             if burn.go && now >= tig {
+                // P63IGN: "SET FLAG FOR P70-P71".
+                self.let_abort = true;
                 burn.stage = Stage::Burning;
                 burn.lit = Some(now);
             } else if now >= burn.next_display {
@@ -668,6 +700,87 @@ mod tests {
         assert!(lgc.burn.is_some());
         keys(&mut lgc, "V37E66E");
         assert!(lgc.display().light(Light::OprErr));
+    }
+
+    /// Steps until `t` with the ABORT discrete on, as Apollo 14's failed switch sent it.
+    fn until_aborting(lgc: &mut Lgc, t: Duration) -> Commands {
+        let mut sensors = Sensors::default();
+        sensors.crew.abort = true;
+        let mut c = Commands::default();
+        while lgc.clock < t {
+            c = lgc.step(STEP, &sensors);
+        }
+        c
+    }
+
+    #[test]
+    fn a_failed_abort_switch_starts_p70_at_ignition() {
+        let mut lgc = ready();
+        keys(&mut lgc, "V37E63E");
+        let tig = tig(&lgc);
+        // Before ignition the abort programs are not enabled.
+        until_aborting(&mut lgc, tig - V99 + STEP);
+        assert!(!lgc.let_abort && lgc.program == 63);
+        keys(&mut lgc, "P");
+        until_aborting(&mut lgc, tig + STEP + STEP);
+        assert!(lgc.let_abort);
+        assert_eq!(lgc.program, 70);
+        assert_eq!(lgc.display().prog, Pair::number(70).unwrap());
+        // ABORT STAGE starts P71, even from P70.
+        let mut sensors = Sensors::default();
+        sensors.crew.abort_stage = true;
+        lgc.step(STEP, &sensors);
+        assert_eq!(lgc.program, 71);
+    }
+
+    #[test]
+    fn the_adapted_workaround_keeps_the_descent_going() {
+        let mut lgc = ready();
+        keys(&mut lgc, "V37E63E");
+        let tig = tig(&lgc);
+        // At the flashing V99, TIG passes without PRO: TIG-0 arms the throttle-up in P63.
+        until_aborting(&mut lgc, tig + SECOND);
+        assert_eq!(lgc.burn.unwrap().zoom_armed, Some(true));
+        assert!(lgc.burn.unwrap().lit.is_none());
+        keys(&mut lgc, "V21N01E1011E107E");
+        assert_eq!(lgc.program, 71);
+        assert_eq!(
+            lgc.display().prog,
+            Pair::number(63).unwrap(),
+            "PROG unchanged"
+        );
+        keys(&mut lgc, "P");
+        until_aborting(&mut lgc, tig + SECOND * 3);
+        assert!(lgc.burn.unwrap().lit.is_some() && lgc.let_abort);
+        assert_eq!(lgc.program, 71, "no abort in P71");
+        keys(&mut lgc, "V25N07E105E400E0E");
+        assert!(!lgc.let_abort);
+        keys(&mut lgc, "V21N01E1011E77E");
+        assert_eq!(lgc.program, 63);
+        // The throttle-up comes at the nominal TIG + 26 s, and no abort with the discrete on.
+        let c = until_aborting(&mut lgc, tig + ZOOMTIME + STEP);
+        assert_eq!(c.thrust, FTP_COMMAND);
+        assert_eq!(lgc.program, 63);
+        // The crew asks for aborts again: the switch still sends ABORT.
+        keys(&mut lgc, "V25N07E105E400E1E");
+        let now = lgc.clock;
+        until_aborting(&mut lgc, now + STEP + STEP);
+        assert_eq!(lgc.program, 70);
+    }
+
+    #[test]
+    fn the_mode_register_loaded_before_tig_leaves_the_lm_unguided() {
+        let mut lgc = ready();
+        keys(&mut lgc, "V37E63E");
+        let tig = tig(&lgc);
+        until(&mut lgc, tig - V99 + STEP);
+        keys(&mut lgc, "V21N01E1011E107E");
+        keys(&mut lgc, "P");
+        until(&mut lgc, tig + SECOND);
+        assert_eq!(lgc.burn.unwrap().zoom_armed, Some(false));
+        let c = until(&mut lgc, tig + ZOOMTIME + SECOND);
+        assert_eq!(c.thrust, MIN_THROTTLE);
+        assert!(!lgc.burn.unwrap().zoomed);
     }
 
     #[test]

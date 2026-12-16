@@ -237,7 +237,55 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Link**: <https://www.lroc.asu.edu/data/support/downloads/2016_LROC_Coordinates_of_Human_Features.pdf>.
 - **Rights**: public NASA mission data.
 - **Usage**: the Apollo 12 target, Surveyor 3, at 3.0162° S, 336.5820° E; Apollo 12's LM at
-  3.0128° S, 336.5781° E.
+  3.0128° S, 336.5781° E; Apollo 14's LM at 3.64589° S, 342.52806° E (APS-113).
+- **Epics**: APS-100.
+
+#### SRC-35 · Apollo 14 Mission Report (MSC-04112)
+
+- **What**: NASA Manned Spacecraft Center post-flight report (April 1971). It includes:
+  - the trajectory parameters at PDI and touchdown (table 6-III);
+  - the descent's event times (table 8-V) and the landing point (section 6.2.2);
+  - the mass properties (table A-II) and the propellant loads (section 8.11);
+  - the abort-switch problem and its four-part workaround (sections 8.6 and 14.2.2).
+- **Author**: NASA MSC.
+- **Link**: ALSJ copy (archived)
+  <https://web.archive.org/web/20030419141903id_/http://www.hq.nasa.gov:80/alsj/a14/A14_MissionReport.pdf>.
+- **Rights**: public use permitted (U.S. government work).
+- **Usage**: the Apollo 14 descent (APS-113):
+  - PDI at 108:02:26.5 GET, 7.8 n.mi., 5,565.6 ft/s, +0.08°, 7.38° S 1.57° W; touchdown at
+    108:15:09.3, 55 ft north and 165 ft east of the target;
+  - LM at PDI ignition 34,067.8 lb, descent propellant 18,417.2 lb loaded (DOI made by the CSM)
+    and 794.0 lb left at cutoff, ascent propellant 5,225.2 lb, RCS 634 lb;
+  - the +2,800 ft landing site update at 108:04:49.8;
+  - the workaround: the mode register loaded with the abort stage program number, then the
+    throttle-up flag, LETABORT reset and the program number put back.
+- **Epics**: APS-100.
+
+#### SRC-36 · Apollo Lunar Surface Journal — Apollo 14, "Landing at Fra Mauro"
+
+- **What**: corrected air-to-ground transcript of Apollo 14's descent, with commentary on the abort
+  switch.
+- **Author**: Eric M. Jones (editor) and contributors; NASA transcripts.
+- **Link**: <https://apollojournals.org/alsj/a14/a14.landing.html>.
+- **Rights**: as SRC-06.
+- **Usage**:
+  - the workaround keys as read up by CAPCOM Fred Haise (107:33:49–107:37:45) and keyed by
+    Mitchell from 107:58:11: V21N01E 1010E 107E, V25N07E 101E 200E 1E, V25N07E 105E 400E 0E,
+    V21N01E 1010E 77E; re-enable V25N07E 105E 400E 1E;
+  - CAPCOM's calls: "Go for Fra Mauro" 107:58:51, Go at 1, 3, 4, 5 and 8, "6 plus 40 is throttle
+    down", "go for landing" 108:11:37, "Low level" 108:14:25, "60 seconds" 108:14:52;
+  - the crew's altitude, altitude rate and fuel call-outs, for the debrief profile.
+- **Epics**: APS-100.
+
+#### SRC-37 · Luminary178 (Virtual AGC reconstruction)
+
+- **What**: assembly source of Luminary 1D, revision 178, the LM program flown on Apollo 14, as
+  reconstructed by the Virtual AGC project.
+- **Link**: <https://github.com/virtualagc/virtualagc/tree/master/Luminary178>.
+- **Rights**: public domain.
+- **Usage**: the flown workaround's addresses (MODREG at 1010, FLAGWRD5 ZOOMFLAG bit 200,
+  FLAGWRD9 LETABORT bit 400), to explain how the keys differ for Luminary099 (APS-113). A
+  reconstruction: used only to read the flown keys, never as Luminary099's behaviour.
 - **Epics**: APS-100.
 
 ### Lunar Module hardware
@@ -481,7 +529,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
-| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Later phases need their own sources (CSM handbooks, Colossus GSOP). |
+| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Later phases need their own sources (CSM handbooks, Colossus GSOP). |
 
 ## Gaps
 

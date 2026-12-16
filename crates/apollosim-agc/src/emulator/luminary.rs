@@ -434,7 +434,8 @@ impl Luminary {
     /// After a step: puts LAND on the simulation's site once GUIDINIT has run, and keeps WM at
     /// zero, while a landing program runs.
     fn adapt_to_a_still_moon(&mut self) {
-        let landing = matches!(self.program(), Some(63..=68));
+        // P70 and P71 keep LAND: Apollo 14's workaround loads 71 into MODREG mid-descent (APS-113).
+        let landing = matches!(self.program(), Some(63..=68 | 70 | 71));
         if !landing {
             self.landing_set = false;
             return;

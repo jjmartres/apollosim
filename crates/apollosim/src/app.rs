@@ -2553,7 +2553,15 @@ mod tests {
             assert!(content.contains(part), "{part}\n{content}");
         }
         assert!(screen(&missions_after("mu")).contains("u site update off"));
-        assert!(screen(&missions_after("mm")).contains("Apollo 11 · July 1969"));
+        let apollo14 = screen(&missions_after("mm"));
+        for part in [
+            "Apollo 14 · February 1971",
+            "Powered descent — Fra Mauro",
+            "u site update on",
+        ] {
+            assert!(apollo14.contains(part), "{part}\n{apollo14}");
+        }
+        assert!(screen(&missions_after("mmm")).contains("Apollo 11 · July 1969"));
         let mut app = App {
             chosen: FIRST,
             ..App::default()

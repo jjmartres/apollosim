@@ -239,6 +239,17 @@ impl Touchdown {
         self.assessment
     }
 
+    /// The computer started an abort program (P70, P71) before touchdown: the descent ends as an
+    /// abort, as when the crew presses ABORT (APS-113).
+    pub fn computer_abort(&mut self, state: &State, terrain: &Terrain) {
+        if self.assessment.is_none() && !self.landed {
+            self.assessment = Some(Assessment {
+                outcome: Outcome::Abort,
+                ..assess(state, terrain)
+            });
+        }
+    }
+
     /// Looks at the vehicle after a step, once it has been above the ground: lights LUNAR CONTACT, decides an abort or empty tanks,
     /// and at touchdown assesses the landing. `true` at the touchdown step only: the caller then
     /// brings the vehicle to rest.
