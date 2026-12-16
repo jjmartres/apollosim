@@ -23,7 +23,8 @@ on its own branch, and governed by the project constitution (APS-2).
 | **v0.2 — Eagle has wings** | Simplified LGC + flight dynamics: fly P63 → P66 | APS-30, APS-40, APS-50, APS-60 |
 | **v0.3 — Tranquility Base** | Full descent scenario, scoring, debrief, packaging | APS-70, APS-90 |
 | **v1.0 — Luminary099** | Real AGC emulator running the original flight software | APS-80 |
-| **Backlog** | Other mission phases (CM, ascent, rendezvous) | APS-100 |
+| **v1.1 — Return to orbit** | Apollo 12 and 14 landings, lunar ascent, rendezvous | APS-100 (LM side) |
+| **Backlog** | CM phases: Comanche055, navigation, TLI, entry | APS-100 (CM side) |
 
 ## Epics overview
 
@@ -39,7 +40,7 @@ on its own branch, and governed by the project constitution (APS-2).
 | [APS-70](#aps-70--epic-powered-descent-scenario) | Powered descent scenario | v0.3 | 26 |
 | [APS-80](#aps-80--epic-agc-emulation-luminary099) | AGC emulation (Luminary099) | v1.0 | 76 |
 | [APS-90](#aps-90--epic-packaging--distribution) | Packaging & distribution | v0.3 | 13 |
-| [APS-100](#aps-100--epic-further-mission-phases) | Further mission phases | Backlog | — |
+| [APS-100](#aps-100--epic-further-mission-phases) | Further mission phases | v1.1 · Backlog | 73 |
 
 ## Target architecture
 
@@ -1636,17 +1637,208 @@ landing at ×10 and the debrief. `scripts/demo.sh` uses a scratch settings folde
 
 | Field | Value |
 | --- | --- |
-| Release | Backlog |
+| Release | v1.1 (LM side) · Backlog (CM side) |
+| Priority | Medium (LM side) · Low (CM side) |
+| Labels | `scenario`, `fidelity` |
+
+**Goal:** fly more of the mission than the Apollo 11 descent: other landings first, then Eagle's
+way back to Columbia, then the command module's phases.
+
+Refined after v0.1.0 shipped. The candidates listed before are kept, with one change of key:
+APS-101 is the security story, so CM navigation takes APS-112, and the Apollo 14 variant, split
+out of APS-106, takes APS-113.
+
+- **LM side (v1.1)**: these phases run on the LM, with Luminary099's own programs. Each one comes,
+  as the descent does, with the simplified computer by default and Luminary099 on `c`. A
+  full-flight test with Luminary099 validates it.
+- **CM side (Backlog)**: these phases need a second rope (Comanche055), a CSM model and a CM
+  panel. They wait for the APS-114 spike.
+
+Rules for every story:
+
+- Numbers come from the sources registry (`docs/sources.md`); a value not found there is called
+  a placeholder.
+- A phase's flight can be saved, resumed, replayed and debriefed like the descent.
+- Phases still to come stay "coming soon" on the mission select screen.
+
+### APS-106 · [Story] Apollo 12 pinpoint landing
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
+| Priority | Medium |
+| Story points | 8 |
+| Labels | `scenario`, `fidelity` |
+| Depends on | APS-72, APS-87 |
+
+**User story:** As a player, I want to fly Apollo 12's descent to the Surveyor III crater, so
+that I can try the first pinpoint landing.
+
+**Acceptance criteria**
+
+- The mission select screen chooses the mission (Apollo 11 or Apollo 12) as well as the phase.
+- The scenario starts from Apollo 12's PDI state, LM-6's masses and the Ocean of Storms
+  landing site, taken from the Apollo 12 mission report.
+- A navigation error in the downrange position is corrected in P63 by a landing site update from
+  the ground, as on Apollo 12. Both computers take this update.
+- With no input, either computer lands within 200 m of the target. The debrief shows the
+  distance to Surveyor III.
+
+**Notes:** this runs on Luminary099, not on Apollo 12's Luminary116, and the debrief and the
+docs say so. How the update is entered depends on what Luminary099 offers, an uplink or a DSKY
+noun. The spec settles this from the listing (SRC-01).
+
+### APS-113 · [Story] Apollo 14 abort-switch workaround
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
 | Priority | Low |
-| Labels | `backlog` |
+| Story points | 5 |
+| Labels | `scenario`, `fidelity` |
+| Depends on | APS-106 |
 
-Candidate stories, to be refined once v1.0 ships:
+**User story:** As a player, I want to face Apollo 14's faulty abort switch before PDI, so that
+I can live the workaround that saved the landing.
 
-- **APS-101** CM navigation: sextant and telescope views, star sightings
-  (P52, Comanche055).
-- **APS-102** Lunar ascent (P12) and orbit insertion.
-- **APS-103** Rendezvous and docking (P20, P34–P35).
-- **APS-104** Trans-lunar injection and mid-course corrections.
-- **APS-105** Entry and splashdown (P61–P67).
-- **APS-106** Apollo 12 and Apollo 14 variants (pinpoint landing, abort-switch
-  workaround).
+**Acceptance criteria**
+
+- An Apollo 14 descent to Fra Mauro, from the Apollo 14 mission report, in which the ABORT
+  discrete comes on by itself before PDI.
+- If nothing is done, both computers start the abort programs at PDI, as Luminary would have
+  done.
+- The workaround keyed on the DSKY lets the descent go on. It is adapted to Luminary099, and the
+  same keys work with the simplified computer. After it, the abort switch is ignored until the
+  crew asks for it again.
+- The briefing and CAPCOM lead the crew through the keys. A test flies the workaround to a
+  landing.
+
+**Notes:** Apollo 14 flew Luminary178. Luminary099's `LETABORT` flag and the P70/P71 checks
+(`P70-P71.agc`, SRC-01) are the parts the workaround must defeat. The spec writes down the exact
+keys, from the listing.
+
+### APS-102 · [Story] Lunar ascent and orbit insertion
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
+| Priority | Medium |
+| Story points | 13 |
+| Labels | `scenario`, `dynamics`, `fidelity` |
+| Depends on | APS-72, APS-87 |
+
+**User story:** As a player, I want to lift off from Tranquility Base and fly back to lunar
+orbit, so that Eagle can go home.
+
+**Acceptance criteria**
+
+- Phase 07 "Ascent to orbit" can be flown. It starts on the surface before lift-off, with the
+  ascent stage's masses and the ascent engine's thrust from the sources.
+- Staging leaves the descent stage on the surface. The ascent engine has no throttle, and the
+  out-the-window view and instruments follow the ascent.
+- P12 flies the vertical rise, the pitch-over and the insertion. With no input, it reaches the
+  Apollo 11 insertion orbit within the sources' tolerances (SRC-08).
+- With Luminary099, its own P12 flies the same ascent. A full-flight test checks it.
+- The debrief compares the ascent with Apollo 11's.
+
+**Notes:** the ascent's numbers (lift-off time, burn time, insertion orbit) come from SRC-08.
+The ascent stage's mass properties are a known gap to fill first.
+
+### APS-103 · [Story] Rendezvous with Columbia
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
+| Priority | Medium |
+| Story points | 13 |
+| Labels | `scenario`, `dynamics`, `fidelity` |
+| Depends on | APS-102 |
+
+**User story:** As a player, I want to chase Columbia from insertion to station-keeping, so that
+I fly the whole way back to the command module.
+
+**Acceptance criteria**
+
+- Phase 08 "Rendezvous & docking" can be flown. It starts after insertion, with Columbia in its
+  Apollo 11 orbit.
+- P20 tracks Columbia with the rendezvous radar.
+- The coelliptic sequence (CSI, CDH, TPI, the midcourse corrections, then braking) is computed
+  by P32–P35 and flown with the RCS. The instruments and the DSKY show what the crew used.
+- With no input, either computer brings Eagle within station-keeping distance of Columbia. With
+  Luminary099, a full-flight test checks it.
+- The debrief compares the burns with Apollo 11's (SRC-08).
+
+**Notes:** docking itself was flown by Columbia's pilot, so it is left to the CM side. The
+manoeuvre values come from SRC-08's rendezvous tables.
+
+### APS-114 · [Spike] Comanche055 and the command module
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
+| Priority | Low |
+| Story points | 5 |
+| Labels | `emulator`, `spike` |
+| Depends on | APS-81 |
+
+**Goal:** decide how the CM side is built, and write it down as an ADR:
+
+- the Comanche055 rope and its source map, built like Luminary099's (APS-81, APS-88);
+- the CSM's dynamics: the SPS engine and the CM's RCS;
+- the CM's DSKYs and panel, and what of the TUI is shared with the LM.
+
+### APS-112 · [Story] CM navigation: sextant and star sightings
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
+| Priority | Low |
+| Story points | 8 |
+| Labels | `scenario`, `emulator` |
+| Depends on | APS-114 |
+
+**User story:** As a player, I want to sight stars with the sextant and telescope, so that I can
+align the platform as Collins did.
+
+**Acceptance criteria**
+
+- Sextant and telescope views show the star catalogue.
+- P52 aligns the IMU from two sightings, on Comanche055 and on a simplified CMC.
+
+### APS-104 · [Story] Translunar injection and midcourse corrections
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
+| Priority | Low |
+| Story points | 8 |
+| Labels | `scenario`, `dynamics` |
+| Depends on | APS-114 |
+
+**User story:** As a player, I want to leave Earth orbit and correct my way to the Moon, so that
+I fly the cruise.
+
+**Acceptance criteria**
+
+- The S-IVB's TLI burn is watched with P15. External ΔV midcourse corrections are flown with
+  P30/P40.
+- The trajectory reaches lunar orbit insertion within the sources' tolerances.
+
+### APS-105 · [Story] Entry and splashdown
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-100 |
+| Priority | Low |
+| Story points | 13 |
+| Labels | `scenario`, `dynamics` |
+| Depends on | APS-114 |
+
+**User story:** As a player, I want to fly the entry from the entry interface to splashdown, so
+that the crew comes home.
+
+**Acceptance criteria**
+
+- P61–P67 fly the entry with lift steering. The g-load, the blackout and the drogue and main
+  parachutes are shown.
+- With no input, the splashdown is within the sources' distance of Apollo 11's.
