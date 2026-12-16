@@ -1441,6 +1441,24 @@ the LM.
 - Cycle stealing from the rendezvous radar CDUs can be enabled to reproduce the
   Apollo 11 alarms.
 
+**Notes:** `apollosim-agc::emulator::Spacecraft` wires every `Sensors` and `Commands` field to
+the counters and channel bits Luminary099 uses (SRC-01, SRC-31), each tested on an idle rope:
+
+- Inputs:
+  - CDU pulses are paced at 6,400 a second; there is one PIPA pulse per count.
+  - Landing radar reads complete 90 ms after channel 13 bit 4, with RNRAD in radar counts and
+    RADARUPT.
+  - The crew switches and clicks go to channels 30, 31 and 16, and hand-controller reads to the
+    RHC counters.
+- Outputs:
+  - ENGINE ON/OFF, and THRUST pulses at 12.5338 N above the minimum throttle.
+  - Trim, LR position 2, and the jets from channels 5 and 6.
+  - The FDAI needles, ALTM and the X-pointer.
+- `Computer::set_radar_cdu_jitter` makes CDUT and CDUS steal 12,800 cycles a second, as on
+  Apollo 11.
+- Output counters are emptied at once, and coarse alignment, gyro torquing and the rendezvous
+  radar are not wired. The module doc lists these simplifications.
+
 ### APS-87 · [Story] Fly the descent with Luminary099
 
 | Field | Value |

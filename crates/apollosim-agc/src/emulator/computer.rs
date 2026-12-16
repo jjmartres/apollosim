@@ -4,6 +4,8 @@
 //!   of two digits (with a sign bit) each; row 12 holds the warning lights. Channel 11 drives
 //!   COMP ACTY, UPLINK ACTY, TEMP, KEY REL, the VERB/NOUN flash and OPR ERR; channel 13 bit 10
 //!   tests the lights; an alarm's GOJAM lights RESTART, which RSET puts out.
+//! - **Spacecraft**: sensors in and commands out through the counters and channels, as
+//!   [`super::spacecraft`] describes (APS-86).
 //! - **Keys**: a keycode goes to channel 15 with KEYRUPT1; PRO holds channel 32 bit 14 low
 //!   (pressed) for a quarter of a second.
 //!
@@ -13,6 +15,7 @@
 use std::time::Duration;
 
 use super::cpu::{Cpu, Fixed, Interrupt};
+use super::spacecraft::Spacecraft;
 use crate::Agc;
 use crate::dsky::{Digit, Display, Input, Light, Pair, Sign};
 use crate::io::{Commands, Sensors};
@@ -29,7 +32,7 @@ const RSET: u8 = 0o22;
 /// The AGC emulator running a rope, as a computer for the simulator.
 #[derive(Debug, Clone)]
 pub struct Computer {
-    cpu: Cpu,
+    pub(super) cpu: Cpu,
     display: Display,
     /// The last word of each relay row (1–12), for the signs that two rows share.
     rows: [u16; 16],
@@ -37,6 +40,8 @@ pub struct Computer {
     elapsed: u128,
     /// When the PRO press ends, in memory cycles.
     pro_until: Option<u64>,
+    /// The LM's side of the wiring.
+    pub(super) spacecraft: Spacecraft,
 }
 
 impl Computer {
@@ -49,6 +54,7 @@ impl Computer {
             rows: [0; 16],
             elapsed: 0,
             pro_until: None,
+            spacecraft: Spacecraft::default(),
         }
     }
 
@@ -63,12 +69,25 @@ impl Computer {
         &mut self.cpu
     }
 
+    /// Makes the rendezvous radar CDUs steal memory cycles, as they did on Apollo 11, or stops
+    /// them (see [`Spacecraft::jitter`]).
+    pub fn set_radar_cdu_jitter(&mut self, on: bool) {
+        self.spacecraft.jitter(on, &self.cpu);
+    }
+
+    /// Whether the rendezvous radar CDUs steal memory cycles.
+    #[must_use]
+    pub fn radar_cdu_jitter(&self) -> bool {
+        self.spacecraft.jittering()
+    }
+
     /// Runs the processor until `elapsed` of mission time has passed since it started.
     fn run_to(&mut self, elapsed: u128) {
         // 1 MCT = 12 pulses of 1.024 MHz = 11718.75 ns.
         let due = u64::try_from(elapsed * 128 / 1_500_000).unwrap_or(u64::MAX);
         while self.cpu.cycles() < due {
             self.cpu.step();
+            self.spacecraft.tick(&mut self.cpu);
             if self
                 .pro_until
                 .is_some_and(|until| self.cpu.cycles() >= until)
@@ -182,10 +201,11 @@ impl Agc for Computer {
         &self.display
     }
 
-    fn step(&mut self, dt: Duration, _sensors: &Sensors) -> Commands {
+    fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
+        self.spacecraft.sense(&mut self.cpu, sensors);
         self.elapsed += dt.as_nanos();
         self.run_to(self.elapsed);
-        Commands::default()
+        self.spacecraft.command(&mut self.cpu)
     }
 }
 

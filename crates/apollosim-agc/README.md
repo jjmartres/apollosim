@@ -28,6 +28,8 @@ AGC emulator (`emulator`, APS-80, in progress):
 - `computer::Computer` (APS-84): the CPU behind the `Agc` trait, wired to the DSKY model.
   Channel 10 relay words drive the display, channels 11 and 13 the lamps, and keys go in on
   channels 15 (KEYRUPT1) and 32 (PRO).
+- `spacecraft::Spacecraft` (APS-86): the LM's sensors and effectors on the counters and
+  channels, and the Apollo 11 rendezvous radar CDU jitter.
 - The rope is passed in as banks of words: this crate does not depend on `apollosim-rope`
   except in its tests.
 
