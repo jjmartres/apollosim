@@ -169,8 +169,8 @@
         </div>
       </div>
       <p class="note"><strong>Status: in development.</strong> Built from the main branch, the
-        Apollo 11 powered descent can be flown from PDI to touchdown, then debriefed against the
-        real one and replayed; the first release candidate
+        Apollo 11 powered descent can be flown from PDI to touchdown, saved and resumed, then
+        debriefed against the real one and replayed; the first release candidate
         still opens a splash screen. The simulator is being built epic by epic (see the
         <a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md">roadmap</a>).</p>
     </section>
@@ -230,6 +230,7 @@
           <tr><td>Arrows, <kbd>,</kbd> <kbd>.</kbd></td><td>Hand controller clicks: pitch, roll, yaw; in P64 they move the landing point</td></tr>
           <tr><td><kbd>m</kbd> / <kbd>x</kbd> / <kbd>o</kbd></td><td>MODE SEL (LDG RADAR, PGNCS, AGS), X-POINTER SCALE (HI, LO), PRPLNT QTY MON (DES 1, DES 2, OFF)</td></tr>
           <tr><td><kbd>A</kbd> / <kbd>S</kbd></td><td>ABORT / ABORT STAGE</td></tr>
+          <tr><td><kbd>w</kbd> / <kbd>l</kbd></td><td>Save the flight (one slot, <code>flight.txt</code> next to the settings) / resume it from the mission select screen, exactly where it was saved: practise a phase again and again</td></tr>
           <tr><td><kbd>d</kbd></td><td>Debrief: altitude, altitude rate and propellant against Apollo 11's, the outcome and a score out of 100. It also opens by itself 10 s after touchdown; there <kbd>r</kbd> replays the flight exactly and <kbd>Esc</kbd> returns to it</td></tr>
           <tr><td><kbd>q</kbd> or <kbd>Esc</kbd></td><td>Quit; <kbd>Esc</kbd> first leaves a flight for the mission select screen</td></tr>
         </tbody>
@@ -238,7 +239,6 @@
       <table>
         <thead><tr><th>Feature</th><th>Epic</th></tr></thead>
         <tbody>
-          <tr><td>Save and resume</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-70--epic-powered-descent-scenario">APS-70</a></td></tr>
           <tr><td>Luminary099 on an emulated AGC</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-80--epic-agc-emulation-luminary099">APS-80</a></td></tr>
         </tbody>
       </table>
