@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Core rope (APS-81, ADR 0002): `apollosim-rope` embeds the proofed octal listing of Luminary099
+  (Virtual AGC `Luminary099.binsource`, public domain) and reads it into 36 banks of 1,024 words.
+  Each bank is checked against its checksum word. The reference image has SHA-256 `a6492da9…5181`.
+
 - Demo recording (APS-93): `scripts/demo.sh` plays `demo/landing.tape` with VHS: a saved flight
   (written by the `demo_flight` example of `apollosim-sim`, 20 s into P64) is resumed, landed by
   the computer at ×10, then debriefed; the README and the website show `assets/demo.gif`. The

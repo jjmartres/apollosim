@@ -10,10 +10,14 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["apollo", "agc", "simulator"]
 categories = ["simulation"]
-# Not published until it holds code (APS-81 decides how the rope is built).
+# Not published until the emulator uses it (APS-87).
 publish = false
+include = ["src/**", "data/**", "README.md"]
 
 [dependencies]
+
+[dev-dependencies]
+sha2.workspace = true
 
 [lints]
 workspace = true

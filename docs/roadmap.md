@@ -1302,6 +1302,12 @@ AGC emulator behind the same `Agc` trait.
   assessed.
 - The decision is recorded as an ADR, with the checksum of the reference rope.
 
+**Notes:** [ADR 0002](adr/0002-rope-from-octal-listing.md): the proofed octal listing
+`Luminary099.binsource` (Virtual AGC, public domain, SRC-30) is the reference. Virtual AGC itself
+checks yaYUL's assembly against it, and a Rust assembler would only reproduce it. `apollosim-rope`
+embeds the listing and reads it with its own parser, checking every bank's sum. The reference rope
+image has SHA-256 `a6492da9…5181`.
+
 ### APS-82 · [Story] AGC CPU core
 
 | Field | Value |
