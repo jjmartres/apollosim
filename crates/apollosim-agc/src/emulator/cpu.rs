@@ -177,7 +177,12 @@ pub struct Cpu {
     restarts: u32,
     /// The DSKY's RESTART light, lit by an alarm's GOJAM.
     restart_light: bool,
+    /// Words written to channel 10, the DSKY relays, not yet taken by the display.
+    relay_words: VecDeque<u16>,
 }
+
+/// The most relay words kept for the display; older ones are dropped.
+const RELAY_WORDS: usize = 256;
 
 /// The unprogrammed sequences that update counters between instructions, one memory cycle each.
 ///
@@ -293,6 +298,7 @@ impl Cpu {
             watch: Watch::default(),
             restarts: 0,
             restart_light: false,
+            relay_words: VecDeque::new(),
         };
         // Channels 30–33 are inverted (a 0 bit is a signal present): no signal, except the
         // stable member's temperature in its limits (channel 30 bit 15).
@@ -393,6 +399,17 @@ impl Cpu {
     #[must_use]
     pub fn restarts(&self) -> u32 {
         self.restarts
+    }
+
+    /// Takes the words written to channel 10 (the DSKY relays) since the last call, oldest
+    /// first.
+    pub fn take_relay_words(&mut self) -> Vec<u16> {
+        self.relay_words.drain(..).collect()
+    }
+
+    /// Puts the RESTART light out, as the DSKY's RSET key does through its own wire.
+    pub fn put_out_restart_light(&mut self) {
+        self.restart_light = false;
     }
 
     /// Whether the DSKY's RESTART light is lit: an alarm restarted the computer, and the
@@ -765,6 +782,15 @@ impl Cpu {
             7 => self.channels[7] = correct(value) & 0o160,
             // The restart monitor's latches reset when it is written to.
             0o77 => self.channels[0o77] = 0,
+            // Each word for the DSKY's relays is kept until the display takes it.
+            0o10 => {
+                let word = correct(value);
+                if self.relay_words.len() == RELAY_WORDS {
+                    self.relay_words.pop_front();
+                }
+                self.relay_words.push_back(word);
+                self.channels[0o10] = word;
+            }
             // Writing channel 33 only resets its latched bits 11–15 (inverted: to 1).
             0o33 => self.channels[0o33] |= 0o76000,
             // The trap enables (bits 12–14) are write-only.

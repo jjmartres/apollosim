@@ -25,6 +25,9 @@ AGC emulator (`emulator`, APS-80, in progress):
   counter sequences steal one memory cycle each (`Cpu::count`); the TC trap, rupt lock and night
   watchman restart the computer (GOJAM), latching their bit in channel 77.
 - Behaviour the manual leaves open follows the Virtual AGC engine (SRC-31).
+- `computer::Computer` (APS-84): the CPU behind the `Agc` trait, wired to the DSKY model.
+  Channel 10 relay words drive the display, channels 11 and 13 the lamps, and keys go in on
+  channels 15 (KEYRUPT1) and 32 (PRO).
 - The rope is passed in as banks of words: this crate does not depend on `apollosim-rope`
   except in its tests.
 

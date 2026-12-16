@@ -1,0 +1,194 @@
+//! The emulated computer behind the [`Agc`] interface: the CPU running a rope, wired to the DSKY.
+//!
+//! - **Display**: the words the program writes to channel 10 drive the DSKY's relays, one row
+//!   of two digits (with a sign bit) each; row 12 holds the warning lights. Channel 11 drives
+//!   COMP ACTY, UPLINK ACTY, TEMP, KEY REL, the VERB/NOUN flash and OPR ERR; channel 13 bit 10
+//!   tests the lights; an alarm's GOJAM lights RESTART, which RSET puts out.
+//! - **Keys**: a keycode goes to channel 15 with KEYRUPT1; PRO holds channel 32 bit 14 low
+//!   (pressed) for a quarter of a second.
+//!
+//! Sources: [SRC-04 "Developer details", DSKY relay words]; the light wiring as in the Virtual
+//! AGC DSKY (yaDSKY2) and engine [SRC-31].
+
+use std::time::Duration;
+
+use super::cpu::{Cpu, Fixed, Interrupt};
+use crate::Agc;
+use crate::dsky::{Digit, Display, Input, Light, Pair, Sign};
+use crate::io::{Commands, Sensors};
+
+/// Channel 15, the DSKY keycode.
+const KEYCODE: u16 = 0o15;
+/// Channel 32 bit 14: PRO, 0 while pressed.
+const PRO: u16 = 0o20000;
+/// How long a PRO press holds the discrete, in memory cycles (0.25 s).
+const PRO_CYCLES: u64 = 21_333;
+/// The RSET keycode.
+const RSET: u8 = 0o22;
+
+/// The AGC emulator running a rope, as a computer for the simulator.
+#[derive(Debug, Clone)]
+pub struct Computer {
+    cpu: Cpu,
+    display: Display,
+    /// The last word of each relay row (1–12), for the signs that two rows share.
+    rows: [u16; 16],
+    /// Mission time run, in nanoseconds.
+    elapsed: u128,
+    /// When the PRO press ends, in memory cycles.
+    pro_until: Option<u64>,
+}
+
+impl Computer {
+    /// A computer running `fixed`, started as after a GOJAM.
+    #[must_use]
+    pub fn new(fixed: Box<Fixed>) -> Self {
+        Self {
+            cpu: Cpu::new(fixed),
+            display: Display::default(),
+            rows: [0; 16],
+            elapsed: 0,
+            pro_until: None,
+        }
+    }
+
+    /// The processor, to inspect it.
+    #[must_use]
+    pub fn cpu(&self) -> &Cpu {
+        &self.cpu
+    }
+
+    /// The processor, to drive it directly.
+    pub fn cpu_mut(&mut self) -> &mut Cpu {
+        &mut self.cpu
+    }
+
+    /// Runs the processor until `elapsed` of mission time has passed since it started.
+    fn run_to(&mut self, elapsed: u128) {
+        // 1 MCT = 12 pulses of 1.024 MHz = 11718.75 ns.
+        let due = u64::try_from(elapsed * 128 / 1_500_000).unwrap_or(u64::MAX);
+        while self.cpu.cycles() < due {
+            self.cpu.step();
+            if self
+                .pro_until
+                .is_some_and(|until| self.cpu.cycles() >= until)
+            {
+                self.pro_until = None;
+                let channel = self.cpu.channel(0o32);
+                self.cpu.set_channel(0o32, channel | PRO);
+            }
+        }
+        self.refresh();
+    }
+
+    /// Updates the display from the relay words and the light channels.
+    fn refresh(&mut self) {
+        for word in self.cpu.take_relay_words() {
+            self.relay(word);
+        }
+        let ch11 = self.cpu.channel(0o11);
+        let test = self.cpu.channel(0o13) & 0o1000 != 0;
+        let display = &mut self.display;
+        display.comp_acty = ch11 & 0o2 != 0;
+        display.flashing = ch11 & 0o40 != 0;
+        display.set_light(Light::UplinkActy, ch11 & 0o4 != 0);
+        let hot = self.cpu.channel(0o30) & 0o40000 != 0;
+        display.set_light(Light::Temp, ch11 & 0o10 != 0 || hot);
+        display.set_light(Light::KeyRel, ch11 & 0o20 != 0);
+        display.set_light(Light::OprErr, ch11 & 0o100 != 0);
+        display.set_light(Light::Restart, self.cpu.restart_light() || test);
+        display.set_light(Light::Stby, test);
+    }
+
+    /// One relay word: bits 15–12 the row, bit 11 a sign or flag, bits 10–6 and 5–1 two
+    /// digits.
+    fn relay(&mut self, word: u16) {
+        let row = usize::from(word >> 11) & 0o17;
+        self.rows[row] = word;
+        let (left, right) = (digit(word >> 5), digit(word));
+        let display = &mut self.display;
+        match row {
+            12 => {
+                for (bit, light) in [
+                    (0o1, Light::Spare1),
+                    (0o2, Light::Spare2),
+                    (0o4, Light::Vel),
+                    (0o10, Light::NoAtt),
+                    (0o20, Light::Alt),
+                    (0o40, Light::GimbalLock),
+                    (0o200, Light::Tracker),
+                    (0o400, Light::Prog),
+                ] {
+                    display.set_light(light, word & bit != 0);
+                }
+            }
+            11 => display.prog = Pair([left, right]),
+            10 => display.verb = Pair([left, right]),
+            9 => display.noun = Pair([left, right]),
+            8 => display.r[0].digits[0] = right,
+            7 => [display.r[0].digits[1], display.r[0].digits[2]] = [left, right],
+            6 => [display.r[0].digits[3], display.r[0].digits[4]] = [left, right],
+            5 => [display.r[1].digits[0], display.r[1].digits[1]] = [left, right],
+            4 => [display.r[1].digits[2], display.r[1].digits[3]] = [left, right],
+            3 => [display.r[1].digits[4], display.r[2].digits[0]] = [left, right],
+            2 => [display.r[2].digits[1], display.r[2].digits[2]] = [left, right],
+            1 => [display.r[2].digits[3], display.r[2].digits[4]] = [left, right],
+            _ => {}
+        }
+        // Each register's sign: the + bit of one row, the − bit of the next; + wins.
+        for (register, (plus, minus)) in [(7, 6), (5, 4), (2, 1)].into_iter().enumerate() {
+            let sign = |row: usize| self.rows[row] & 0o2000 != 0;
+            self.display.r[register].sign = if sign(plus) {
+                Sign::Plus
+            } else if sign(minus) {
+                Sign::Minus
+            } else {
+                Sign::Blank
+            };
+        }
+    }
+}
+
+/// A relay digit code (bits 5–1 of `bits`): 21 is 0, 3 is 1, 25 is 2… (decimal); 0 or any other
+/// code is blank.
+fn digit(bits: u16) -> Digit {
+    const CODES: [u16; 10] = [21, 3, 25, 27, 15, 30, 28, 19, 29, 31];
+    CODES
+        .iter()
+        .position(|&code| code == bits & 0o37)
+        .and_then(|n| Digit::new(n as u8))
+        .unwrap_or(Digit::BLANK)
+}
+
+impl Agc for Computer {
+    fn key(&mut self, input: Input) {
+        match input {
+            Input::Keycode(code) => {
+                if code == RSET {
+                    self.cpu.put_out_restart_light();
+                }
+                self.cpu.set_channel(KEYCODE, u16::from(code & 0o37));
+                self.cpu.request(Interrupt::Key1);
+            }
+            Input::Pro => {
+                let channel = self.cpu.channel(0o32);
+                self.cpu.set_channel(0o32, channel & !PRO);
+                self.pro_until = Some(self.cpu.cycles() + PRO_CYCLES);
+            }
+        }
+    }
+
+    fn display(&self) -> &Display {
+        &self.display
+    }
+
+    fn step(&mut self, dt: Duration, _sensors: &Sensors) -> Commands {
+        self.elapsed += dt.as_nanos();
+        self.run_to(self.elapsed);
+        Commands::default()
+    }
+}
+
+#[cfg(test)]
+#[path = "computer_tests.rs"]
+mod tests;
