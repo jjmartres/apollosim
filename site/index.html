@@ -169,7 +169,8 @@
         </div>
       </div>
       <p class="note"><strong>Status: in development.</strong> Built from the main branch, the
-        Apollo 11 powered descent can be flown from PDI to touchdown; the first release candidate
+        Apollo 11 powered descent can be flown from PDI to touchdown, then debriefed against the
+        real one and replayed; the first release candidate
         still opens a splash screen. The simulator is being built epic by epic (see the
         <a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md">roadmap</a>).</p>
     </section>
@@ -193,6 +194,11 @@
           <img class="shot-light" src="screenshots/alarm-1202-latte.png" loading="lazy" width="1468" height="1007" alt="1202 program alarm during P63">
           <img class="shot-dark" src="screenshots/alarm-1202-mocha.png" loading="lazy" width="1468" height="1007" alt="1202 program alarm during P63">
           <figcaption>1202 program alarm in P63</figcaption>
+        </figure>
+        <figure>
+          <img class="shot-light" src="screenshots/debrief-latte.png" loading="lazy" width="1466" height="1007" alt="Debrief: the flight's altitude, altitude rate and propellant against Apollo 11's, with the score">
+          <img class="shot-dark" src="screenshots/debrief-mocha.png" loading="lazy" width="1466" height="1007" alt="Debrief: the flight's altitude, altitude rate and propellant against Apollo 11's, with the score">
+          <figcaption>Debrief against Apollo 11</figcaption>
         </figure>
       </div>
     </section>
@@ -224,6 +230,7 @@
           <tr><td>Arrows, <kbd>,</kbd> <kbd>.</kbd></td><td>Hand controller clicks: pitch, roll, yaw; in P64 they move the landing point</td></tr>
           <tr><td><kbd>m</kbd> / <kbd>x</kbd> / <kbd>o</kbd></td><td>MODE SEL (LDG RADAR, PGNCS, AGS), X-POINTER SCALE (HI, LO), PRPLNT QTY MON (DES 1, DES 2, OFF)</td></tr>
           <tr><td><kbd>A</kbd> / <kbd>S</kbd></td><td>ABORT / ABORT STAGE</td></tr>
+          <tr><td><kbd>d</kbd></td><td>Debrief: altitude, altitude rate and propellant against Apollo 11's, the outcome and a score out of 100. It also opens by itself 10 s after touchdown; there <kbd>r</kbd> replays the flight exactly and <kbd>Esc</kbd> returns to it</td></tr>
           <tr><td><kbd>q</kbd> or <kbd>Esc</kbd></td><td>Quit; <kbd>Esc</kbd> first leaves a flight for the mission select screen</td></tr>
         </tbody>
       </table>
@@ -231,7 +238,7 @@
       <table>
         <thead><tr><th>Feature</th><th>Epic</th></tr></thead>
         <tbody>
-          <tr><td>Flight recorder, replay and debrief; save and resume</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-70--epic-powered-descent-scenario">APS-70</a></td></tr>
+          <tr><td>Save and resume</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-70--epic-powered-descent-scenario">APS-70</a></td></tr>
           <tr><td>Luminary099 on an emulated AGC</td><td><a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md#aps-80--epic-agc-emulation-luminary099">APS-80</a></td></tr>
         </tbody>
       </table>
