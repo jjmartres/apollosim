@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- crates.io and cargo-binstall (APS-91): the release workflow publishes `apollosim-agc`,
+  `apollosim-sim`, `apollosim-tui` and `apollosim` after the smoke tests, when the
+  `CARGO_REGISTRY_TOKEN` secret is set; `cargo binstall apollosim` fetches the release archive
+  (binstall metadata, checked by `scripts/check-binstall.sh`); a CI `Package` job packages and
+  builds every crate from its packaged sources. `apollosim-rope` is not published yet.
+
 - Save and resume (APS-74). `w` saves the flight in one slot, `flight.txt` next to the settings;
   on the mission select screen the saved flight's GET is listed and `l` resumes it, the player at
   the controls. The save is the flight's recording (`Recording::to_text`, versioned text, read

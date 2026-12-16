@@ -11,6 +11,18 @@ readme = "README.md"
 keywords = ["apollo", "agc", "simulator", "tui", "ratatui"]
 categories = ["simulation", "command-line-utilities"]
 
+# `cargo binstall apollosim` downloads the archive the release workflow attaches (APS-91):
+# `apollosim-v<version>-<target>.tar.gz` (`.zip` on Windows), the binary at its root.
+# scripts/check-binstall.sh checks it against .github/workflows/release.yml.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
+pkg-fmt = "zip"
+
 [dependencies]
 apollosim-agc.workspace = true
 apollosim-sim.workspace = true

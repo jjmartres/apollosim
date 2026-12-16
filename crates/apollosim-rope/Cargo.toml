@@ -10,6 +10,8 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["apollo", "agc", "simulator"]
 categories = ["simulation"]
+# Not published until it holds code (APS-81 decides how the rope is built).
+publish = false
 
 [dependencies]
 
