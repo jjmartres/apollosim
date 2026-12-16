@@ -104,6 +104,8 @@ cargo +1.89 check --workspace --all-targets   # minimum supported Rust version
 scripts/check-layering.sh                    # crate layering
 cargo deny check                             # dependency policy (section 7)
 scripts/coverage.sh                          # line coverage > 90% (see below)
+cargo package --workspace --allow-dirty      # every crate packages and builds (CI: Package)
+scripts/check-binstall.sh                    # binstall metadata = release archives
 ```
 
 - **Tests first** (constitution IV): unit tests for logic, snapshot tests for widgets, golden tests
@@ -311,7 +313,17 @@ Versions follow [Semantic Versioning](https://semver.org).
    - builds the five targets natively (Linux x86_64 and ARM64, macOS Intel and Apple Silicon,
      Windows x86_64) and attaches each archive with its `.sha256` file;
    - smoke-tests every published archive on its own platform: download, checksum, extract,
-     `apollosim --version` must print the tag's version.
+     `apollosim --version` must print the tag's version;
+   - then publishes `apollosim-agc`, `apollosim-sim`, `apollosim-tui` and `apollosim` to
+     crates.io, in that order (`cargo publish --workspace`; `apollosim-rope` has
+     `publish = false` until it holds code). This needs a crates.io API token with the
+     `publish-new` and `publish-update` scopes in the `CARGO_REGISTRY_TOKEN` repository secret;
+     without it, the step is skipped with a notice. A crates.io version cannot be deleted, only
+     yanked.
+
+`cargo binstall apollosim` downloads the release archive named in the binstall metadata of
+`crates/apollosim/Cargo.toml`; the CI `Package` job checks it against the release workflow
+(`scripts/check-binstall.sh`) and packages every crate on each pull request.
 
 Pre-releases use a suffix: `vX.Y.Z-rc.N`; they are published as GitHub pre-releases.
 

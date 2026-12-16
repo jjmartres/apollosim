@@ -59,7 +59,14 @@ are attached to each [GitHub release](https://github.com/jjmartres/apollosim/rel
 SHA-256 checksums. Extract the archive and run `apollosim` in a terminal: it opens the mission select
 screen (`apollosim dsky` for the DSKY sandbox, `apollosim --help` for options, `apollosim --version` for the version).
 
-From source:
+With Cargo, from the first release published on crates.io:
+
+```sh
+cargo binstall apollosim   # the release's pre-built binary (cargo-binstall)
+cargo install apollosim    # built from source
+```
+
+From the repository:
 
 ```sh
 cargo install --git https://github.com/jjmartres/apollosim

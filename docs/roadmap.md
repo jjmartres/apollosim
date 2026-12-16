@@ -1465,6 +1465,12 @@ so that I can understand the flight software.
 - Crates are published by the release workflow; binstall metadata points at the
   GitHub release assets.
 
+**Notes:** `cargo publish --workspace` in a `publish-crates` job after the smoke tests, gated on
+the `CARGO_REGISTRY_TOKEN` secret (skipped with a notice without it); `apollosim-rope` is
+`publish = false` until APS-81. The binstall metadata names `apollosim-v<version>-<target>.tar.gz`
+(`.zip` on Windows); `scripts/check-binstall.sh` and `cargo package --workspace` run in CI. The
+first publication happens at the next release tag.
+
 ### APS-92 · [Story] Homebrew tap and Linux packages
 
 | Field | Value |
