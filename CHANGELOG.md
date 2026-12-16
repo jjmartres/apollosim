@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Demo recording (APS-93): `scripts/demo.sh` plays `demo/landing.tape` with VHS: a saved flight
+  (written by the `demo_flight` example of `apollosim-sim`, 20 s into P64) is resumed, landed by
+  the computer at ×10, then debriefed; the README and the website show `assets/demo.gif`. The
+  `demo.yml` workflow records it on pull requests that change it and, called by the release
+  workflow, attaches a fresh `apollosim-demo.gif` to each release.
+
 - Linux packages and a Homebrew formula (APS-92): each release attaches `.deb` and `.rpm`
   packages for Linux x86_64 and ARM64, built from the archived binaries and smoke-tested
   (`scripts/linux-packages.sh`); stable releases update the formula in the `jjmartres/homebrew-tap`

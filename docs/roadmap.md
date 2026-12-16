@@ -1514,6 +1514,11 @@ understand the project in seconds.
 - A reproducible script (for example VHS or asciinema) records a short landing,
   regenerated in CI on release.
 
+**Notes:** VHS 2.0.0 plays `demo/landing.tape`; the flight is a saved flight (APS-74) written by
+the `demo_flight` example 20 s into P64, so the 36-second recording shows the approach, the
+landing at ×10 and the debrief. `scripts/demo.sh` uses a scratch settings folder. The reusable
+`demo.yml` workflow pins VHS and JetBrainsMono Nerd Font by checksum.
+
 ---
 
 ## APS-100 · [Epic] Further mission phases

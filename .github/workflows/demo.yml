@@ -1,0 +1,71 @@
+name: Demo
+
+# Records the README's demo (APS-93) with scripts/demo.sh: on pull requests that change it, as an
+# artifact; from the release workflow, attached to the release as apollosim-demo.gif.
+on:
+  pull_request:
+    paths:
+      - demo/**
+      - scripts/demo.sh
+      - crates/apollosim-sim/examples/demo_flight.rs
+      - .github/workflows/demo.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to attach the recording to
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  VHS_VERSION: 2.0.0
+  VHS_SHA256: d6c9a967824f4e324194c042f40bc692dc8441c0d60028d38ec8cb6f4924293b
+  NERD_FONTS_VERSION: v3.5.1
+  JETBRAINS_MONO_SHA256: 04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf
+
+jobs:
+  record:
+    name: Record the demo
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Install VHS, ttyd, ffmpeg and the font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ttyd ffmpeg fontconfig
+          curl -sSLf -o vhs.tar.gz \
+            "https://github.com/charmbracelet/vhs/releases/download/v$VHS_VERSION/vhs_${VHS_VERSION}_Linux_x86_64.tar.gz"
+          echo "$VHS_SHA256  vhs.tar.gz" | sha256sum -c
+          tar -xzf vhs.tar.gz
+          sudo install "vhs_${VHS_VERSION}_Linux_x86_64/vhs" /usr/local/bin/vhs
+          curl -sSLf -o font.tar.xz \
+            "https://github.com/ryanoasis/nerd-fonts/releases/download/$NERD_FONTS_VERSION/JetBrainsMono.tar.xz"
+          echo "$JETBRAINS_MONO_SHA256  font.tar.xz" | sha256sum -c
+          mkdir -p ~/.local/share/fonts
+          tar -xJf font.tar.xz -C ~/.local/share/fonts
+          fc-cache -f
+          rm -rf vhs.tar.gz "vhs_${VHS_VERSION}_Linux_x86_64" font.tar.xz
+      - name: Record
+        run: scripts/demo.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apollosim-demo
+          path: assets/demo.gif
+      - name: Attach to the release
+        if: ${{ inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          cp assets/demo.gif apollosim-demo.gif
+          gh release upload "$TAG" apollosim-demo.gif

@@ -182,6 +182,17 @@ jobs:
           git commit -m "apollosim ${TAG#v}"
           git push
 
+  demo:
+    # The README's demo recorded from the tagged sources and attached as apollosim-demo.gif
+    # (APS-93).
+    name: Demo
+    needs: create-release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/demo.yml
+    with:
+      tag: ${{ github.ref_name }}
+
   publish-crates:
     # Publishes the crates once every archive passed its smoke test (APS-91): agc, sim, tui,
     # then apollosim, in dependency order, each indexed before the next. Without the
