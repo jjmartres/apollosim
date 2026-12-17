@@ -31,8 +31,14 @@ AGC emulator (`emulator`, APS-80, in progress):
 - `spacecraft::Spacecraft` (APS-86): the LM's sensors and effectors on the counters and
   channels, and the Apollo 11 rendezvous radar CDU jitter.
 - Comanche055 (APS-114) runs on the same `Computer` unchanged: it cold starts with alarm 1107,
-  selects P00 and passes its own self-check. The command module's set-up and wiring are planned
-  in [ADR 0003](../../docs/adr/0003-command-module.md).
+  selects P00 and passes its own self-check ([ADR 0003](../../docs/adr/0003-command-module.md)).
+  `Computer::wire_csm` (APS-104) wires it to the command and service modules: channels 30 and 31
+  (SPS ready, liftoff, ISS on; the CMC mode and the THC), the SPS on channel 11 bit 13, the TVC
+  increments on TVCPITCH and TVCYAW under the TVC enable, the SM RCS jets on channels 5 and 6.
+  `comanche::Comanche::apollo11(&Setup)` boots it, keys the DAP data (V48: CSM and LM docked,
+  the weights; V46) and writes the state vectors, REFSMMAT, the lunar and solar ephemerides
+  (VECOEM, RESO, VESO) and the clock; `uplink` writes a new state after a jump, `csm_state`
+  reads it back.
 - `luminary::Luminary` (APS-87): Luminary099 from `apollosim-rope`, started, its DAP data loaded
   (V48), then LM-5's prelaunch erasable load (SRC-26, IMU compensation left out), the LM and CSM
   state vectors, the landing REFSMMAT, mass, TLAND and clock written from a `Descent`. The

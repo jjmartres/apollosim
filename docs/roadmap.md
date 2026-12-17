@@ -1875,6 +1875,13 @@ I fly the cruise.
 
 Mission select phase 02 becomes flyable.
 
+**Delivered** (specs/104-translunar): as noted, with one deviation. Comanche055 has no P15
+(Colossus' P15 is the TLI monitor of later versions); on Apollo 11 the Instrument Unit flew TLI
+and the crew watched it in P00 with V16N62 and the EMS ΔV counter [SRC-41], so the phase does the
+same. The simplified CMC has P00, P30, P40 and P47; the SPS thrust line carries its mechanical
+bias [SRC-02 `P40-P47` PBIAS, YBIAS]; short burns are not steered, as Comanche055's impulsive
+burns are not.
+
 ### APS-105 · [Story] Entry and splashdown
 
 | Field | Value |

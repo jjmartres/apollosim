@@ -157,6 +157,19 @@ pitches over and steers to 60,000 ft; at insertion the engine cuts off and the d
 insertion and the orbit against Apollo 11's (60,300 ft, 32 ft/s, 5,537 ft/s; 47.3 by 9.5 n.mi.).
 Without ABORT STAGE the ascent engine stays disarmed and the LM stays on the surface.
 
+Phase 02 of Apollo 11, translunar injection, starts at GET 2:34:00 in the parking orbit, Columbia
+and Eagle on the S-IVB. Key V16N62 to watch the TLI: the S-IVB lights at 2:44:16 and burns six
+minutes to 35,570 ft/s. Then the stack is Columbia docked to Eagle, coasting; `j` jumps to the
+next event (the ground uplinks the state vector). CAPCOM reads up each burn's PAD (the evasive
+burn at 4:40:01, MCC-2 at 26:44:58): key P30 (`V37E30E`), load the TIG on V06N33 and the ΔV on
+V06N81 (`V25E` and three registers, local vertical, ft/s in tenths), PRO through N42; then P40
+(`V37E40E`): PRO at V50N18 to turn to the burn attitude, PRO the flashing V99N40 at TIG − 5 s, and
+the SPS burns until the computer cuts it off; PRO V16N40 and V16N85. The phase ends at the time
+of lunar orbit insertion: on course when the pericynthion is between 50 and 75 n.mi., as Apollo
+11's 61.5. The cockpit draws the trajectory between the Earth and the Moon. With Comanche055
+(`c` on the mission select screen) the DSKY asks what the real one asked: also PRO V16N45 in
+P30; at V50N18 PRO, then ENTR once turned, PRO V50N25 (the gimbal test option).
+
 Phase 08 of Apollo 11, the rendezvous, starts in lunar orbit at GET 124:51:00: Eagle on its
 47.3 by 9.5 n.mi. orbit, Columbia 160 n.mi. ahead on its 62.4 by 56.6, both coasting, the
 computer in P00. Key P20 (`V37E20E`): the computer turns the LM's +Z axis toward Columbia (at

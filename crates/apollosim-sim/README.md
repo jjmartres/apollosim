@@ -52,6 +52,15 @@ It holds:
   the initial orbits (`initial`), the relative state (`relative`, `apsides`), the burns as flown
   (`Burns`: named CSI, CDH, TPI, MCC1, MCC2 when flown in P41, the rest the braking) and the end
   (`judge`: `Outcome::StationKeeping` or `MissedRendezvous`).
+- **Translunar cruise** (`earth`, `ephemeris`, `csm`, `cruise`, APS-104): the Earth-centred
+  frame, the Earth's rotation and flight-path states (`earth`), the Moon and the Sun from Meeus
+  (`ephemeris`), the S-IVB stack and the docked CSM and LM (`csm`: the SPS with its mechanical
+  bias and gimbal, the SM RCS, table B-1's inertia), the world (`cruise::world`: gravity of the
+  three bodies, the TLI, the docking, jumps between events), the ground (`cruise::ground`: the
+  PADs solved on the pericynthion, local vertical axes), Comanche055's ephemeris padload
+  (`cruise::padload`) and the flight (`cruise::Cruise`: either computer, PADs, CAPCOM's calls, the
+  burns as flown, recordings with jumps, replay and resume, `Outcome::OnCourse`, `OffCourse` or
+  `Impact`, a score).
 - **Event log** (`events`): one `Observation` per step (the program on the DSKY's PROG display, its
   14 lights, the descent engine, the DES QTY light, lunar contact); `EventLog` records each change
   once with its mission elapsed time and keeps the last 256 events; `record` adds the CAPCOM

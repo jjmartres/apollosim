@@ -129,3 +129,31 @@
 - **Risk**: Comanche's P40 needs its DAP data and the TVC loop to behave. If the full TVC loop
   cannot be closed in this story, the scripted Comanche flight still runs P30 and P40, and the
   test measures the burns flown. Any remaining gap is recorded in the PR and the roadmap.
+
+## R9 · What the Comanche055 flight taught (implementation notes)
+
+- **CM PIPA**: 5.85 cm/s a pulse [SRC-02 `SERVICER207.agc` KPIP1], not the LM's 1 cm/s. The
+  simplified CMC accumulates the burn along the thrust axis: the norms of quantized pulses add up
+  high.
+- **DAP data**: the V48 loads take effect only after V46 (keyed by the set-up). DAPDATR1 21102:
+  CSM and LM docked, 0.5° deadband.
+- **CMC mode**: SC CONT at CMC and CMC MODE at AUTO by default in the cruise (channel 31 bit 15
+  low); otherwise R60 computes the manoeuvre but no jet fires.
+- **R60**: at V50N18, PRO starts the manoeuvre; once turned the request comes again and ENTR ends
+  R60. Then V50N25 R1 00204 (the gimbal test option) wants PRO.
+- **Uplink race**: P00's state integration may be running when the ground writes the state after a
+  jump and store its result over it; the ground sends the state again 10 s later.
+- **SPS mechanical bias** [SRC-02 `P40-P47` PBIAS "PITCH MECH BIAS (-2.15 DEG, THRUST ON)",
+  YBIAS "YAW MECH BIAS (+0.95 DEG, THRUST ON)"]: S40.2,3 points the nozzle, not the X axis, along
+  the thrust. The CSM model puts the bias on the thrust line (the centre of gravity on it, so the
+  gimbal alone turns the spacecraft) and the simplified CMC aims the nozzle too.
+- **Impulsive burns**: Comanche055 does not steer a short burn (`DOSTRULL`, STRULLSW); the TVC DAP
+  holds the attitude. The simplified CMC holds the thrust direction of the ignition likewise:
+  steering on the last pulses of VG ran away in yaw.
+- **Simplified DAP deadband**: the rates come from quantized CDUs, noisier than the 0.02°/s rate
+  deadband; without an attitude deadband (0.2°, rate band 0.1°/s inside it) the jets chattered and
+  emptied the SM RCS before MCC-2.
+- **SPS propellant**: 40,803 lb loaded [SRC-08 table 8-X]; the cruise starts with 37,850 lb, a
+  placeholder split.
+- **Result**: with the scripted crew, the simplified CMC flies the evasive burn 0.07° and MCC-2
+  0.03° off their PADs (pericynthion about 61 n.mi.); Comanche055 0.6° and 0.3° (about 60 n.mi.).

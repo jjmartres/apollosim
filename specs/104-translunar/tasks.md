@@ -4,7 +4,7 @@ Test-first: in each task, the unit tests are written before the code they check.
 
 ## Phase 1: Setup
 
-- [ ] T001 Add SRC-41 (AFJ Apollo 11 Day 1–2 pages) to docs/sources.md
+- [X] T001 Add SRC-41 (AFJ Apollo 11 Day 1–2 pages) to docs/sources.md
 
 ## Phase 2: Foundational
 
@@ -55,7 +55,7 @@ Test-first: in each task, the unit tests are written before the code they check.
 
 ## Phase 7: Polish
 
-- [ ] T019 Docs: README, CHANGELOG, crate READMEs, roadmap (P15 deviation), site, help, and
+- [X] T019 Docs: README, CHANGELOG, crate READMEs, roadmap (P15 deviation), site, help, and
   ADR 0003 status
 - [ ] T020 Gates: fmt, clippy, test, layering, deny, coverage (>90 %), package
 
