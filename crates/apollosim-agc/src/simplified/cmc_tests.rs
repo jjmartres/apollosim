@@ -344,5 +344,114 @@ fn the_helpers_format_and_point() {
     assert_eq!((o, i, mid), (0.0, 0.0, 0.0));
     assert_eq!(pair_value(Pair::BLANK), None);
     assert_eq!(jets_for([0; 3]), Jets::NONE);
-    assert_eq!(REFERENCE.programs.len(), 4);
+    assert_eq!(REFERENCE.programs.len(), 5);
+}
+
+fn optics_step(cmc: &mut Cmc, optics: crate::io::Optics) -> Commands {
+    let sensors = Sensors {
+        optics,
+        ..Sensors::default()
+    };
+    cmc.step(Duration::from_millis(20), &sensors)
+}
+
+#[test]
+fn p52_aligns_on_two_marked_stars_from_the_keyboard() {
+    use crate::io::{Optics, OpticsMode};
+    let mut cmc = Cmc::new(43_000.0);
+    keys(&mut cmc, "V37E52E");
+    still(&mut cmc, 1);
+    assert_eq!(cmc.display().prog.text(), "52");
+    assert_eq!(vn(&cmc), ("04".into(), "06".into(), true));
+    assert_eq!((r(&cmc, 0), r(&cmc, 1)), (" 00001".into(), " 00003".into()));
+    // An octal load needs no sign; 8 is not an octal digit.
+    keys(&mut cmc, "V22E8E");
+    assert!(cmc.display().light(Light::OprErr));
+    keys(&mut cmc, "RV22E3E");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("04".into(), "06".into(), true));
+    keys(&mut cmc, "P");
+    still(&mut cmc, 1);
+    assert_eq!(
+        (vn(&cmc), r(&cmc, 0)),
+        (("50".into(), "25".into(), true), " 00015".into())
+    );
+    keys(&mut cmc, "E");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("01".into(), "70".into(), true));
+    let mut taken = Vec::new();
+    for (code, shaft) in [("36", 0.3), ("37", 1.2)] {
+        keys(&mut cmc, &format!("V21E{code}E"));
+        still(&mut cmc, 1);
+        assert_eq!(r(&cmc, 0), format!(" 000{code}"));
+        keys(&mut cmc, "P");
+        let c = optics_step(
+            &mut cmc,
+            Optics {
+                mode: OpticsMode::Cmc,
+                ..Optics::default()
+            },
+        );
+        assert_eq!(vn(&cmc), ("06".into(), "92".into(), false));
+        assert!(c.optics != [0.0; 2]);
+        let manual = Optics {
+            shaft,
+            trunnion: 0.4,
+            mode: OpticsMode::Manual,
+            ..Optics::default()
+        };
+        optics_step(&mut cmc, manual);
+        assert_eq!(vn(&cmc), ("51".into(), "  ".into(), true));
+        optics_step(
+            &mut cmc,
+            Optics {
+                mark: true,
+                ..manual
+            },
+        );
+        assert_eq!(r(&cmc, 0), " 00016");
+        keys(&mut cmc, "P");
+        still(&mut cmc, 1);
+        assert_eq!(vn(&cmc), ("01".into(), "71".into(), true));
+        taken.push(shaft);
+        keys(&mut cmc, "P");
+        still(&mut cmc, 1);
+    }
+    assert_eq!(vn(&cmc), ("06".into(), "05".into(), true));
+    keys(&mut cmc, "P");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("06".into(), "93".into(), true));
+    let angles = cmc.p52.unwrap().torquing;
+    assert_eq!(
+        r(&cmc, 0),
+        format!(
+            "{:+06}",
+            (angles[0].to_degrees() * 1000.0)
+                .round()
+                .clamp(-99_999.0, 99_999.0) as i32
+        )
+    );
+    keys(&mut cmc, "P");
+    let mut sum = [0.0; 3];
+    for _ in 0..20_000 {
+        let c = still(&mut cmc, 1)[0];
+        for k in 0..3 {
+            sum[k] += c.gyro[k];
+        }
+        if cmc.p52.is_some_and(|p| p.stage == p52::Stage::Again) {
+            break;
+        }
+    }
+    for k in 0..3 {
+        assert!((sum[k] - angles[k]).abs() < 1e-9);
+    }
+    assert_eq!(
+        (vn(&cmc), r(&cmc, 0)),
+        (("50".into(), "25".into(), true), " 00014".into())
+    );
+    keys(&mut cmc, "E");
+    still(&mut cmc, 1);
+    assert_eq!(cmc.program, 0);
+    assert!(cmc.p52.is_none());
+    assert_eq!(taken.len(), 2);
 }

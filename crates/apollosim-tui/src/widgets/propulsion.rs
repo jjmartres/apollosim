@@ -273,6 +273,8 @@ fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -
                         | Callout::OneMinuteToTig
                         | Callout::AftOmni
                         | Callout::MileAndAHalf(_)
+                        | Callout::P52Attitude
+                        | Callout::UplinkAfterP52
                         | Callout::PointSevenMile(_)
                         | Callout::MinuteToIgnition
                         | Callout::ConfirmIgnition

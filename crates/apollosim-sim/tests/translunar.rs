@@ -1,22 +1,27 @@
 //! Translunar injection and the midcourse corrections (APS-104): the S-IVB flies TLI while the
 //! crew watches V16N62; the scripted crew jumps to each burn, loads the ground's PAD in P30 and
-//! flies it in P40, then jumps to the time of lunar orbit insertion. Each computer must arrive
-//! on course, its burns within 2 ft/s of their PADs [SRC-08 table 7-III; SRC-41].
+//! flies it in P40, then jumps to the time of lunar orbit insertion. Before MCC-2 it realigns
+//! the drifted platform with P52 on Vega and Nunki, marking each star in the sextant (APS-112).
+//! Each computer must arrive on course, its burns within 2 ft/s of their PADs [SRC-08 table
+//! 7-III; SRC-41], the P52's star angle difference within 0.02° and the platform within 0.02°
+//! of the REFSMMAT after it.
 
 use std::time::Duration;
 
 use apollosim_agc::{
     dsky::{Display, Key},
-    io::Engine,
+    io::{Engine, OpticsMode},
 };
 use apollosim_sim::{
     cruise::{
         Cruise,
-        flight::Outcome,
+        flight::{Outcome, P52_EVENT},
         ground::{self, Pad},
         world,
     },
     earth::{self, NM},
+    math::Vec3,
+    optics,
     scenario::{ComputerChoice, FlightPhase, Options},
     state::State,
 };
@@ -225,6 +230,142 @@ fn fly(crew: &mut Crew, cruise: &mut Cruise, pad: &Pad) -> f64 {
     );
 }
 
+/// The star's true direction in body axes.
+fn star_in_body(cruise: &Cruise, code: u8) -> Vec3 {
+    let [x, y, z] = apollosim_agc::simplified::p52::CATALOGUE[usize::from(code) - 1];
+    cruise
+        .world
+        .state
+        .attitude
+        .conjugate()
+        .rotate(Vec3::new(x, y, z))
+}
+
+/// Centres the star `code` in the sextant with the optics hand controller (fast, then slow)
+/// and marks it once the line of sight is within 0.002° on each axis.
+fn centre_and_mark(cruise: &mut Cruise, code: u8) {
+    for _ in 0..60_000 {
+        let [s, t] = optics::angles_to(star_in_body(cruise, code)).expect("star in reach");
+        let o = cruise.world.optics;
+        let pi = std::f64::consts::PI;
+        let ds = ((s - o.shaft + pi).rem_euclid(2.0 * pi) - pi) * o.trunnion.sin();
+        let dt = t - o.trunnion;
+        let tight = 0.002f64.to_radians();
+        let mut c = cruise.optics_controls();
+        c.fast = ds.abs().max(dt.abs()) > 0.3f64.to_radians();
+        let axis = |e: f64| {
+            if e > tight {
+                1
+            } else if e < -tight {
+                -1
+            } else {
+                0
+            }
+        };
+        c.hand = [axis(ds), axis(dt)];
+        cruise.set_optics(c);
+        if c.hand == [0, 0] {
+            cruise.mark(false);
+            cruise.step();
+            return;
+        }
+        cruise.step();
+    }
+    panic!("star {code} not centred");
+}
+
+/// P52 option 3 on Vega (code 36) and Nunki (37), as the crew flew it at 24:10 [SRC-41]:
+/// V37E52E; option 3 on V04N06; ENTR on V50N25 00015 for the crew's own stars; each star's
+/// code on V01N70, the auto optics at CMC, then MANUAL to centre and mark it; PRO on V50N25
+/// 00016 and V01N71; PRO on V06N05 and V06N93; ENTR on V50N25 00014.
+fn align(crew: &mut Crew, cruise: &mut Cruise) {
+    let stars = [("36", 30u8), ("37", 31u8)];
+    let mut star = 0;
+    crew.push("V37E52E");
+    let mut seen = (String::new(), String::new(), false);
+    let mut standing = 0;
+    let mut last_answer: Option<(String, String, String)> = None;
+    let mut optics_still = 0;
+    let mut last_optics = (0.0, 0.0);
+    for _ in 0..200_000 {
+        crew.step(cruise);
+        let mut now = shown(cruise.display());
+        now.2 = false;
+        let r1 = cruise.display().r[0].text();
+        if now == seen {
+            standing += 1;
+        } else {
+            seen = now;
+            standing = 0;
+        }
+        let o = cruise.world.optics;
+        if (o.shaft - last_optics.0).abs() < 1e-7 && (o.trunnion - last_optics.1).abs() < 1e-7 {
+            optics_still += 1;
+        } else {
+            optics_still = 0;
+        }
+        last_optics = (o.shaft, o.trunnion);
+        if !crew.idle() || standing < 10 {
+            continue;
+        }
+        let (v, n, flashing) = shown(cruise.display());
+        let key = (v.clone(), n.clone(), r1.clone());
+        if last_answer.as_ref() == Some(&key) && v != "51" {
+            continue;
+        }
+        let code = stars[star.min(1)];
+        match (v.as_str(), n.as_str(), flashing) {
+            ("04", "06", true) => {
+                let option = cruise.display().r[1].text();
+                crew.push(if option.trim() == "00003" {
+                    "P"
+                } else {
+                    "V22E3E"
+                });
+            }
+            ("50", "25", true) => match r1.trim() {
+                "00015" => crew.push("E"),
+                "00016" => crew.push("P"),
+                "00014" => {
+                    crew.push("E");
+                    crew.until(cruise, 1_000, |c| c.program() == 0);
+                    return;
+                }
+                _ => {}
+            },
+            ("01", "70", true) => {
+                if r1.trim() == format!("000{}", code.0) {
+                    let mut c = cruise.optics_controls();
+                    c.mode = OpticsMode::Cmc;
+                    cruise.set_optics(c);
+                    crew.push("P");
+                } else {
+                    crew.push(&format!("V21E{}E", code.0));
+                }
+            }
+            // The auto optics: once the sextant has settled on the star, MANUAL.
+            ("06", "92", false) if optics_still > 50 || standing > 250 => {
+                let mut c = cruise.optics_controls();
+                c.mode = OpticsMode::Manual;
+                cruise.set_optics(c);
+            }
+            ("51", _, true) => centre_and_mark(cruise, code.1),
+            ("01", "71", true) => {
+                crew.push("P");
+                star += 1;
+            }
+            ("06", "05", true) | ("06", "93", true) => crew.push("P"),
+            _ => continue,
+        }
+        last_answer = Some(key);
+    }
+    panic!(
+        "P52 not done by {} ({:?})",
+        cruise.get(),
+        shown(cruise.display())
+    );
+}
+
 fn fly_cruise(computer: ComputerChoice) -> Cruise {
     let mut cruise = Cruise::new(Options {
         phase: FlightPhase::Translunar,
@@ -251,6 +392,23 @@ fn fly_cruise(computer: ComputerChoice) -> Cruise {
     }
     crew.push("V34E");
     for (k, _) in apollosim_sim::cruise::ground::PLANS.iter().enumerate() {
+        if k == 1 {
+            // The P52 before MCC-2.
+            crew.until(&mut cruise, 1_000, |c| c.jump_target() == Some(P52_EVENT));
+            assert!(cruise.jump());
+            crew.until(&mut cruise, 100, |c| c.get().elapsed() > P52_EVENT);
+            align(&mut crew, &mut cruise);
+            let a = cruise.alignment();
+            println!("P52 {a:?} at {}", cruise.get());
+            assert_eq!(a.stars, [Some(36), Some(37)]);
+            assert!(a.difference.unwrap() <= 0.02, "{a:?}");
+            assert!(a.before.unwrap() > 0.4, "{a:?}");
+            assert!(a.residual.unwrap() < 0.02, "{a:?}");
+            let t = a.torquing.unwrap();
+            for (k, apollo) in world::APOLLO_11_N93.into_iter().enumerate() {
+                assert!((t[k] - apollo).abs() < 0.03, "{t:?}");
+            }
+        }
         crew.until(&mut cruise, 1_000, |c| c.jump_target().is_some());
         assert!(cruise.jump());
         crew.until(&mut cruise, 100, |c| c.pads().len() > k);
@@ -272,6 +430,10 @@ fn fly_cruise(computer: ComputerChoice) -> Cruise {
             aim.clamp(-1.0, 1.0).acos().to_degrees()
         );
         assert!(aim > 0.995, "{aim}");
+        if k == 1 {
+            // MCC-2 on the realigned platform: within 0.6° of its PAD.
+            assert!(aim > 0.6f64.to_radians().cos(), "{aim}");
+        }
         assert_eq!(burn.name, pad.plan.name);
         assert!((burn.dv / FT - pad.dvt()).abs() < 2.0, "{}", burn.dv / FT);
         let late = burn.ignition.elapsed().as_secs_f64() - pad.plan.tig.as_secs_f64();

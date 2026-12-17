@@ -19,6 +19,63 @@ pub struct Sensors {
     pub crew: Crew,
     /// The rendezvous radar (APS-103).
     pub rendezvous_radar: RendezvousRadar,
+    /// The command module's optics (APS-112).
+    pub optics: Optics,
+}
+
+/// The optics mode switch of the command module (APS-112) [SRC-02 T4RUPT: channel 33 bits 4 and
+/// 5, active low: bit 5 low at CMC, bit 4 low at ZERO, both high at MANUAL].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpticsMode {
+    /// ZERO: the optics drive to their zero and the computer zeroes their CDUs.
+    Zero,
+    /// CMC: the computer drives the optics.
+    Cmc,
+    /// MANUAL: the crew drives the optics with the optics hand controller.
+    #[default]
+    Manual,
+}
+
+impl OpticsMode {
+    /// The next position of the switch: ZERO, CMC, MANUAL, then ZERO again.
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            OpticsMode::Zero => OpticsMode::Cmc,
+            OpticsMode::Cmc => OpticsMode::Manual,
+            OpticsMode::Manual => OpticsMode::Zero,
+        }
+    }
+
+    /// Its name on the panel.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            OpticsMode::Zero => "ZERO",
+            OpticsMode::Cmc => "CMC",
+            OpticsMode::Manual => "MANUAL",
+        }
+    }
+}
+
+/// The command module's optics as the computer senses them (APS-112): the sextant's angles, read
+/// by the optics CDUs (CDUS, CDUT), the mode switch and the MARK and MARK REJECT buttons
+/// [SRC-02 `ERASABLE_ASSIGNMENTS.agc`, `T4RUPT_PROGRAM.agc`, `KEYRUPT,_UPRUPT.agc` MARKRUPT].
+///
+/// The star line of sight is NB1NB2·(cos S sin T, sin S sin T, cos T) in body axes, S the shaft
+/// and T the trunnion angle [SRC-02 `COMGEOM1` SXTNB].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Optics {
+    /// The shaft angle, rad, within ±270°.
+    pub shaft: f64,
+    /// The trunnion angle, rad, 0 to 90°.
+    pub trunnion: f64,
+    /// The optics mode switch.
+    pub mode: OpticsMode,
+    /// MARK pressed during the step (channel 16 bit 6).
+    pub mark: bool,
+    /// MARK REJECT pressed during the step (channel 16 bit 7).
+    pub reject: bool,
 }
 
 /// The rendezvous radar as the computer senses it (APS-103) [SRC-01
@@ -245,6 +302,17 @@ pub struct Commands {
     /// Simplification: the CMC sent increments to TVCPITCH and TVCYAW at 85.41″ a bit
     /// [SRC-02 `TVCINITIALIZE`]; this is their sum.
     pub tvc: [f64; 2],
+    /// The optics drive (APS-112): the shaft and trunnion turns the computer asked for over the
+    /// step, rad, with the mode switch at CMC.
+    ///
+    /// Simplification: the CMC sent pulses into the optics error counters (CDUSCMD, CDUTCMD,
+    /// channel 14 bits 11 and 12 with channel 12 bit 2) and the optics servos followed them; this
+    /// is the turn they make, one CDU count a pulse.
+    pub optics: [f64; 2],
+    /// The gyro torquing (APS-112): the turns the computer asked of the stable member over the
+    /// step, rad, about its X, Y and Z axes [SRC-02 `IMU_MODE_SWITCHING_ROUTINES.agc` IMUPULSE:
+    /// GYROCMD with channel 14 bits 6–10, 2⁻²¹ revolution a pulse].
+    pub gyro: [f64; 3],
 }
 
 /// The forward and lateral velocities the computer sends to the X-pointer indicators every 250 ms

@@ -218,6 +218,17 @@ impl Spacecraft {
         self.csm = true;
     }
 
+    /// Sets the IMU CDU counters to `cdu` at once, as if they had always read it: for a
+    /// spacecraft turned outside the simulation (APS-112).
+    pub fn set_imu_cdus(&mut self, cpu: &mut Cpu, cdu: crate::io::Cdu) {
+        for (axis, angle) in [cdu.outer, cdu.inner, cdu.middle].into_iter().enumerate() {
+            let counts = ((angle / TAU * 32768.0).round() as i64).rem_euclid(32768) as i32;
+            self.cdu[axis] = counts;
+            self.cdu_pending[axis] = 0;
+            cpu.set_erasable(0, usize::from(CDUX + axis as u16), counts as u16);
+        }
+    }
+
     /// Makes the rendezvous radar CDUs steal cycles, as their unsynchronised power supplies did on
     /// Apollo 11, or stops them.
     pub fn jitter(&mut self, on: bool, cpu: &Cpu) {
@@ -637,6 +648,7 @@ impl Spacecraft {
             }),
             rendezvous_radar: self.radar_drive(ch12),
             tvc: [0.0; 2],
+            ..Commands::default()
         }
     }
 }

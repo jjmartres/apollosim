@@ -97,6 +97,12 @@ impl Computer {
         self.spacecraft.csm();
     }
 
+    /// Sets the IMU CDU counters to `cdu` at once: the spacecraft was turned outside the
+    /// simulation (APS-112, see [`Spacecraft::set_imu_cdus`]).
+    pub fn set_imu_cdus(&mut self, cdu: crate::io::Cdu) {
+        self.spacecraft.set_imu_cdus(&mut self.cpu, cdu);
+    }
+
     /// Makes the rendezvous radar CDUs steal memory cycles, as they did on Apollo 11, or stops
     /// them (see [`Spacecraft::jitter`]).
     pub fn set_radar_cdu_jitter(&mut self, on: bool) {

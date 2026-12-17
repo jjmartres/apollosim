@@ -38,6 +38,8 @@ const MOONFLAG: u16 = 0o4000;
 const CMOONFLG: u16 = 0o4000;
 /// REFSMFLG: REFSMMAT good.
 const REFSMFLG: u16 = 0o10000;
+/// THETAD, unswitched 1155: the attitude the DAP holds, CDU counts of X, Y and Z.
+const THETAD: u16 = 2 << 8 | 0o155;
 /// TIME2, then TIME1.
 const TIME2: u16 = 0o24;
 /// RRECTCSM, E3,1554: the CSM's permanent state vector, then the conic and Encke variables.
@@ -121,6 +123,17 @@ impl Comanche {
         comanche.computer.key(Key::Rset.input());
         comanche.idle(10.0);
         comanche
+    }
+
+    /// The spacecraft turned to `cdu` outside the simulation (APS-112: placed at the P52
+    /// attitude): the IMU CDUs read it at once and the DAP holds it (THETAD).
+    pub fn place(&mut self, cdu: crate::io::Cdu) {
+        self.computer.set_imu_cdus(cdu);
+        for (k, angle) in [cdu.outer, cdu.inner, cdu.middle].into_iter().enumerate() {
+            let counts =
+                ((angle / std::f64::consts::TAU * 32768.0).round() as i64).rem_euclid(32768) as u16;
+            self.write(THETAD + k as u16, counts);
+        }
     }
 
     /// Runs the computer `seconds`, nothing sensed.

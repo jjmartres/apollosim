@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use apollosim_agc::{
     Agc,
-    io::{Commands, Crew, ModeControl, Sensors},
+    io::{Commands, Crew, ModeControl, OpticsMode, Sensors},
 };
 
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
     ephemeris::{self, MOON_RADIUS, MU_MOON, MU_SUN},
     imu::Imu,
     math::{Quat, Vec3},
+    optics::{self, Optics},
     state::State,
     time::{STEP, SimClock},
 };
@@ -34,6 +35,25 @@ pub const TLI_CUTOFF: Duration = Duration::from_millis((2 * 3600 + 50 * 60 + 3) 
 pub const END: Duration = Duration::from_millis((75 * 3600 + 49 * 60 + 50) * 1000 + 400);
 
 const FT: f64 = 0.3048;
+
+/// When Apollo 11's crew read out the torquing angles of the P52 on Vega and Nunki, 24:16:22
+/// GET [SRC-41].
+pub const N93_READOUT: Duration = Duration::from_secs(24 * 3600 + 16 * 60 + 22);
+/// Those torquing angles, X, Y and Z, degrees [SRC-41 GET 024:16:22].
+pub const APOLLO_11_N93: [f64; 3] = [-0.493, -0.191, -0.024];
+
+/// The stable member's drift, rad/s about its X, Y and Z axes: constant from the start, so that
+/// by [`N93_READOUT`] the platform has turned by minus [`APOLLO_11_N93`] (a placeholder fitted to
+/// the crew's torquing angles, research R4).
+pub fn drift() -> Vec3 {
+    let span = (N93_READOUT - START).as_secs_f64();
+    let k = -std::f64::consts::PI / 180.0 / span;
+    Vec3::new(
+        APOLLO_11_N93[0] * k,
+        APOLLO_11_N93[1] * k,
+        APOLLO_11_N93[2] * k,
+    )
+}
 
 /// The gravitational acceleration at `position` at `get` seconds: the Earth's, and the Moon's
 /// and the Sun's as third bodies (their pull on the spacecraft less their pull on the Earth).
@@ -196,8 +216,16 @@ pub struct World {
     pub state: State,
     /// The spacecraft's forces and the bodies' gravity.
     pub model: Cruising,
-    /// The IMU's stable member in the inertial frame (the REFSMMAT's turn).
+    /// The IMU's stable member in the inertial frame, as it is (drifted and torqued).
     pub platform: Quat,
+    /// The stable member the computer believes in: the REFSMMAT's turn (APS-112).
+    pub refsmmat: Quat,
+    /// The stable member's drift, rad/s about its own axes (APS-112).
+    pub drift: Vec3,
+    /// The optics (APS-112).
+    pub optics: Optics,
+    /// MARK and MARK REJECT pressed, sent with the next step.
+    buttons: (bool, bool),
     imu: Imu,
     /// What the computer reads.
     pub sensors: Sensors,
@@ -218,6 +246,13 @@ impl World {
                 csm: Csm::sivb(TLI_IGNITION),
             },
             platform,
+            refsmmat: platform,
+            drift: Vec3::ZERO,
+            optics: Optics {
+                mode: OpticsMode::Cmc,
+                ..Optics::default()
+            },
+            buttons: (false, false),
             imu: Imu::cm(),
             sensors: Sensors::default(),
             commands: Commands::default(),
@@ -232,6 +267,37 @@ impl World {
     /// The ground elapsed time, s.
     pub fn get(&self) -> f64 {
         self.met.elapsed().as_secs_f64()
+    }
+
+    /// MARK (or MARK REJECT, `reject`), sent to the computer with the next step.
+    pub fn press_mark(&mut self, reject: bool) {
+        if reject {
+            self.buttons.1 = true;
+        } else {
+            self.buttons.0 = true;
+        }
+    }
+
+    /// The stable member turned by `angles` (rad, about its own axes).
+    pub fn turn_platform(&mut self, angles: Vec3) {
+        self.platform = (self.platform * optics::turn(angles)).normalized();
+    }
+
+    /// The stable member's misalignment from the REFSMMAT: the turn (rad, about its axes) that
+    /// takes the REFSMMAT's stable member to the platform's.
+    pub fn misalignment(&self) -> Vec3 {
+        let q = self.refsmmat.conjugate() * self.platform;
+        let q = if q.w < 0.0 {
+            Quat::new(-q.w, -q.x, -q.y, -q.z)
+        } else {
+            q
+        };
+        let s = (q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
+        if s < 1e-15 {
+            return Vec3::new(q.x, q.y, q.z) * 2.0;
+        }
+        let angle = 2.0 * apollosim_agc::trig::atan2(s, q.w);
+        Vec3::new(q.x, q.y, q.z) * (angle / s)
     }
 
     /// `state` turned into the stable member's axes (position, velocity and attitude).
@@ -266,6 +332,12 @@ impl World {
             self.guide(now, &before, ignition);
         }
         self.met.step();
+        let dt = STEP.as_secs_f64();
+        let gyro = self.commands.gyro;
+        self.turn_platform(self.drift * dt + Vec3::new(gyro[0], gyro[1], gyro[2]));
+        self.optics.step(dt, self.commands.optics);
+        let (mark, reject) = std::mem::take(&mut self.buttons);
+        self.sensors.optics = self.optics.reading(mark, reject);
         self.sensors.crew = self.crew;
         let g = (
             gravity(now.as_secs_f64(), before.position),
@@ -333,6 +405,7 @@ impl World {
             return;
         }
         self.state = coast(&self.state, from, to);
+        self.turn_platform(self.drift * (to - from).as_secs_f64());
         self.met = SimClock::at(to);
     }
 
@@ -415,6 +488,50 @@ mod tests {
         );
         assert!((world.state.masses.total() - csm::DOCKED_MASS).abs() < 1e-6);
         assert!(!world.burning());
+    }
+
+    #[test]
+    fn the_drift_turns_the_platform_by_apollo_11_s_torquing_angles_by_24_16_22() {
+        let mut world = World::new(Quat::IDENTITY);
+        world.drift = drift();
+        world.jump_to(N93_READOUT);
+        let m = world.misalignment();
+        for (k, a) in [m.x, m.y, m.z].into_iter().enumerate() {
+            assert!((a.to_degrees() + APOLLO_11_N93[k]).abs() < 1e-6, "{k} {a}");
+        }
+        // Torquing by the angles aligns it again.
+        let n93 = APOLLO_11_N93.map(f64::to_radians);
+        world.turn_platform(Vec3::new(n93[0], n93[1], n93[2]));
+        assert!(world.misalignment().norm() < 1e-6);
+    }
+
+    #[test]
+    fn the_gyro_command_and_the_drift_turn_the_platform_each_step() {
+        let mut world = World::new(Quat::IDENTITY);
+        let mut agc = apollosim_agc::mock::MockAgc::default();
+        world.drift = Vec3::new(0.0, 0.0, 1e-3);
+        world.commands.gyro = [1e-4, 0.0, 0.0];
+        world.step(&mut agc);
+        let m = world.misalignment();
+        assert!(
+            (m.x - 1e-4).abs() < 1e-12 && (m.z - 2e-5).abs() < 1e-12,
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn the_optics_follow_the_computer_and_send_the_marks() {
+        let mut world = World::new(Quat::IDENTITY);
+        let mut agc = apollosim_agc::mock::MockAgc::default();
+        world.commands.optics = [0.001, 0.002];
+        world.press_mark(false);
+        world.press_mark(true);
+        world.step(&mut agc);
+        assert_eq!((world.optics.shaft, world.optics.trunnion), (0.001, 0.002));
+        let o = world.sensors.optics;
+        assert!(o.mark && o.reject && o.shaft == 0.001);
+        world.step(&mut agc);
+        assert!(!world.sensors.optics.mark && !world.sensors.optics.reject);
     }
 
     #[test]

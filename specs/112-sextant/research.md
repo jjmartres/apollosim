@@ -87,7 +87,7 @@
 - Event at 24:02:00: a jump target before MCC-2's PAD read-up (25:49:20); CAPCOM McCandless'
   call; the spacecraft placed at roll 330.5, pitch 086.3, yaw 000.0 [SRC-41 GET 022:55:09],
   taken as the IMU gimbal angles (outer, inner, middle) on the drifted platform, rates zero.
-  Vega (36 → code 44) and Nunki (37 → 45) must be in the sextant's reach from there; if they are
+  Vega and Nunki are codes 36 and 37 octal (catalogue stars 30 and 31; the AFJ quotes the DSKY codes) and must be in the sextant's reach from there; if they are
   not with these angles, the closest reachable pair is used in the test and noted.
 - Calls: 24:02 Houston "ready for your P52"(adaptation), 24:16:58 "After you've completed P52,
   we'd like to uplink you a new state vector." [SRC-41].

@@ -31,7 +31,7 @@ use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key, Pair},
     emulator::{Descent, Luminary, Orbit, Surface},
-    io::{Clicks, Crew, Deflection, ModeControl, Translation},
+    io::{Clicks, Crew, Deflection, ModeControl, OpticsMode, Translation},
     simplified::{Lgc, StateVector, coast},
     trig::{asin, cos, sin},
 };
@@ -369,6 +369,74 @@ pub enum Act {
     Crew(Crew),
     /// A jump to the next event of the cruise, before the step (APS-104).
     Jump,
+    /// The optics' controls as set for the step (APS-112).
+    Optics(OpticsControls),
+    /// MARK, or MARK REJECT, before the step (APS-112).
+    Mark {
+        /// MARK REJECT rather than MARK.
+        reject: bool,
+    },
+}
+
+/// The command module's optics controls (APS-112): the mode switch and the optics hand
+/// controller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OpticsControls {
+    /// The optics mode switch.
+    pub mode: OpticsMode,
+    /// The hand controller's fast rate.
+    pub fast: bool,
+    /// The hand controller on the shaft and the trunnion: −1, 0 or +1.
+    pub hand: [i8; 2],
+}
+
+impl OpticsControls {
+    fn text(self) -> String {
+        let mode = match self.mode {
+            OpticsMode::Zero => "zero",
+            OpticsMode::Cmc => "cmc",
+            OpticsMode::Manual => "manual",
+        };
+        format!(
+            "mode={mode} fast={} hand={},{}",
+            u8::from(self.fast),
+            self.hand[0],
+            self.hand[1]
+        )
+    }
+
+    fn from_text(text: &str, n: usize) -> Result<Self, String> {
+        let bad = || format!("line {n}: optics {text}");
+        let mut c = OpticsControls::default();
+        let mut seen = 0;
+        for part in text.split(' ') {
+            let (key, value) = part.split_once('=').ok_or_else(bad)?;
+            match key {
+                "mode" => {
+                    c.mode = match value {
+                        "zero" => OpticsMode::Zero,
+                        "cmc" => OpticsMode::Cmc,
+                        "manual" => OpticsMode::Manual,
+                        _ => return Err(bad()),
+                    };
+                }
+                "fast" => c.fast = value == "1",
+                "hand" => {
+                    let (a, b) = value.split_once(',').ok_or_else(bad)?;
+                    let axis = |v: &str| {
+                        v.parse::<i8>()
+                            .ok()
+                            .filter(|v| (-1..=1).contains(v))
+                            .ok_or_else(bad)
+                    };
+                    c.hand = [axis(a)?, axis(b)?];
+                }
+                _ => return Err(bad()),
+            }
+            seen += 1;
+        }
+        if seen == 3 { Ok(c) } else { Err(bad()) }
+    }
 }
 
 /// A flight's inputs: enough to fly it again exactly (APS-73).
@@ -424,6 +492,9 @@ impl Recording {
                 Act::Key(Input::Pro) => format!("key {at} pro"),
                 Act::Crew(c) => format!("crew {at} {}", crew_text(c)),
                 Act::Jump => format!("jump {at}"),
+                Act::Optics(c) => format!("optics {at} {}", c.text()),
+                Act::Mark { reject: false } => format!("mark {at}"),
+                Act::Mark { reject: true } => format!("reject {at}"),
             };
             text.push_str(&line);
             text.push('\n');
@@ -531,6 +602,15 @@ impl Recording {
                 },
                 (Some("crew"), rest) => Act::Crew(crew_from(rest, n)?),
                 (Some("jump"), "") if phase == FlightPhase::Translunar => Act::Jump,
+                (Some("optics"), rest) if phase == FlightPhase::Translunar => {
+                    Act::Optics(OpticsControls::from_text(rest, n)?)
+                }
+                (Some("mark"), "") if phase == FlightPhase::Translunar => {
+                    Act::Mark { reject: false }
+                }
+                (Some("reject"), "") if phase == FlightPhase::Translunar => {
+                    Act::Mark { reject: true }
+                }
                 _ => return Err(format!("line {n}: {line}")),
             };
             acts.push((at, act));
@@ -1211,7 +1291,7 @@ impl Flight {
                 match act {
                     Act::Key(input) => keys.push(input),
                     Act::Crew(c) => *crew = c,
-                    Act::Jump => {}
+                    Act::Jump | Act::Optics(_) | Act::Mark { .. } => {}
                 }
                 *next += 1;
             }

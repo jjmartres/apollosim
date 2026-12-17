@@ -49,9 +49,9 @@ The IMU platform drifts slowly from the start of the phase, as a real one does. 
 before MCC-2, Houston calls for a P52 and the jump key brings the spacecraft there, at the P52
 and optics cal attitude read up by McCandless (roll 330.5, pitch 086.3, yaw 000.0). The player
 keys P52 and follows the computer: option 3 (V04N06, PRO), V50N25 00015 (ENTR: the crew picks
-the stars), star code on V01N70 (e.g. 44, Vega), the computer drives the optics to the star
+the stars), star code on V01N70 (36, Vega — the codes are octal: catalogue star 30), the computer drives the optics to the star
 (V06N92, optics at CMC), the player switches to MANUAL, centres the star in the sextant and
-presses MARK (V51, then V50N25 00016 PRO, V01N71 PRO); the same for the second star (45, Nunki).
+presses MARK (V51, then V50N25 00016 PRO, V01N71 PRO); the same for the second star (37, Nunki: catalogue star 31).
 The computer shows the star angle difference (V06N05, PRO) and the gyro torquing angles (V06N93,
 PRO torques the gyros), then V50N25 00014 (ENTR ends). The platform is aligned again.
 

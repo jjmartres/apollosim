@@ -26,6 +26,8 @@
 //!   4. V16N40 then flashes; PRO shows V16N85, the residual VG in body axes; PRO returns to
 //!      P00.
 //! - **P47**: V16N83 shows the ΔV gained in body axes since P47 started.
+//! - **P52** (APS-112): IMU realign, option 3, on two stars sighted with the sextant
+//!   ([`super::p52`]); octal nouns (N06, N25, N70, N71) are loaded without a sign.
 //!
 //! Simplifications:
 //! - external ΔV guidance only (VG decreased by the ΔV sensed, gravity cancelling out over a
@@ -39,6 +41,7 @@ use std::time::Duration;
 
 use super::conic::{self, Conic, Vector, add, cross, dot, norm, scale, sub, unit};
 use super::navigation::{Matrix, body_to_stable};
+use super::p52::{self, P52};
 use crate::Agc;
 use crate::dsky::{Digit, Display, Input, Light, Pair, Register, Sign};
 use crate::io::{Commands, Engine, Jets, Sensors};
@@ -207,6 +210,12 @@ pub struct Cmc {
     dv: Vector,
     /// Values loaded into nouns this computer does not use otherwise.
     loads: [[i32; 3]; 100],
+    /// REFSMMAT: the stable member's axes in the reference frame, one per row (APS-112).
+    pub refsmmat: Matrix,
+    /// P52, while it runs.
+    pub p52: Option<P52>,
+    /// Hold the attitude read at the next step.
+    hold_next: bool,
 }
 
 impl Default for Cmc {
@@ -232,6 +241,9 @@ impl Default for Cmc {
             rates: [0.0; 3],
             dv: [0.0; 3],
             loads: [[0; 3]; 100],
+            refsmmat: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            p52: None,
+            hold_next: false,
         }
     }
 }
@@ -331,6 +343,25 @@ fn degrees360(radians: f64) -> f64 {
     radians.to_degrees().rem_euclid(360.0)
 }
 
+/// `value` in octal on a register, no sign.
+fn octal(value: u32) -> Register {
+    let mut digits = [Digit::BLANK; 5];
+    let mut rest = value;
+    for digit in digits.iter_mut().rev() {
+        *digit = Digit::new((rest % 8) as u8).unwrap_or(Digit::BLANK);
+        rest /= 8;
+    }
+    Register {
+        sign: Sign::Blank,
+        digits,
+    }
+}
+
+/// Whether `noun` is shown and loaded in octal.
+fn octal_noun(noun: u8) -> bool {
+    matches!(noun, 6 | 25 | 70 | 71)
+}
+
 /// `value` rounded on a register, saturating at ±99999.
 fn register(value: f64) -> Register {
     let v = value.round().clamp(-99_999.0, 99_999.0) as i32;
@@ -394,6 +425,15 @@ impl Cmc {
             add(scale(x, target.dv[0]), scale(y, target.dv[1])),
             scale(z, target.dv[2]),
         ))
+    }
+
+    /// Holds the attitude the IMU reads next, unless a burn is under way or coming: the
+    /// spacecraft was turned outside the simulation (APS-112).
+    pub fn hold_new_attitude(&mut self) {
+        if self.burn.is_none_or(|b| b.phase == Phase::Done) {
+            self.burn = None;
+            self.hold_next = true;
+        }
     }
 
     /// The body-to-stable matrix from the last CDU reading.
@@ -544,7 +584,13 @@ impl Cmc {
                 sign,
                 digits,
             } => {
-                let Some(sign) = sign else {
+                let octal_value = octal_noun(noun).then(|| {
+                    digits
+                        .iter()
+                        .try_fold(0i32, |v, &d| (d < 8).then_some(v * 8 + i32::from(d)))
+                });
+                let sign = if octal_value.is_some() { Some(1) } else { sign };
+                let Some(sign) = sign.filter(|_| octal_value != Some(None)) else {
                     self.error();
                     self.entry = Entry::Load {
                         noun,
@@ -555,7 +601,10 @@ impl Cmc {
                     };
                     return;
                 };
-                let value = digits.iter().fold(0, |v, &d| v * 10 + i32::from(d)) * sign;
+                let value = match octal_value {
+                    Some(v) => v.unwrap_or(0),
+                    None => digits.iter().fold(0, |v, &d| v * 10 + i32::from(d)) * sign,
+                };
                 let index = registers.iter().position(|&r| r == k).unwrap_or(0);
                 self.store(noun, k, value);
                 if let Some(&next) = registers.get(index + 1) {
@@ -572,7 +621,20 @@ impl Cmc {
                     self.display.set_light(Light::KeyRel, false);
                 }
             }
-            Entry::Idle => {}
+            Entry::Idle => {
+                if self.shown.is_none()
+                    && let Some(p) = &mut self.p52
+                {
+                    match p.enter() {
+                        p52::Outcome::Done => {}
+                        p52::Outcome::Refused => self.error(),
+                        p52::Outcome::Ended => {
+                            self.p52 = None;
+                            self.p00();
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -657,6 +719,16 @@ impl Cmc {
                     self.mass = v * 0.453_592_37;
                 }
             }
+            6 if k == 1 && self.p52.is_some() => {
+                if let Some(p) = &mut self.p52 {
+                    p.option = u8::try_from(value).unwrap_or(0);
+                }
+            }
+            70 | 71 if k == 0 && self.p52.is_some() => {
+                if let Some(p) = &mut self.p52 {
+                    p.load_code(u8::try_from(value).unwrap_or(0));
+                }
+            }
             n => self.loads[usize::from(n % 100)][k] = value,
         }
     }
@@ -699,6 +771,11 @@ impl Cmc {
                 self.p47 = [0.0; 3];
                 self.shown = Some((16, 83));
             }
+            52 => {
+                self.p00();
+                self.program = 52;
+                self.p52 = Some(P52::default());
+            }
             _ => {
                 self.error();
                 return;
@@ -709,6 +786,7 @@ impl Cmc {
 
     fn p00(&mut self) {
         self.program = 0;
+        self.p52 = None;
         self.request = None;
         if self.burn.is_some_and(|b| b.phase != Phase::Burning) {
             self.burn = None;
@@ -730,6 +808,14 @@ impl Cmc {
     }
 
     fn proceed(&mut self) {
+        if let Some(p) = &mut self.p52 {
+            if self.shown.is_some() {
+                self.error();
+            } else if p.proceed(&self.refsmmat) == p52::Outcome::Refused {
+                self.display.set_light(Light::OprErr, true);
+            }
+            return;
+        }
         let Some(request) = self.request else {
             return;
         };
@@ -875,6 +961,39 @@ impl Cmc {
                     register(body[2] / FT * 10.0),
                 ]
             }
+            5 => {
+                let p = self.p52?;
+                [
+                    register(p.difference.to_degrees() * 100.0),
+                    Register::BLANK,
+                    Register::BLANK,
+                ]
+            }
+            6 if self.p52.is_some() => {
+                let p = self.p52?;
+                [octal(1), octal(u32::from(p.option)), Register::BLANK]
+            }
+            25 if self.p52.is_some() => {
+                let p = self.p52?;
+                [octal(p.checklist()), Register::BLANK, Register::BLANK]
+            }
+            70 | 71 if self.p52.is_some() => {
+                let p = self.p52?;
+                [octal(u32::from(p.code())), Register::BLANK, Register::BLANK]
+            }
+            92 => {
+                let p = self.p52?;
+                [
+                    register(degrees360(p.wanted[0]) * 100.0),
+                    register(p.wanted[1].to_degrees() * 1000.0),
+                    Register::BLANK,
+                ]
+            }
+            93 => {
+                let p = self.p52?;
+                let t = p.torquing.map(|a| register(a.to_degrees() * 1000.0));
+                [t[0], t[1], t[2]]
+            }
             47 => [
                 register(self.mass / 0.453_592_37),
                 register(0.0),
@@ -897,10 +1016,12 @@ impl Cmc {
         if !matches!(self.entry, Entry::Idle) {
             return;
         }
-        let (verb, noun, flashing) = match (self.shown, self.request) {
-            (Some((v, n)), _) => (v, n, false),
-            (None, Some(r)) => (r.verb, r.noun, true),
-            (None, None) => {
+        let own = self.p52.map(|p| p.request());
+        let (verb, noun, flashing) = match (self.shown, self.request, own) {
+            (Some((v, n)), _, _) => (v, n, false),
+            (None, _, Some(r)) => r,
+            (None, Some(r), None) => (r.verb, r.noun, true),
+            (None, None, None) => {
                 self.display.flashing = false;
                 return;
             }
@@ -908,6 +1029,12 @@ impl Cmc {
         self.display.verb = Pair::number(verb).unwrap_or(Pair::BLANK);
         self.display.noun = Pair::number(noun).unwrap_or(Pair::BLANK);
         self.display.flashing = flashing;
+        if verb == 51 {
+            // Please mark: no noun, no registers.
+            self.display.noun = Pair::BLANK;
+            self.display.r = [Register::BLANK; 3];
+            return;
+        }
         if let Some(r) = self.noun_values(noun) {
             self.display.r = r;
         }
@@ -1097,16 +1224,30 @@ impl Agc for Cmc {
     fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
         self.clock += dt;
         let h = dt.as_secs_f64();
-        self.sense_attitude(sensors, h);
+        if std::mem::take(&mut self.hold_next) {
+            // The old attitudes are another spacecraft's: no rates from them.
+            self.attitudes.clear();
+            self.sense_attitude(sensors, h);
+            self.rates = [0.0; 3];
+            self.attitude = Some(self.body);
+        } else {
+            self.sense_attitude(sensors, h);
+        }
         self.navigate(h, sensors);
         let (engine, tvc) = self.guide();
         let burning = engine == Engine::On;
         let jets = self.rcs(burning);
+        let (body, refsmmat) = (self.body, self.refsmmat);
+        let (optics, gyro) = self.p52.as_mut().map_or(([0.0; 2], [0.0; 3]), |p| {
+            p.step(h, &sensors.optics, &body, &refsmmat)
+        });
         self.refresh();
         Commands {
             engine,
             jets,
             tvc,
+            optics,
+            gyro,
             ..Commands::default()
         }
     }
@@ -1119,6 +1260,14 @@ impl Agc for Cmc {
 /// The verbs, nouns and programs of this computer: Comanche055's, those it implements.
 pub const REFERENCE: Reference = Reference {
     verbs: &[
+        Verb {
+            number: 1,
+            name: "DISPLAY OCTAL R1",
+        },
+        Verb {
+            number: 4,
+            name: "DISPLAY OCTAL R1, R2",
+        },
         Verb {
             number: 6,
             name: "DISPLAY DECIMAL",
@@ -1164,11 +1313,55 @@ pub const REFERENCE: Reference = Reference {
             name: "PLEASE PERFORM",
         },
         Verb {
+            number: 51,
+            name: "PLEASE MARK",
+        },
+        Verb {
             number: 99,
             name: "ENGINE ENABLE",
         },
     ],
     nouns: &[
+        Noun {
+            number: 5,
+            name: "ANGULAR DIFFERENCE",
+            components: [
+                Component {
+                    name: "STAR ANGLE DIFFERENCE",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "",
+                    format: Format::Degrees,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 6,
+            name: "OPTION CODE",
+            components: [
+                Component {
+                    name: "OPTION CODE",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "OPTION",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "",
+                    format: Format::Octal,
+                },
+            ],
+            base: Base::Octal,
+            loadable: true,
+        },
         Noun {
             number: 18,
             name: "AUTO MANEUVER BALL ANGLES",
@@ -1187,6 +1380,26 @@ pub const REFERENCE: Reference = Reference {
                 },
             ],
             base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 25,
+            name: "CHECKLIST",
+            components: [
+                Component {
+                    name: "CHECKLIST CODE",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "",
+                    format: Format::Octal,
+                },
+            ],
+            base: Base::Octal,
             loadable: false,
         },
         Noun {
@@ -1290,6 +1503,46 @@ pub const REFERENCE: Reference = Reference {
             loadable: false,
         },
         Noun {
+            number: 70,
+            name: "STAR CODE",
+            components: [
+                Component {
+                    name: "STAR CODE",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "",
+                    format: Format::Octal,
+                },
+            ],
+            base: Base::Octal,
+            loadable: true,
+        },
+        Noun {
+            number: 71,
+            name: "STAR CODE MARKED",
+            components: [
+                Component {
+                    name: "STAR CODE",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "",
+                    format: Format::Octal,
+                },
+                Component {
+                    name: "",
+                    format: Format::Octal,
+                },
+            ],
+            base: Base::Octal,
+            loadable: true,
+        },
+        Noun {
             number: 81,
             name: "DELTA V (LV)",
             components: [
@@ -1349,6 +1602,46 @@ pub const REFERENCE: Reference = Reference {
             base: Base::Decimal,
             loadable: false,
         },
+        Noun {
+            number: 92,
+            name: "NEW OPTICS ANGLES",
+            components: [
+                Component {
+                    name: "SHAFT",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "TRUNNION",
+                    format: Format::FineDegrees,
+                },
+                Component {
+                    name: "",
+                    format: Format::Degrees,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 93,
+            name: "DELTA GYRO ANGLES",
+            components: [
+                Component {
+                    name: "X",
+                    format: Format::FineDegrees,
+                },
+                Component {
+                    name: "Y",
+                    format: Format::FineDegrees,
+                },
+                Component {
+                    name: "Z",
+                    format: Format::FineDegrees,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
     ],
     programs: &[
         Program {
@@ -1366,6 +1659,10 @@ pub const REFERENCE: Reference = Reference {
         Program {
             number: 47,
             name: "THRUST MONITOR",
+        },
+        Program {
+            number: 52,
+            name: "IMU REALIGN",
         },
     ],
 };
