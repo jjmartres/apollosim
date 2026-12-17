@@ -1,0 +1,279 @@
+//! The translunar cruise (APS-104): the view out of the window replaced by a map of the
+//! trajectory, the Earth at its centre, the Moon and the path flown; the SPS and EMS panel.
+//!
+//! The map is the plane of the Earth–Moon motion seen from its north, drawn to scale from the
+//! points the caller projects into it (metres, Earth-centred): the Earth and the Moon as discs a
+//! few pixels across (not to scale), the path flown as a trail, the spacecraft as a bright dot.
+
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Style},
+    widgets::Widget,
+};
+
+use super::{Gauge, Pixels, put};
+use crate::theme::Theme;
+
+/// What the map shows, in metres in the plane of the map (x right, y up), Earth-centred.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CruiseScene<'a> {
+    /// The path flown so far.
+    pub trail: &'a [[f64; 2]],
+    /// The spacecraft now.
+    pub craft: [f64; 2],
+    /// The Moon now.
+    pub moon: [f64; 2],
+    /// The Moon at the end of the phase, where the spacecraft is headed.
+    pub moon_at_end: [f64; 2],
+}
+
+/// The map of the trajectory, into a [`Pixels`] raster.
+pub struct CruiseMap<'a> {
+    theme: &'a Theme,
+    scene: CruiseScene<'a>,
+}
+
+impl<'a> CruiseMap<'a> {
+    /// The map of `scene`.
+    pub fn new(theme: &'a Theme, scene: CruiseScene<'a>) -> Self {
+        Self { theme, scene }
+    }
+
+    /// The metres a displayed pixel spans, so that the Earth, the Moon's two places and the
+    /// spacecraft all fit with a margin.
+    fn scale(&self, width: usize, height: usize) -> f64 {
+        let s = &self.scene;
+        let reach = [s.craft, s.moon, s.moon_at_end]
+            .iter()
+            .chain(s.trail)
+            .map(|p| {
+                p[0].abs()
+                    .max(p[1].abs() * width as f64 / height.max(1) as f64)
+            })
+            .fold(7.0e6_f64, f64::max);
+        reach * 1.1 / (width as f64 / 2.0).max(1.0)
+    }
+
+    /// Draws into `area` of `buf`, painting `pixels`.
+    pub fn render(self, area: Rect, buf: &mut Buffer, pixels: &mut Pixels) {
+        if area.width < 4 || area.height < 2 {
+            return;
+        }
+        pixels.resize(area.width, area.height);
+        let (width, height) = (usize::from(area.width), usize::from(area.height) * 2);
+        let scale = self.scale(width, height);
+        let t = self.theme;
+        let background = rgb(t.crust);
+        pixels.fill(|_, _| background);
+        let at = |p: [f64; 2]| -> (i64, i64) {
+            let x = width as f64 / 2.0 + p[0] / scale;
+            let y = height as f64 / 2.0 - p[1] / scale;
+            (x.floor() as i64, y.floor() as i64)
+        };
+        let s = self.scene;
+        // The Moon's place at the end, faint: where the trajectory is aimed.
+        disc(pixels, at(s.moon_at_end), 1, rgb(t.surface1));
+        for p in s.trail {
+            plot(pixels, at(*p), rgb(t.overlay1));
+        }
+        disc(pixels, at([0.0, 0.0]), 2, rgb(t.blue));
+        disc(pixels, at(s.moon), 1, rgb(t.subtext1));
+        plot(pixels, at(s.craft), rgb(t.yellow));
+        pixels.draw(buf, area.x, area.y);
+        let label = Style::new().fg(t.subtext0).bg(t.crust);
+        let cell = |p: [f64; 2]| {
+            let (x, y) = at(p);
+            (x, y / 2)
+        };
+        for (p, name) in [([0.0, 0.0], "EARTH"), (s.moon, "MOON")] {
+            let (x, y) = cell(p);
+            let (x, y) = (x + 2, y + 1);
+            if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
+                put(buf, area, area.x + x, area.y + y, name, label);
+            }
+        }
+    }
+}
+
+/// What the SPS and EMS panel shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CruiseReading {
+    /// SPS propellant left, percent of the load.
+    pub sps: f64,
+    /// SM RCS propellant left, percent of the load.
+    pub rcs: f64,
+    /// Whether the SPS (or before cutoff the S-IVB) burns.
+    pub engine: bool,
+    /// Whether the S-IVB still carries the stack.
+    pub sivb: bool,
+    /// The EMS ΔV counter, ft/s.
+    pub ems: f64,
+    /// Distance from the Earth's centre, n.mi.
+    pub earth: f64,
+    /// Altitude above the Moon, n.mi.
+    pub moon: f64,
+    /// Inertial speed, ft/s.
+    pub speed: f64,
+}
+
+/// The SPS and EMS panel: propellant, engine, the ΔV counter and the distances.
+pub struct CruisePanel<'a> {
+    theme: &'a Theme,
+    reading: CruiseReading,
+}
+
+impl<'a> CruisePanel<'a> {
+    /// The panel showing `reading`.
+    pub fn new(theme: &'a Theme, reading: CruiseReading) -> Self {
+        Self { theme, reading }
+    }
+}
+
+impl Widget for CruisePanel<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let t = self.theme;
+        let r = self.reading;
+        let rows = [
+            Rect { height: 1, ..area },
+            Rect {
+                y: area.y + 1,
+                height: 1,
+                ..area
+            },
+        ];
+        Gauge::new(t, "SPS", r.sps / 100.0)
+            .color(t.green)
+            .render(rows[0].intersection(area), buf);
+        Gauge::new(t, "SM RCS", r.rcs / 100.0)
+            .color(t.teal)
+            .render(rows[1].intersection(area), buf);
+        let (engine, colour) = match (r.sivb, r.engine) {
+            (true, true) => ("S-IVB  BURNING", t.peach),
+            (true, false) => ("S-IVB  ARMED", t.overlay1),
+            (false, true) => ("SPS    THRUST ON", t.peach),
+            (false, false) => ("SPS    OFF", t.overlay1),
+        };
+        let lines: [(String, Color); 4] = [
+            (engine.to_owned(), colour),
+            (format!("EMS ΔV {:+8.1} ft/s", r.ems), t.yellow),
+            (format!("EARTH {:>9.0} nmi", r.earth), t.blue),
+            (
+                format!("MOON  {:>9.0} nmi  V {:>6.0} ft/s", r.moon, r.speed),
+                t.subtext1,
+            ),
+        ];
+        for (i, (text, colour)) in (2u16..).zip(lines) {
+            put(
+                buf,
+                area,
+                area.x,
+                area.y + i,
+                &text,
+                Style::new().fg(colour),
+            );
+        }
+    }
+}
+
+/// Sets displayed pixel (`x`, `y`); nothing outside the raster.
+fn plot(pixels: &mut Pixels, (x, y): (i64, i64), c: [u8; 3]) {
+    if let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) {
+        pixels.set_pixel(x, y, c);
+    }
+}
+
+/// A disc of radius `r` displayed pixels around `centre`.
+fn disc(pixels: &mut Pixels, centre: (i64, i64), r: i64, c: [u8; 3]) {
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dx * dx + dy * dy <= r * r {
+                plot(pixels, (centre.0 + dx, centre.1 + dy), c);
+            }
+        }
+    }
+}
+
+fn rgb(c: Color) -> [u8; 3] {
+    match c {
+        Color::Rgb(r, g, b) => [r, g, b],
+        _ => [0, 0, 0],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(buf: &Buffer) -> String {
+        buf.content().iter().map(|c| c.symbol()).collect()
+    }
+
+    #[test]
+    fn the_map_shows_the_earth_and_the_moon() {
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let trail = [[7.0e6, 0.0], [1.0e8, 5.0e7], [2.0e8, 1.0e8]];
+        let scene = CruiseScene {
+            trail: &trail,
+            craft: [2.0e8, 1.0e8],
+            moon: [3.0e8, 2.0e8],
+            moon_at_end: [3.2e8, 2.4e8],
+        };
+        CruiseMap::new(&t, scene).render(area, &mut buf, &mut Pixels::new());
+        let s = screen(&buf);
+        assert!(s.contains("EARTH") && s.contains("MOON"), "{s}");
+        // The Earth is blue at the centre.
+        let centre = &buf[(30, 10)];
+        assert!(centre.fg == t.blue || centre.bg == t.blue);
+    }
+
+    #[test]
+    fn the_map_survives_a_tiny_area() {
+        let t = Theme::default();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
+        let scene = CruiseScene {
+            trail: &[],
+            craft: [0.0; 2],
+            moon: [3.8e8, 0.0],
+            moon_at_end: [3.8e8, 0.0],
+        };
+        CruiseMap::new(&t, scene).render(buf.area, &mut buf, &mut Pixels::new());
+    }
+
+    #[test]
+    fn the_panel_shows_the_ems_and_the_engine() {
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 40, 6);
+        let mut buf = Buffer::empty(area);
+        let reading = CruiseReading {
+            sps: 98.0,
+            rcs: 95.0,
+            engine: true,
+            sivb: false,
+            ems: -4.0,
+            earth: 98_000.0,
+            moon: 120_000.0,
+            speed: 5_000.0,
+        };
+        CruisePanel::new(&t, reading).render(area, &mut buf);
+        let s = screen(&buf);
+        assert!(
+            s.contains("SPS") && s.contains("THRUST ON") && s.contains("-4.0"),
+            "{s}"
+        );
+        reading_sivb(&t);
+    }
+
+    fn reading_sivb(t: &Theme) {
+        let area = Rect::new(0, 0, 40, 6);
+        let mut buf = Buffer::empty(area);
+        let reading = CruiseReading {
+            sivb: true,
+            ..CruiseReading::default()
+        };
+        CruisePanel::new(t, reading).render(area, &mut buf);
+        assert!(screen(&buf).contains("S-IVB  ARMED"));
+    }
+}

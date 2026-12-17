@@ -92,6 +92,8 @@ pub struct CruiseSample {
     pub moon: f64,
     /// Inertial speed, m/s.
     pub speed: f64,
+    /// Position, Earth-centred inertial, m.
+    pub position: Vec3,
 }
 
 /// A burn flown in the cruise.
@@ -236,6 +238,8 @@ impl Cruise {
         for _ in 0..recording.steps {
             cruise.step();
         }
+        // The acts after the last step: a key or a jump just before the save.
+        cruise.play_script();
         cruise.script = None;
         cruise
     }
@@ -335,6 +339,11 @@ impl Cruise {
         self.outcome
     }
 
+    /// The score once it has ended ([`score`]).
+    pub fn score(&self) -> Option<u8> {
+        self.outcome.map(|o| score(o, &self.burns, &self.pads))
+    }
+
     /// The crew's controls.
     pub fn crew_mut(&mut self) -> &mut Crew {
         &mut self.world.crew
@@ -345,6 +354,11 @@ impl Cruise {
         if self.script.is_some() {
             return;
         }
+        self.press(input);
+    }
+
+    /// Sends and records a DSKY key.
+    fn press(&mut self, input: Input) {
         self.recording.acts.push((self.ticks, Act::Key(input)));
         self.computer.agc_mut().key(input);
     }
@@ -379,14 +393,15 @@ impl Cruise {
         if self.script.is_some() || self.jump_target().is_none() {
             return false;
         }
-        self.recording.acts.push((self.ticks, Act::Jump));
         self.do_jump()
     }
 
+    /// Jumps, recorded.
     fn do_jump(&mut self) -> bool {
         let Some(target) = self.jump_target() else {
             return false;
         };
+        self.recording.acts.push((self.ticks, Act::Jump));
         let from = self.world.met.elapsed();
         self.world.jump_to(target);
         self.uplink(target - from);
@@ -401,6 +416,7 @@ impl Cruise {
             earth,
             moon,
             speed: self.world.state.velocity.norm(),
+            position: self.world.state.position,
         });
     }
 
@@ -422,7 +438,7 @@ impl Cruise {
         if self.outcome.is_some() {
             return;
         }
-        if self.world.crew != self.last_crew && self.script.is_none() {
+        if self.world.crew != self.last_crew {
             self.recording
                 .acts
                 .push((self.ticks, Act::Crew(self.world.crew)));
@@ -454,22 +470,19 @@ impl Cruise {
         let Some((recording, mut next)) = self.script.take() else {
             return;
         };
-        let mut jump = false;
-        while let Some((at, act)) = recording.acts.get(next) {
-            if *at != self.ticks {
-                break;
-            }
-            match *act {
-                Act::Key(input) => self.computer.agc_mut().key(input),
+        while let Some(&(at, act)) = recording.acts.get(next)
+            && at == self.ticks
+        {
+            match act {
+                Act::Key(input) => self.press(input),
                 Act::Crew(c) => self.world.crew = c,
-                Act::Jump => jump = true,
+                Act::Jump => {
+                    self.do_jump();
+                }
             }
             next += 1;
         }
         self.script = Some((recording, next));
-        if jump {
-            self.do_jump();
-        }
     }
 
     /// The ΔV of the step, burns opened and closed on the engine's state.
@@ -623,6 +636,33 @@ impl Cruise {
     pub fn predicted_pericynthion(&self) -> (f64, Duration) {
         ground::predict(&self.world.state, self.world.met.elapsed())
     }
+}
+
+/// Apollo 11's predicted pericynthion after MCC-2: 61.5 n.mi. at 75:53:35 [SRC-08 table 7-III].
+pub const APOLLO_11_PERICYNTHION: (f64, Duration) =
+    (61.5, Duration::from_secs((75 * 60 + 53) * 60 + 35));
+
+/// The cruise's score, out of 100: a game rule. Nothing for an impact; 20 off course; on
+/// course 50, plus up to 30 for the pericynthion (30 at Apollo 11's 61.5 n.mi., nothing 13.5
+/// n.mi. off, the edge of [`ON_COURSE`]), plus 10 for each burn flown within 2 ft/s of its PAD.
+pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad]) -> u8 {
+    let pericynthion = match outcome {
+        Outcome::Impact => return 0,
+        Outcome::OffCourse { .. } => return 20,
+        Outcome::OnCourse { pericynthion, .. } => pericynthion / NM,
+    };
+    let within = burns
+        .iter()
+        .filter(|b| {
+            b.plan.is_some_and(|plan| {
+                pads.iter()
+                    .any(|p| p.plan.name == plan.name && (b.dv / FT - p.dvt()).abs() < 2.0)
+            })
+        })
+        .count()
+        .min(2);
+    let closeness = (1.0 - (pericynthion - APOLLO_11_PERICYNTHION.0).abs() / 13.5).clamp(0.0, 1.0);
+    (50.0 + 30.0 * closeness + 10.0 * within as f64).round() as u8
 }
 
 /// What Comanche055 is loaded with at the start: the state vector and the REFSMMAT.
