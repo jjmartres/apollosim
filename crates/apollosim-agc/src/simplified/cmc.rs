@@ -48,8 +48,8 @@ use crate::reference::{Base, Component, Format, Noun, Program, Reference, Verb};
 pub const MU_EARTH: f64 = 3.986_004_418e14;
 /// The radius altitudes are counted from, m [SRC-01 `CONTROLLED_CONSTANTS` RSUBE].
 pub const EARTH_RADIUS: f64 = 6_378_166.0;
-/// One PIPA pulse, m/s.
-const PULSE: f64 = 0.01;
+/// One PIPA pulse of the CM's IMU, 5.85 cm/s, m/s [SRC-02 `SERVICER207.agc` KPIP1].
+const PULSE: f64 = 0.0585;
 const FT: f64 = 0.3048;
 const NM: f64 = 1852.0;
 
@@ -984,8 +984,9 @@ impl Cmc {
             Phase::Burning => {
                 let sensed = self.dv;
                 burn.vg = sub(burn.vg, sensed);
-                burn.accumulated += norm(sensed);
                 let thrust_axis = column(&self.body, 0);
+                // Along the thrust: the pulses' rounding cancels out, where their norms add up.
+                burn.accumulated += dot(sensed, thrust_axis);
                 let along = dot(burn.vg, thrust_axis);
                 // Cut off when what is left is within half a step's ΔV.
                 if along <= norm(sensed) * 0.5 || along < 0.0 {

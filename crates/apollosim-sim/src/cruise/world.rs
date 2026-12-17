@@ -218,7 +218,7 @@ impl World {
                 csm: Csm::sivb(TLI_IGNITION),
             },
             platform,
-            imu: Imu::default(),
+            imu: Imu::cm(),
             sensors: Sensors::default(),
             commands: Commands::default(),
             crew: Crew::default(),

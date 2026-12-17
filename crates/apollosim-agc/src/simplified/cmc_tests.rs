@@ -139,11 +139,11 @@ fn p47_counts_the_dv_in_body_axes() {
     assert_eq!(vn(&cmc), ("16".into(), "83".into(), false));
     assert_eq!(
         r(&cmc, 0),
-        format!("+{:05}", (1.0 / FT * 10.0).round() as i32)
+        format!("+{:05}", (100.0 * PULSE / FT * 10.0).round() as i32)
     );
     assert_eq!(
         r(&cmc, 2),
-        format!("-{:05}", (0.5 / FT * 10.0).round() as i32)
+        format!("-{:05}", (50.0 * PULSE / FT * 10.0).round() as i32)
     );
 }
 
