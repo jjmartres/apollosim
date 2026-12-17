@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Entry and splashdown (APS-105): phase 09 of Apollo 11 can be flown, from GET 194:40:00 on the
+  coast home to splashdown (the transearth injection and coast are not flown). The world gains
+  the US 1976 standard atmosphere (tabulated above 86 km), the CM's trim aerodynamics by Mach from
+  NASA TN D-6725 table I on a 129.35 ft² reference area (SRC-45, SRC-46), the lift rolled about
+  the relative wind by the bank angle, the CM RCS on the SM jets' channels, the Earth's J2 and
+  rotation, and the Earth landing system from NASA TN D-7437 (SRC-44): the drogues at 24,000 ft,
+  the mains at 11,000 ft, 32 ft/s at splashdown. P61–P67 fly it on both computers: the simplified
+  CMC gains Comanche055's entry guidance (initial roll, constant drag, HUNTEST, up-control,
+  Kepler, the final phase on the reference table) and its entry DAP; Comanche055 runs its own on
+  new pad loads (LADPAD, LODPAD, ALFAPAD, EMSALT, the splash target, AZO and the polar axis), the
+  CSM-alone DAP data and an uplink that keeps average-G's cycle. P62's PRO at V50N25 00041
+  separates the SM. With the scripted crew Comanche055 reaches P64 at 195:03:35 (Apollo 11
+  195:03:34), P65, P67, the drogues at 195:12 and splashdown about 195:18:30, 1.6 n.mi. from the
+  target at a peak of 6.4 g. The cockpit shows the Entry PAD, the entry monitor system's g-meter
+  and range to go, the flight's figures, the SM SEP, BLACKOUT, DROGUE, MAIN and SPLASH lights and
+  the ground track; CAPCOM's and the crew's calls are Apollo 11's (SRC-43). `j` jumps to two
+  minutes before separation, then before entry interface. `a` and the RHC's roll keys roll the CM
+  by hand at ATT HOLD. The debrief lists the splashdown, its miss from the target and from Apollo
+  11's, the peak load beside 6.56 g and the drogues' time; the score rewards a splashdown within 2
+  n.mi. and a peak below 10 g.
 - CM navigation, the sextant and P52 (APS-112): in the translunar cruise Columbia's optics can
   be used. `e` turns the cruise window to the scanning telescope (60°) or the sextant (1.8°): the
   37 navigation stars of the flight software's catalogue labelled with their DSKY codes (octal:
