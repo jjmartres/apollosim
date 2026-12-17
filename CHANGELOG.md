@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Comanche055 (APS-114): the rope flown in Columbia, Colossus 2A revision 055, joins the rope
+  crate with its source map (`Rope::comanche055`, `SourceMap::comanche055`), both checked word
+  for word. It runs on the same AGC emulator: it cold starts, selects P00, counts the clock and
+  passes its own self-check. ADR 0003 decides how the command module side is built: the CSM
+  wiring, a simplified CMC, the Earth–Moon system, the coasts, the vehicles and the cockpit.
+  Story order: APS-104, APS-112, APS-105.
+
 - Rendezvous with Columbia (APS-103): phase 08 of Apollo 11 can be flown. It starts in lunar
   orbit at GET 124:51:00, Eagle on its 47.3 by 9.5 n.mi. orbit and Columbia ahead on its 62.4
   by 56.6, phased so that the nominal coelliptic sequence falls on Apollo 11's times. P20 points

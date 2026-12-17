@@ -11,6 +11,10 @@ use crate::{BANK_WORDS, BANKS, Error};
 /// The Luminary099 source map: one line per listing line that assembles to rope words.
 pub const LUMINARY099_MAP: &str = include_str!("../data/Luminary099.map");
 
+/// The Comanche055 source map (APS-114): the listing line behind each word of
+/// [`crate::COMANCHE055`].
+pub const COMANCHE055_MAP: &str = include_str!("../data/Comanche055.map");
+
 /// A line of the listing that assembled to words of the rope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceLine {
@@ -76,6 +80,17 @@ impl SourceMap {
     pub fn luminary099() -> &'static Self {
         static MAP: OnceLock<SourceMap> = OnceLock::new();
         MAP.get_or_init(|| Self::parse(LUMINARY099_MAP).expect("the embedded map is valid"))
+    }
+
+    /// The Comanche055 listing, read once (APS-114).
+    ///
+    /// # Panics
+    ///
+    /// Never: the embedded map is checked by the crate's tests.
+    #[must_use]
+    pub fn comanche055() -> &'static Self {
+        static MAP: OnceLock<SourceMap> = OnceLock::new();
+        MAP.get_or_init(|| Self::parse(COMANCHE055_MAP).expect("the embedded map is valid"))
     }
 
     /// Reads a source map.
@@ -222,6 +237,32 @@ mod tests {
         );
         assert!(map.label("NOSUCHLABEL").is_none());
         assert!(map.line(BANKS, 0).is_none() && map.line(0, BANK_WORDS).is_none());
+    }
+
+    #[test]
+    fn every_word_of_the_comanche055_map_is_the_ropes() {
+        let (map, rope) = (SourceMap::comanche055(), Rope::comanche055());
+        let mut listed = 0;
+        for line in map.lines() {
+            for (i, &word) in line.words.iter().enumerate() {
+                assert_eq!(map.line(line.bank, line.offset + i), Some(line));
+                assert_eq!(rope.word(line.bank, line.offset + i), word, "{}", line.text);
+                listed += 1;
+            }
+        }
+        // Every used word but the banks' check sums.
+        assert_eq!(listed, 36_504);
+        assert_eq!(map.lines().len(), 35_642);
+        let p40 = map.label("P40CSM").unwrap();
+        assert_eq!(
+            (map.file(p40), p40.address(), p40.line),
+            ("P40-P47", "24,2073".into(), 55)
+        );
+        assert_eq!(map.file(map.label("P61").unwrap()), "P61-P67");
+        assert_eq!(map.label("GOTOPOOH").unwrap().address(), "4106");
+        // The two programs keep their own maps.
+        assert!(SourceMap::luminary099().label("P40CSM").is_none());
+        assert!(map.label("P63LM").is_none());
     }
 
     #[test]

@@ -62,6 +62,24 @@ fn known_words_of_luminary099() {
 }
 
 #[test]
+fn comanche055_is_the_upstream_file_and_every_bank_sums_to_its_number() {
+    assert_eq!(
+        hex(COMANCHE055.as_bytes()),
+        "5a910b1d69cf9ef3b0f1ecc241271e0dd15f27e305d533028061ed2b71ffafcf"
+    );
+    let rope = Rope::comanche055();
+    for bank in 0..BANKS {
+        let sum = bank_sum(rope.bank(bank));
+        let number = u16::try_from(bank).unwrap();
+        assert!(sum == number || sum == !number & 0o77777, "bank {bank:o}");
+    }
+    assert_eq!(hex(&rope.image()), COMANCHE055_IMAGE_SHA256);
+    // Fixed address 4000, the restart entry, is INHINT in both programs.
+    assert_eq!(rope.word(2, 0), 0o00004);
+    assert_ne!(rope, Rope::luminary099());
+}
+
+#[test]
 fn ones_complement_sums() {
     assert_eq!(bank_sum(&[1, 2]), 3);
     // −0 adds as +0, and 5 + (−5) is +0.

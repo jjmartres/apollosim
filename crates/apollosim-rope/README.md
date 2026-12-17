@@ -9,6 +9,10 @@ The **core rope**: the AGC fixed memory used by the emulator, 36 banks of 1,024 
 from the Virtual AGC assembly listing, its words checked against the rope): file, line, label and
 source text, for the emulator's debugger (APS-88).
 
+`Rope::comanche055()` and `SourceMap::comanche055()` do the same for Colossus 2A (Comanche 055),
+the command module's program on Apollo 11 (`data/Comanche055.binsource`, public domain, and
+`data/Comanche055.map`; APS-114, [ADR 0003](../../docs/adr/0003-command-module.md)).
+
 | | |
 | --- | --- |
 | Layer | bottom |
