@@ -116,7 +116,7 @@ pub fn stars(get: f64) -> [Vec3; 37] {
 
 /// LSPOS: the unit vectors toward the Moon and the Sun from the Earth, basic reference system, at
 /// `days` from midnight 1 July 1969. Angles in revolutions, as the computer keeps them.
-fn lspos(days: f64) -> (Vec3, Vec3) {
+pub(crate) fn lspos(days: f64) -> (Vec3, Vec3) {
     let s = |rev: f64| sin(TAU * rev);
     let c = |rev: f64| cos(TAU * rev);
     // AMOD, AARG, 1/27; BMOD, BARG, 1/32; CMOD, CARG, 1/365.

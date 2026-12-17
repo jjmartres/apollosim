@@ -550,6 +550,7 @@ impl Spacecraft {
                 lateral: lateral as i16,
             }),
             rendezvous_radar: self.radar_drive(ch12),
+            tvc: [0.0; 2],
         }
     }
 }

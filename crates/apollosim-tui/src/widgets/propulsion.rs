@@ -251,7 +251,10 @@ fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -
                         | Callout::CopyInsertion
                         | Callout::WarmFeeling
                         | Callout::SolutionsLookGood
-                        | Callout::StandingBy => Tone::Good,
+                        | Callout::StandingBy
+                        | Callout::GoForTli
+                        | Callout::TliCutoff
+                        | Callout::CopiedResiduals => Tone::Good,
                         Callout::Fuel(_)
                         | Callout::LowLevel
                         | Callout::WorkaroundBeforeTig
@@ -270,7 +273,14 @@ fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -
                         | Callout::OneMinuteToTig
                         | Callout::AftOmni
                         | Callout::MileAndAHalf(_)
-                        | Callout::PointSevenMile(_) => Tone::Info,
+                        | Callout::PointSevenMile(_)
+                        | Callout::MinuteToIgnition
+                        | Callout::ConfirmIgnition
+                        | Callout::TliOneMinute
+                        | Callout::TliThrustGood
+                        | Callout::TliThreeAndAHalf
+                        | Callout::TliGoAtFive
+                        | Callout::ManeuverPad { .. } => Tone::Info,
                     };
                     (format!("{}: {}", callout.speaker(), callout.text()), tone)
                 }

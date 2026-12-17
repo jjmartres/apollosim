@@ -97,14 +97,20 @@ pub struct Conic {
 /// Kepler's problem: the state `dt` seconds after `state` on its two-body orbit about the Moon
 /// (universal variables, Newton's method).
 pub fn kepler(state: Conic, dt: f64) -> Conic {
+    kepler_about(state, dt, MU_MOON)
+}
+
+/// Kepler's problem about a body of gravitational parameter `mu` (m³/s²): the Earth for the
+/// command module's cruise (APS-104).
+pub fn kepler_about(state: Conic, dt: f64, mu: f64) -> Conic {
     if dt == 0.0 {
         return state;
     }
-    let mu_root = MU_MOON.sqrt();
+    let mu_root = mu.sqrt();
     let (r0, v0) = (state.position, state.velocity);
     let r0n = norm(r0);
     let vr0 = dot(r0, v0) / r0n;
-    let alpha = 2.0 / r0n - dot(v0, v0) / MU_MOON;
+    let alpha = 2.0 / r0n - dot(v0, v0) / mu;
     let mut chi = mu_root * alpha.abs() * dt;
     for _ in 0..50 {
         let z = alpha * chi * chi;
@@ -193,13 +199,19 @@ pub fn lambert(r1: Vector, r2: Vector, dt: f64, normal: Vector) -> Option<(Vecto
 
 /// The orbit's apocentre and pericentre radii, m (apocentre infinite on an escape).
 pub fn apsides(state: Conic) -> (f64, f64) {
+    apsides_about(state, MU_MOON)
+}
+
+/// The apocentre and pericentre radii about a body of gravitational parameter `mu`, m.
+pub fn apsides_about(state: Conic, mu: f64) -> (f64, f64) {
     let r = norm(state.position);
-    let a = 1.0 / (2.0 / r - dot(state.velocity, state.velocity) / MU_MOON);
+    let a = 1.0 / (2.0 / r - dot(state.velocity, state.velocity) / mu);
     let h = norm(cross(state.position, state.velocity));
-    let e = (1.0 - h * h / (MU_MOON * a)).max(0.0).sqrt();
     if a <= 0.0 {
-        return (f64::INFINITY, h * h / MU_MOON / (1.0 + e));
+        let e = (1.0 - h * h / (mu * a)).max(0.0).sqrt();
+        return (f64::INFINITY, h * h / mu / (1.0 + e));
     }
+    let e = (1.0 - h * h / (mu * a)).max(0.0).sqrt();
     (a * (1.0 + e), a * (1.0 - e))
 }
 

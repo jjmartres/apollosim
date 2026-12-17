@@ -28,9 +28,13 @@
 pub mod aps;
 pub mod attitude;
 pub mod capcom;
+pub mod cruise;
+pub mod csm;
 pub mod debrief;
 pub mod dps;
 pub mod dynamics;
+pub mod earth;
+pub mod ephemeris;
 pub mod events;
 pub mod imu;
 pub mod insertion;

@@ -126,6 +126,34 @@ pub enum Callout {
     PointSevenMile(u16),
     /// Apollo 11's rendezvous: station-keeping seen on the ground.
     StandingBy,
+    /// Apollo 11's cruise (APS-104): Go for TLI, 002:26:38 [SRC-41]; said at the phase's start.
+    GoForTli,
+    /// The cruise: less than a minute to the S-IVB's ignition, 002:43:18.
+    MinuteToIgnition,
+    /// The cruise: the S-IVB's ignition confirmed, 002:44:27.
+    ConfirmIgnition,
+    /// The cruise: a minute into TLI, 002:45:14.
+    TliOneMinute,
+    /// The cruise: thrust good, 002:46:26.
+    TliThrustGood,
+    /// The cruise: three and a half minutes into TLI, 002:47:54.
+    TliThreeAndAHalf,
+    /// The cruise: Go at five minutes, 002:49:18.
+    TliGoAtFive,
+    /// The cruise: the cutoff and N62 copied, 002:50:35.
+    TliCutoff,
+    /// The cruise: a maneuver PAD read up (adapted: the ΔV in local vertical axes and its
+    /// total, tenths of ft/s, are the flight's); `evasive` for the evasive burn, else MCC-2.
+    ManeuverPad {
+        /// The evasive burn's PAD, else MCC-2's.
+        evasive: bool,
+        /// ΔV X, Y, Z (local vertical), tenths of ft/s.
+        dv: [i32; 3],
+        /// ΔVT, tenths of ft/s.
+        dvt: i32,
+    },
+    /// The cruise: the residuals copied after an SPS burn, 026:46:50.
+    CopiedResiduals,
 }
 
 impl Callout {
@@ -160,6 +188,58 @@ impl Callout {
                 format!("I have 0.7 mile and I got you at {speed} feet per second.")
             }
             Self::StandingBy => "Eagle and Columbia, Houston. Standing by.".to_owned(),
+            Self::GoForTli => "Apollo 11, this is Houston. You are Go for TLI. Over.".to_owned(),
+            Self::MinuteToIgnition => "Apollo 11, this is Houston. Slightly less than one \
+                                       minute to ignition, and everything is Go."
+                .to_owned(),
+            Self::ConfirmIgnition => "We confirm ignition, and the thrust is Go.".to_owned(),
+            Self::TliOneMinute => "Apollo 11, this is Houston at 1 minute. Trajectory and \
+                                   guidance look good, and the stage is good. Over."
+                .to_owned(),
+            Self::TliThrustGood => {
+                "Apollo 11, this is Houston. Thrust is good. Everything's still looking good."
+                    .to_owned()
+            }
+            Self::TliThreeAndAHalf => {
+                "Apollo 11, this is Houston. Around 3½ minutes, you're still looking good."
+                    .to_owned()
+            }
+            Self::TliGoAtFive => "Apollo 11, this is Houston. You are Go at 5 minutes.".to_owned(),
+            Self::TliCutoff => "Apollo 11, this is Houston. We show cut-off and we copy the \
+                                numbers in Noun 62."
+                .to_owned(),
+            Self::ManeuverPad { evasive, dv, dvt } => {
+                let v = |t: i32| {
+                    let sign = if t < 0 { "minus" } else { "plus" };
+                    let a = t.unsigned_abs();
+                    format!("{sign} {:04}.{}", a / 10, a % 10)
+                };
+                let dvt = dvt.unsigned_abs();
+                if *evasive {
+                    format!(
+                        "Apollo 11, this is Houston. Evasive Maneuver: SPS G&N; 63481, plus \
+                         0.95, minus 0.20; GETI 004:40:01.00; {}, {}, {}; roll is your option; \
+                         pitch, 213, 357; Noun 44 is NA; Delta-VT is {:04}.{}. No ullage.",
+                        v(dv[0]),
+                        v(dv[1]),
+                        v(dv[2]),
+                        dvt / 10,
+                        dvt % 10
+                    )
+                } else {
+                    format!(
+                        "Apollo 11, this is Houston. Midcourse Correction number 2. SPS/G&N; \
+                         63059; plus 0.97, minus 0.20; GET ignition 026:44:57.92; {}, {}, {}; \
+                         roll, 277, 355, 015; Delta-VT {:04}.{}. No ullage.",
+                        v(dv[0]),
+                        v(dv[1]),
+                        v(dv[2]),
+                        dvt / 10,
+                        dvt % 10
+                    )
+                }
+            }
+            Self::CopiedResiduals => "And we've copied your residuals, 11.".to_owned(),
             Self::AscentGo(1) => "Eagle, Houston. One minute and you're looking good.".to_owned(),
             Self::AscentGo(2) => {
                 "You're looking good at 2. PGNS, AGS, and MSFN all agree.".to_owned()

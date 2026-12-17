@@ -11,6 +11,7 @@
 //!
 //! The rope itself comes from `apollosim-rope` (ADR 0002); the CPU takes it as banks of words.
 
+pub mod comanche;
 pub mod computer;
 pub mod cpu;
 pub mod debug;

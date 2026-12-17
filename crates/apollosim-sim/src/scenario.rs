@@ -152,6 +152,7 @@ impl Options {
         match (self.phase, self.mission.ascent(), self.mission.rendezvous()) {
             (FlightPhase::Ascent, Some(ascent), _) => ascent.start,
             (FlightPhase::Rendezvous, _, Some(rendezvous)) => rendezvous.start,
+            (FlightPhase::Translunar, _, _) => crate::cruise::world::START,
             _ => self.mission.descent().start(),
         }
     }
@@ -160,7 +161,7 @@ impl Options {
     pub fn ascent(&self) -> Option<&'static Ascent> {
         match self.phase {
             FlightPhase::Ascent => self.mission.ascent(),
-            FlightPhase::Descent | FlightPhase::Rendezvous => None,
+            FlightPhase::Descent | FlightPhase::Rendezvous | FlightPhase::Translunar => None,
         }
     }
 
@@ -168,7 +169,7 @@ impl Options {
     pub fn rendezvous(&self) -> Option<&'static Rendezvous> {
         match self.phase {
             FlightPhase::Rendezvous => self.mission.rendezvous(),
-            FlightPhase::Descent | FlightPhase::Ascent => None,
+            FlightPhase::Descent | FlightPhase::Ascent | FlightPhase::Translunar => None,
         }
     }
 }
@@ -183,6 +184,9 @@ pub enum FlightPhase {
     Ascent,
     /// Phase 08: the rendezvous with the command module (APS-103).
     Rendezvous,
+    /// Phase 02: translunar injection and the midcourse corrections, in the command module
+    /// (APS-104), flown by [`crate::cruise::Cruise`].
+    Translunar,
 }
 
 impl Default for Options {
@@ -363,6 +367,8 @@ pub enum Act {
     Key(Input),
     /// The crew's controls as set for the step.
     Crew(Crew),
+    /// A jump to the next event of the cruise, before the step (APS-104).
+    Jump,
 }
 
 /// A flight's inputs: enough to fly it again exactly (APS-73).
@@ -407,6 +413,7 @@ impl Recording {
             FlightPhase::Descent => None,
             FlightPhase::Ascent => Some("ascent"),
             FlightPhase::Rendezvous => Some("rendezvous"),
+            FlightPhase::Translunar => Some("translunar"),
         };
         if let Some(phase) = phase {
             text = text.replacen(" site_update=", &format!(" phase={phase} site_update="), 1);
@@ -416,6 +423,7 @@ impl Recording {
                 Act::Key(Input::Keycode(code)) => format!("key {at} keycode {code}"),
                 Act::Key(Input::Pro) => format!("key {at} pro"),
                 Act::Crew(c) => format!("crew {at} {}", crew_text(c)),
+                Act::Jump => format!("jump {at}"),
             };
             text.push_str(&line);
             text.push('\n');
@@ -488,6 +496,7 @@ impl Recording {
             None | Some((_, "descent")) => FlightPhase::Descent,
             Some((_, "ascent")) if mission.ascent().is_some() => FlightPhase::Ascent,
             Some((_, "rendezvous")) if mission.rendezvous().is_some() => FlightPhase::Rendezvous,
+            Some((_, "translunar")) if mission == Mission::Apollo11 => FlightPhase::Translunar,
             Some((_, v)) => return Err(format!("line {n}: phase={v}")),
         };
         let options = Options {
@@ -521,6 +530,7 @@ impl Recording {
                     None => return Err(format!("line {n}: key {rest}")),
                 },
                 (Some("crew"), rest) => Act::Crew(crew_from(rest, n)?),
+                (Some("jump"), "") if phase == FlightPhase::Translunar => Act::Jump,
                 _ => return Err(format!("line {n}: {line}")),
             };
             acts.push((at, act));
@@ -1201,6 +1211,7 @@ impl Flight {
                 match act {
                     Act::Key(input) => keys.push(input),
                     Act::Crew(c) => *crew = c,
+                    Act::Jump => {}
                 }
                 *next += 1;
             }
