@@ -14,6 +14,8 @@
 //! - **Frames**: the computer's reference frame is the simulation's, and so is the stable member
 //!   (the REFSMMAT is the identity): the simulation frame has the landing site on +X and
 //!   downrange on +Z, as the landing REFSMMAT does [SRC-01 `THE_LUNAR_LANDING.agc`].
+//!   For the rendezvous the reference frame is turned a quarter about X (the orbit's normal on
+//!   −Z), the stable member staying on the simulation frame: see `ORBIT_REFSMMAT`.
 //!
 //! The simulated Moon does not rotate (APS-41) while Luminary's does. When P63 has run GUIDINIT,
 //! the landing site LAND is put back on +X at the radius the computer found (the site's own,
@@ -269,6 +271,34 @@ pub struct Surface {
     pub mass: f64,
 }
 
+/// Eagle and Columbia in lunar orbit before the rendezvous (APS-103), in the simulation frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Orbit {
+    /// The LM's position, metres.
+    pub position: [f64; 3],
+    /// The LM's velocity, m/s.
+    pub velocity: [f64; 3],
+    /// The command module's position, metres.
+    pub csm_position: [f64; 3],
+    /// The command module's velocity, m/s.
+    pub csm_velocity: [f64; 3],
+    /// Ground elapsed time of both states and of the start, seconds.
+    pub get: f64,
+    /// The ascent stage's mass, kg.
+    pub mass: f64,
+}
+
+/// The rendezvous REFSMMAT: the stable member stays on the simulation frame, while the basic
+/// reference frame is turned a quarter about X so that the orbit's normal (the simulation's −Y)
+/// is its −Z. Luminary's Lambert routine (INITVEL, P34 and P35) takes the direction of motion
+/// from the frame: lunar orbits about −Z, as Apollo's retrograde equatorial ones were.
+const ORBIT_REFSMMAT: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]];
+
+/// ATIGINC for the rendezvous: a midcourse correction 15 minutes after P35 starts, cs at 2^28.
+const RENDEZVOUS_ATIGINC: [u16; 2] = [0o00005, 0o17620];
+/// ATIGINC's address.
+const ATIGINC: u16 = 0o3400;
+
 /// Where the LM is and what it weighs, in the simulation frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Descent {
@@ -309,6 +339,41 @@ impl Luminary {
     pub fn apollo11_ascent(surface: &Surface) -> Self {
         let mut luminary = Self::started();
         luminary.load_ascent(surface);
+        luminary
+    }
+
+    /// Luminary099 started and loaded for the rendezvous from `orbit` (APS-103): both state
+    /// vectors uplinked, the ascent stage alone (APSFLAG), the LM off the surface (SURFFLAG
+    /// clear), ATIGINC at 15 minutes.
+    #[must_use]
+    pub fn apollo11_rendezvous(orbit: &Orbit) -> Self {
+        let mut luminary = Self::started();
+        luminary.pad_load();
+        luminary.write(FLGWRD10, luminary.read(FLGWRD10) | APSFLAG);
+        // The orbital reference frame: the orbit's normal (the simulation's −Y) on −Z.
+        let to_reference = |v: [f64; 3]| [v[0], -v[2], v[1]];
+        for (row, axis) in (0u16..).zip(ORBIT_REFSMMAT) {
+            for (column, value) in (0u16..).zip(axis) {
+                luminary.write_dp(REFSMMAT + 6 * row + 2 * column, value / 2.0);
+            }
+        }
+        luminary.write_state(
+            RRECTLEM,
+            to_reference(orbit.position),
+            to_reference(orbit.velocity),
+            orbit.get,
+        );
+        luminary.write_state(
+            RRECTCSM,
+            to_reference(orbit.csm_position),
+            to_reference(orbit.csm_velocity),
+            orbit.get,
+        );
+        luminary.write_mass(orbit.mass);
+        for (i, word) in (0u16..).zip(RENDEZVOUS_ATIGINC) {
+            luminary.write(ATIGINC + i, word);
+        }
+        luminary.write_clock(orbit.get);
         luminary
     }
 

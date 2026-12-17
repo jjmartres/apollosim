@@ -38,7 +38,14 @@ AGC emulator (`emulator`, APS-80, in progress):
   `Luminary::apollo11_ascent(&Surface)` (APS-102): the same start for the ascent, the LM at rest
   on the site (its state vector's epoch TIG − 29.9 s, when the ignition sequence starts
   average-G), the CSM overhead, APSFLAG set, the ascent stage's mass and TIG loaded; WM is held
-  at zero while P12 runs.
+  at zero while P12 runs. `Luminary::apollo11_rendezvous(&Orbit)` (APS-103): both state vectors
+  in lunar orbit, APSFLAG, the mass, the clock and ATIGINC (15 min); the reference frame is the
+  simulation's turned a quarter about X, the orbit's normal on −Z as Luminary's Lambert routine
+  expects of a lunar orbit, the REFSMMAT keeping the stable member on the simulation frame.
+- The rendezvous radar and the THC (APS-103) as hardware: the antenna's shaft and trunnion on the
+  CDUS/CDUT counters, the drive through the error counters (channels 12 and 14), lock-on on
+  channel 12 bit 14, RR DATA GOOD, range scale and power on channel 33, the range and range rate
+  answered on RNRAD through RADARUPT; the THC on channel 31 bits 7–12.
 - `debug::Location` and `Computer` breakpoints, `halt`, `resume` and `single_step` (APS-88): a
   halted computer runs nothing and its mission time waits; single steps run ahead of it.
 - DOWNRUPT comes every 20 ms (the telemetry's pace), and keys pressed together reach the program
@@ -193,6 +200,17 @@ Simplified Lunar Guidance Computer (`simplified`):
   velocity, from ignition. Simplifications: the target plane is the stable member's X–Z plane
   (the landing REFSMMAT's), not the CSM's orbit plane; the guidance keeps Luminary's intent, not
   its equations.
+- P20, P32–P35 and P41, the rendezvous (`rendezvous`; Luminary099 `P20-P25.agc`,
+  `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`; APS-103): P20 points the LM's +Z
+  at the command module (R61, V50N18 when more than 15° off, V06N18 while turning), designates
+  and locks the radar on, then tracks it, counting the marks (V16N54 range, range rate, θ); P32
+  iterates CSI on the PAD's TIG (N11) and TPI time (N37) with N55's apsis count and elevation
+  angle (N75, N81, N82, N45); P33 computes CDH at the apsis for a constant differential height;
+  P34 finds TPI's time on the 26.6° elevation angle and solves Lambert for the 130° transfer
+  (N58, N59, N81); P35 corrects the intercept 15 minutes on; P41 shows the velocity to gain in
+  body axes (V16N85: blank at TIG − 35 s, flashing at TIG, PRO ends). Conics (`conic`):
+  universal-variable Kepler, short-way Lambert, apsides and elevation angle. The DAP gains
+  translation jets (4 for ±X, 2 for ±Y and ±Z) with the attitude held.
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);

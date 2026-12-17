@@ -52,6 +52,8 @@ pub enum Control {
     PointerScale,
     /// The PRPLNT QTY MON switch: DES 1, DES 2, OFF.
     Monitor,
+    /// One THC press (APS-103): the body axis (0 X, 1 Y, 2 Z) and the direction, −1 or +1.
+    Thc(u8, i8),
     /// The ABORT push button.
     Abort,
     /// The ABORT STAGE push button.
@@ -138,7 +140,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Mission",
         "+ or =",
-        "Time warp up: x1, x2, x5, x10 (when the window has the focus)",
+        "Time warp up: x1, x2, x5, x10, x50, x100 (when the window has the focus)",
         Some(("+/-", "warp", 4, Window)),
         Window,
         // `=` is `+` without Shift on most layouts.
@@ -353,6 +355,60 @@ pub const BINDINGS: &[Binding] = &[
         Any,
         &[Char('.')],
         Action::Crew(Control::Rhc(0, 0, 1)),
+    ),
+    bind(
+        "Crew",
+        "U or O",
+        "THC translation up or down (±X), half a second a press (rendezvous)",
+        None,
+        Any,
+        &[Char('U')],
+        Action::Crew(Control::Thc(0, 1)),
+    ),
+    bind(
+        "Crew",
+        "O",
+        "",
+        None,
+        Any,
+        &[Char('O')],
+        Action::Crew(Control::Thc(0, -1)),
+    ),
+    bind(
+        "Crew",
+        "L or J",
+        "THC translation right or left (±Y), half a second a press (rendezvous)",
+        None,
+        Any,
+        &[Char('L')],
+        Action::Crew(Control::Thc(1, 1)),
+    ),
+    bind(
+        "Crew",
+        "J",
+        "",
+        None,
+        Any,
+        &[Char('J')],
+        Action::Crew(Control::Thc(1, -1)),
+    ),
+    bind(
+        "Crew",
+        "I or K",
+        "THC translation forward or aft (±Z), half a second a press (rendezvous)",
+        None,
+        Any,
+        &[Char('I')],
+        Action::Crew(Control::Thc(2, 1)),
+    ),
+    bind(
+        "Crew",
+        "K",
+        "",
+        None,
+        Any,
+        &[Char('K')],
+        Action::Crew(Control::Thc(2, -1)),
     ),
     bind(
         "Crew",
@@ -755,6 +811,12 @@ mod tests {
             (Char('m'), Control::ModeSelect),
             (Char('x'), Control::PointerScale),
             (Char('o'), Control::Monitor),
+            (Char('U'), Control::Thc(0, 1)),
+            (Char('O'), Control::Thc(0, -1)),
+            (Char('L'), Control::Thc(1, 1)),
+            (Char('J'), Control::Thc(1, -1)),
+            (Char('I'), Control::Thc(2, 1)),
+            (Char('K'), Control::Thc(2, -1)),
             (Char('A'), Control::Abort),
             (Char('S'), Control::AbortStage),
         ] {

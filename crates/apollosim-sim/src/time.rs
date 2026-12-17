@@ -70,6 +70,10 @@ pub enum Warp {
     X5,
     /// Ten times real time.
     X10,
+    /// Fifty times real time, for the rendezvous' long coasts (APS-103).
+    X50,
+    /// A hundred times real time.
+    X100,
 }
 
 impl Warp {
@@ -80,15 +84,19 @@ impl Warp {
             Warp::X2 => 2,
             Warp::X5 => 5,
             Warp::X10 => 10,
+            Warp::X50 => 50,
+            Warp::X100 => 100,
         }
     }
 
-    /// The next faster rate, staying at ×10.
+    /// The next faster rate, staying at ×100.
     pub fn faster(self) -> Warp {
         match self {
             Warp::X1 => Warp::X2,
             Warp::X2 => Warp::X5,
-            Warp::X5 | Warp::X10 => Warp::X10,
+            Warp::X5 => Warp::X10,
+            Warp::X10 => Warp::X50,
+            Warp::X50 | Warp::X100 => Warp::X100,
         }
     }
 
@@ -98,11 +106,13 @@ impl Warp {
             Warp::X1 | Warp::X2 => Warp::X1,
             Warp::X5 => Warp::X2,
             Warp::X10 => Warp::X5,
+            Warp::X50 => Warp::X10,
+            Warp::X100 => Warp::X50,
         }
     }
 }
 
-/// Shows the factor as `×1` … `×10`.
+/// Shows the factor as `×1` … `×100`.
 impl fmt::Display for Warp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "×{}", self.factor())
@@ -208,11 +218,18 @@ mod tests {
 
     #[test]
     fn warp_factors_and_display() {
-        let all = [Warp::X1, Warp::X2, Warp::X5, Warp::X10];
+        let all = [
+            Warp::X1,
+            Warp::X2,
+            Warp::X5,
+            Warp::X10,
+            Warp::X50,
+            Warp::X100,
+        ];
         let factors: Vec<u32> = all.iter().map(|w| w.factor()).collect();
-        assert_eq!(factors, [1, 2, 5, 10]);
+        assert_eq!(factors, [1, 2, 5, 10, 50, 100]);
         let shown: Vec<String> = all.iter().map(Warp::to_string).collect();
-        assert_eq!(shown, ["×1", "×2", "×5", "×10"]);
+        assert_eq!(shown, ["×1", "×2", "×5", "×10", "×50", "×100"]);
         assert_eq!(Warp::default(), Warp::X1);
     }
 
@@ -221,7 +238,11 @@ mod tests {
         assert_eq!(Warp::X1.faster(), Warp::X2);
         assert_eq!(Warp::X2.faster(), Warp::X5);
         assert_eq!(Warp::X5.faster(), Warp::X10);
-        assert_eq!(Warp::X10.faster(), Warp::X10);
+        assert_eq!(Warp::X10.faster(), Warp::X50);
+        assert_eq!(Warp::X50.faster(), Warp::X100);
+        assert_eq!(Warp::X100.faster(), Warp::X100);
+        assert_eq!(Warp::X100.slower(), Warp::X50);
+        assert_eq!(Warp::X50.slower(), Warp::X10);
         assert_eq!(Warp::X10.slower(), Warp::X5);
         assert_eq!(Warp::X5.slower(), Warp::X2);
         assert_eq!(Warp::X2.slower(), Warp::X1);

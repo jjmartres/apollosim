@@ -15,6 +15,7 @@
 //! can be re-lived.
 
 mod burnbaby;
+pub mod conic;
 mod dap;
 mod executive;
 mod landing;
@@ -23,12 +24,13 @@ mod nouns;
 mod p12;
 mod pinball;
 mod r10;
+pub mod rendezvous;
 
 pub use burnbaby::{Burn, Stage, ULLAGE_JETS};
 pub use dap::{
     DAP_CYCLE, Dap, GIMBAL_RATE, JETS_MINUS_P, JETS_MINUS_U, JETS_MINUS_V, JETS_PLUS_P,
     JETS_PLUS_U, JETS_PLUS_V, MANEUVER_RATES, NARROW_DEADBAND, POWERED_DEADBAND, TORKJET1,
-    WIDE_DEADBAND, one_jet_accelerations, pivot_to_cg, uv_times,
+    WIDE_DEADBAND, one_jet_accelerations, pivot_to_cg, translation_jets, uv_times,
 };
 pub use executive::{CORE_SETS, CycleSteal, Executive, VAC_AREAS, WAITLIST, Workload};
 pub use landing::{
@@ -124,6 +126,8 @@ pub struct Lgc {
     pub ascent_targets: AscentTargets,
     /// R10, the landing analog displays (altitude meter).
     pub landing_displays: LandingDisplays,
+    /// The rendezvous programs P20, P32–P35 and P41 (APS-103).
+    pub rendezvous: rendezvous::Rendezvous,
     /// An ENGINE OFF to send at the next step (a burn called off).
     engine_off: bool,
     display: Display,
@@ -158,6 +162,7 @@ impl Lgc {
             tig: Duration::ZERO,
             ascent_targets: AscentTargets::default(),
             landing_displays: LandingDisplays::default(),
+            rendezvous: rendezvous::Rendezvous::default(),
             engine_off: false,
             display,
             pinball: pinball::Pinball::default(),
@@ -273,6 +278,7 @@ impl Agc for Lgc {
         );
         let mut burn = self.burn_step(cycled, sensors);
         let ascent = self.ascent_step(cycled, sensors);
+        self.rendezvous_step(cycled, sensors);
         if ascent != Engine::NoCommand {
             burn.engine = ascent;
         }
@@ -316,6 +322,7 @@ impl Agc for Lgc {
             needles: self.dap.needles(),
             altitude_meter: displays.altitude_meter,
             cross_pointer: displays.cross_pointer,
+            rendezvous_radar: self.rendezvous.drive,
         }
     }
 
@@ -377,9 +384,18 @@ mod tests {
             ]
         );
         let nouns: Vec<u8> = r.nouns.iter().map(|n| n.number).collect();
-        assert_eq!(nouns, [1, 7, 9, 33, 36, 43, 60, 61, 62, 63, 64, 68, 74, 76]);
+        assert_eq!(
+            nouns,
+            [
+                1, 7, 9, 11, 13, 18, 33, 36, 37, 43, 45, 54, 55, 58, 59, 60, 61, 62, 63, 64, 68,
+                72, 74, 75, 76, 81, 82, 85
+            ]
+        );
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
-        assert_eq!(programs, [0, 12, 63, 64, 65, 66, 68]);
+        assert_eq!(
+            programs,
+            [0, 12, 20, 32, 33, 34, 35, 41, 63, 64, 65, 66, 68]
+        );
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
         assert!(r.programs.iter().all(|p| !p.name.is_empty()));
         for n in r.nouns {

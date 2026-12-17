@@ -46,6 +46,12 @@ It holds:
   descent stage), firing the computer's jet command for the whole step; systems A and B drain their
   own propellant from the Apollo 11 load and expose their quantities for the gauges
   (`rcs::quantity`, percent of each system's load).
+- **Rendezvous** (`rendezvous`, `rr`, APS-103): Columbia integrated beside the LM on its own
+  orbit (`Simulation::with_target`), the rendezvous radar (slew from the drive, 2° lock-on cone,
+  400 n.mi., Moon occultation, mode-1 limits, range and range rate), the THC's translation jets,
+  the initial orbits (`initial`), the relative state (`relative`, `apsides`), the burns as flown
+  (`Burns`: named CSI, CDH, TPI, MCC1, MCC2 when flown in P41, the rest the braking) and the end
+  (`judge`: `Outcome::StationKeeping` or `MissedRendezvous`).
 - **Event log** (`events`): one `Observation` per step (the program on the DSKY's PROG display, its
   14 lights, the descent engine, the DES QTY light, lunar contact); `EventLog` records each change
   once with its mission elapsed time and keeps the last 256 events; `record` adds the CAPCOM
@@ -53,7 +59,8 @@ It holds:
 - **CAPCOM** (`capcom`): Mission Control's call-outs triggered by the vehicle's state (alarms,
   throttle down, burn time, P64, DES QTY, shutdown after contact) with the delays of the Apollo 11
   transcript, or Apollo 12's or Apollo 14's (`Capcom::new(mission)`), each said once; Apollo 14's
-  adds two read-ups of the workaround, an adaptation.
+  adds two read-ups of the workaround, an adaptation. The rendezvous (`Capcom::rendezvous`)
+  follows the burns and the range: Evans' calls and Collins' from Columbia (`Callout::speaker`).
 - **Missions** (`mission`): the catalogue (`Mission::Apollo11`, `Mission::Apollo12`, APS-106,
   `Mission::Apollo14`, APS-113), each with its phases and its `Descent`: PDI time and state, PDI
   point, target, masses, landing time, the ground's landing site update, the debrief profile and
@@ -68,7 +75,10 @@ It holds:
   flight ending as an abort when the computer shows P70 or P71),
   with the simplified computer in P63, the event log and CAPCOM (with `FlightPhase::Ascent`,
   APS-102: Apollo 11 at Tranquility Base at GET 124:18:00 in P12, ABORT STAGE staging, the
-  flight ending at the insertion as `Outcome::Orbit` or `NoOrbit`); `Flight::step` advances them
+  flight ending at the insertion as `Outcome::Orbit` or `NoOrbit`; with
+  `FlightPhase::Rendezvous`, APS-103: Apollo 11 in lunar orbit at GET 124:51:00 with Columbia,
+  `Flight::thc` holding the THC half a second a press, the flight ending at station-keeping or a
+  missed rendezvous); `Flight::step` advances them
   together; `rod` and `rhc` take the crew's clicks for one step. Options: the mission and its site
   update, the Apollo 11 alarms,
   the boulder fields, the fuel margin (`FuelMargin`), the computer (`ComputerChoice`: the

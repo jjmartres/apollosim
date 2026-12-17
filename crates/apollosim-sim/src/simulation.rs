@@ -28,6 +28,7 @@ use crate::{
     radar::LandingRadar,
     rcs::Rcs,
     rng::Rng,
+    rr::RendezvousRadar,
     state::State,
     terrain::Terrain,
     time::{STEP, SimClock},
@@ -58,6 +59,8 @@ pub struct Simulation<M: Model = Coast> {
     abort_fault: bool,
     on_surface: bool,
     staged: bool,
+    target: Option<State>,
+    rendezvous_radar: RendezvousRadar,
 }
 
 impl Default for Simulation<Coast> {
@@ -85,7 +88,26 @@ impl<M: Model> Simulation<M> {
             abort_fault: false,
             on_surface: false,
             staged: false,
+            target: None,
+            rendezvous_radar: RendezvousRadar::default(),
         }
+    }
+
+    /// The simulation with a rendezvous target, the command module, coasting from `state` under
+    /// the Moon's gravity (APS-103). The rendezvous radar looks for it.
+    pub fn with_target(mut self, state: State) -> Self {
+        self.target = Some(state);
+        self
+    }
+
+    /// The rendezvous target's state, if there is one.
+    pub fn target(&self) -> Option<&State> {
+        self.target.as_ref()
+    }
+
+    /// The rendezvous radar.
+    pub fn rendezvous_radar(&self) -> &RendezvousRadar {
+        &self.rendezvous_radar
     }
 
     /// Advances everything by one [`STEP`]: the model and the radar antenna take the computer's
@@ -97,6 +119,15 @@ impl<M: Model> Simulation<M> {
     pub fn step<A: Agc + ?Sized>(&mut self, agc: &mut A) {
         self.model.advance(STEP, &self.state, &self.commands);
         self.radar.advance(STEP, self.commands.radar_position2);
+        if let Some(target) = self.target {
+            self.rendezvous_radar.advance(
+                STEP,
+                &self.commands.rendezvous_radar,
+                &self.state,
+                target.position,
+            );
+            self.target = Some(rk4(&Gravity::new(Coast), self.met.elapsed(), &target, STEP));
+        }
         let before = self.state;
         if !self.touchdown.landed() {
             self.state = rk4(&self.model, self.met.elapsed(), &before, STEP);
@@ -125,6 +156,11 @@ impl<M: Model> Simulation<M> {
         // A failed ABORT switch sends the discrete to the computer, not to the crew's hand.
         self.sensors.crew.abort |= self.abort_fault;
         self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
+        if let Some(target) = self.target {
+            self.sensors.rendezvous_radar = self
+                .rendezvous_radar
+                .measure(&self.state, (target.position, target.velocity));
+        }
         let gravity = (self.model.gravity(&before), self.model.gravity(&self.state));
         self.sensors.imu = self.imu.measure(&before, &self.state, gravity, STEP);
         self.commands = agc.step(STEP, &self.sensors);
@@ -154,6 +190,18 @@ impl<M: Model> Simulation<M> {
         self.on_surface = true;
         self.touchdown.set_ascending();
         self
+    }
+
+    /// The same simulation with the vehicle in orbit (APS-103): no descent to end, meeting the
+    /// ground is a crash.
+    pub fn in_orbit(mut self) -> Self {
+        self.touchdown.set_ascending();
+        self
+    }
+
+    /// The rendezvous ended with `outcome` (APS-103).
+    pub fn end(&mut self, outcome: crate::touchdown::Outcome) {
+        self.touchdown.end(&self.state, &self.terrain, outcome);
     }
 
     /// Whether the vehicle still stands on the surface.
@@ -334,6 +382,61 @@ mod tests {
                 ..Commands::default()
             }
         }
+    }
+
+    /// A computer asking the rendezvous radar to track (APS-103).
+    struct Tracker(Display);
+
+    impl Agc for Tracker {
+        fn key(&mut self, _input: Input) {}
+        fn display(&self) -> &Display {
+            &self.0
+        }
+        fn step(&mut self, _dt: Duration, _sensors: &Sensors) -> Commands {
+            Commands {
+                rendezvous_radar: apollosim_agc::io::RadarDrive {
+                    track: true,
+                    ..Default::default()
+                },
+                ..Commands::default()
+            }
+        }
+    }
+
+    #[test]
+    fn the_target_coasts_and_the_radar_locks_on_it() {
+        // APS-103: Columbia on a circular orbit 60 n.mi. up, 20 km ahead (+Z) of the LM.
+        let radius = LANDING_SITE_RADIUS + 111_120.0;
+        let speed = (crate::moon::MU / radius).sqrt();
+        let lm = State {
+            position: Vec3::new(radius, 0.0, -20_000.0),
+            velocity: Vec3::new(0.0, 0.0, speed),
+            ..State::default()
+        };
+        let csm = State {
+            position: Vec3::new(radius, 0.0, 0.0),
+            velocity: Vec3::new(0.0, 0.0, speed),
+            ..State::default()
+        };
+        let mut sim = Simulation::new(lm, Gravity::new(Coast), DEFAULT_SEED).with_target(csm);
+        assert_eq!(sim.target(), Some(&csm));
+        let mut agc = Tracker(Display::default());
+        for _ in 0..500 {
+            sim.step(&mut agc);
+        }
+        let target = *sim.target().unwrap();
+        assert!((target.position.norm() - radius).abs() < 1e-3);
+        assert!(target.position.z > 9_000.0);
+        assert!(sim.rendezvous_radar().locked());
+        let reading = sim.sensors().rendezvous_radar;
+        assert!(reading.data_good && reading.auto);
+        let range = (target.position - sim.state().position).norm();
+        assert!((reading.range - range).abs() < 1e-6, "{reading:?}");
+        // Without a target the radar reads nothing.
+        let mut lone = Simulation::new(lm, Gravity::new(Coast), DEFAULT_SEED);
+        lone.step(&mut agc);
+        assert!(!lone.sensors().rendezvous_radar.data_good);
+        assert!(lone.target().is_none());
     }
 
     /// An Apollo 11 LM in a 15 km orbit, every tank full, the +P jets (4, 7, 12, 15) firing.
@@ -1129,9 +1232,9 @@ mod tests {
     /// The state at P68 of the P66 run: at rest since touchdown (APS-45), hence the zero velocity;
     /// the radar flying over West crater (APS-52) moved it.
     const P68_LANDED: [u64; 4] = [
-        0x413a_7974_0786_32f2,
-        0x3fd9_138b_d6ea_1a6e,
-        0xc086_5be9_af2f_ec75,
+        0x413a_7974_0649_ccb7,
+        0x4061_4b02_da91_3962,
+        0xc086_4d46_ea00_d696,
         0,
     ];
 
@@ -1235,18 +1338,18 @@ mod tests {
 
     /// The state at the switch to P64 of the braking-phase run.
     const P63_HIGH_GATE: [u64; 4] = [
-        0x413a_82bc_a23c_770e,
-        0xc0bf_b04e_bae3_62e5,
-        0xc046_06f2_19f2_b3f8,
-        0x4063_d558_c32d_9ba0,
+        0x413a_82c9_3c7a_2549,
+        0xc0bf_d187_5f28_a0ab,
+        0xc046_0d81_627c_5f5d,
+        0x4063_e8b7_cf91_a344,
     ];
 
     /// The state at the switch to P65 of the approach run.
     const P65_LOW_GATE: [u64; 4] = [
-        0x413a_7999_1ab5_c968,
-        0x4075_84ea_db77_a659,
-        0xc03a_dab2_130a_75db,
-        0xbfeb_f174_6129_d6f4,
+        0x413a_7997_e40a_2164,
+        0x4076_7a56_babe_5f9f,
+        0x4044_830a_c4f8_1fea,
+        0xbff0_bc25_1c71_b287,
     ];
 
     #[test]

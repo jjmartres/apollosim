@@ -618,4 +618,36 @@ mod tests {
         };
         assert_eq!(Rcs::default().quantities(&negative), [0.0, 50.0]);
     }
+
+    #[test]
+    fn the_thc_jets_translate_along_their_axis() {
+        use apollosim_agc::io::Translation;
+        use apollosim_agc::simplified::translation_jets;
+        let axes = [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ];
+        for (k, axis) in axes.into_iter().enumerate() {
+            for sign in [1i8, -1] {
+                let mut thc = Translation::default();
+                match k {
+                    0 => thc.x = sign,
+                    1 => thc.y = sign,
+                    _ => thc.z = sign,
+                }
+                let fired = translation_jets(thc);
+                let force = JETS
+                    .iter()
+                    .filter(|j| fired.fires(j.number))
+                    .fold(Vec3::default(), |f, j| f + j.thrust());
+                let along = force.dot(axis) * f64::from(sign);
+                assert!(along > 0.0, "{thc:?}: {force:?}");
+                assert!(
+                    (force - axis * force.dot(axis)).norm() < 1e-9,
+                    "{thc:?}: {force:?}"
+                );
+            }
+        }
+    }
 }

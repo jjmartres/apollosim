@@ -17,6 +17,49 @@ pub struct Sensors {
     pub radar: LandingRadar,
     /// The crew's switches and controllers.
     pub crew: Crew,
+    /// The rendezvous radar (APS-103).
+    pub rendezvous_radar: RendezvousRadar,
+}
+
+/// The rendezvous radar as the computer senses it (APS-103) [SRC-01
+/// `INPUT_OUTPUT_CHANNEL_BIT_DESCRIPTIONS.agc`, `P20-P25.agc`].
+///
+/// The antenna's angles are the ones its CDUs read (CDUS, CDUT): with both zero the beam points
+/// along +Z; positive shaft tilts it toward +X, positive trunnion toward −Y, the line of sight
+/// being (sin S cos T, −sin T, cos S cos T) in body axes [SRC-01 `LEM_GEOMETRY.agc` RRNB].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RendezvousRadar {
+    /// The shaft angle, rad.
+    pub shaft: f64,
+    /// The trunnion angle, rad.
+    pub trunnion: f64,
+    /// The range to the target, m, when the data are good.
+    pub range: f64,
+    /// The range rate, m/s (positive opening), when the data are good.
+    pub range_rate: f64,
+    /// RR DATA GOOD (channel 33 bit 4): locked on the target.
+    pub data_good: bool,
+    /// The range scale: high (channel 33 bit 3 present) above 46 n.mi.
+    pub high_scale: bool,
+    /// The RR mode switch at LGC with the radar powered (channel 33 bit 2, RR AUTO-POWER ON).
+    pub auto: bool,
+}
+
+/// What the computer asks of the rendezvous radar's antenna (APS-103).
+///
+/// Simplification: the LGC drove the antenna with pulses into its error counters (CDUSCMD,
+/// CDUTCMD with channel 14 bits 11 and 12); the counters' totals command the antenna's rates,
+/// which is what this carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RadarDrive {
+    /// The error counters enabled (channel 12 bit 2): the rates below drive the antenna.
+    pub error_counters: bool,
+    /// The commanded shaft rate, rad/s.
+    pub shaft_rate: f64,
+    /// The commanded trunnion rate, rad/s.
+    pub trunnion_rate: f64,
+    /// RR LOCK-ON enable (channel 12 bit 14): track the target once in the beam.
+    pub track: bool,
 }
 
 /// The inertial measurement unit.
@@ -95,6 +138,26 @@ pub struct Crew {
     pub rhc_clicks: Clicks,
     /// Hand-controller deflection, as read by the RHC counters (P-, Q- and R-RHCCTR).
     pub rhc: Deflection,
+    /// The thrust/translation controller (APS-103, channel 31 bits 7–12).
+    pub thc: Translation,
+}
+
+/// The thrust/translation controller's position on each body axis: −1, 0 (centred) or +1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Translation {
+    /// Up (+X) or down.
+    pub x: i8,
+    /// Right (+Y) or left.
+    pub y: i8,
+    /// Forward (+Z) or aft.
+    pub z: i8,
+}
+
+impl Translation {
+    /// Whether the controller is out of its centre on any axis.
+    pub fn active(self) -> bool {
+        self != Translation::default()
+    }
 }
 
 /// Hand-controller deflection counts per axis, ±42 at full deflection, 0 in detent: positive for
@@ -174,6 +237,8 @@ pub struct Commands {
     /// The X-pointer drive (the radar error counters in display inertial data mode), when the
     /// landing analog displays are on [SRC-01 `LANDING_ANALOG_DISPLAYS.agc` R10; SRC-10 §2.1].
     pub cross_pointer: Option<CrossPointerDrive>,
+    /// The rendezvous radar drive (APS-103).
+    pub rendezvous_radar: RadarDrive,
 }
 
 /// The forward and lateral velocities the computer sends to the X-pointer indicators every 250 ms
@@ -338,6 +403,16 @@ mod tests {
         assert_eq!(c.needles, [0; 3]);
         assert_eq!(c.altitude_meter, None);
         assert_eq!(c.cross_pointer, None);
+        assert_eq!(c.rendezvous_radar, RadarDrive::default());
+        assert!(!c.rendezvous_radar.track && !c.rendezvous_radar.error_counters);
+        let r = s.rendezvous_radar;
+        assert!(!r.data_good && !r.auto && !r.high_scale);
+        assert!(!s.crew.thc.active());
+        let forward = Translation {
+            z: 1,
+            ..Translation::default()
+        };
+        assert!(forward.active());
     }
 
     #[test]

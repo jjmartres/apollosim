@@ -52,6 +52,42 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Octal,
         loadable: true,
     },
+    // 11 TIME OF CSI: 3COMP HMS (APS-103).
+    Noun {
+        number: 11,
+        name: "TIME OF CSI",
+        components: [
+            c("HOURS", Hours),
+            c("MINUTES", Minutes),
+            c("SECONDS", Centiseconds),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
+    // 13 TIME OF CDH: 3COMP HMS (APS-103).
+    Noun {
+        number: 13,
+        name: "TIME OF CDH",
+        components: [
+            c("HOURS", Hours),
+            c("MINUTES", Minutes),
+            c("SECONDS", Centiseconds),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
+    // 18: 3COMP DPDEG(360) (APS-103).
+    Noun {
+        number: 18,
+        name: "AUTO MANEUVER BALL ANGLES",
+        components: [
+            c("ROLL (OUTER GIMBAL)", Degrees),
+            c("PITCH (INNER GIMBAL)", Degrees),
+            c("YAW (MIDDLE GIMBAL)", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
     // 33 TIME OF IGNITION: 3COMP HMS (DEC ONLY) (APS-102).
     Noun {
         number: 33,
@@ -76,6 +112,18 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: true,
     },
+    // 37 TIME OF TPI: 3COMP HMS (APS-103).
+    Noun {
+        number: 37,
+        name: "TIME OF TPI",
+        components: [
+            c("HOURS", Hours),
+            c("MINUTES", Minutes),
+            c("SECONDS", Centiseconds),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
     // 43: DPDEG, DPDEG, POS7 (P68).
     Noun {
         number: 43,
@@ -84,6 +132,62 @@ pub(crate) const NOUNS: &[Noun] = &[
             c("LATITUDE", Degrees),
             c("LONGITUDE", Degrees),
             c("ALTITUDE", Pos7),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 45: WHOLE, MIN/SEC, DPDEG (APS-103).
+    Noun {
+        number: 45,
+        name: "MARKS, TIME FROM IGNITION, MGA",
+        components: [
+            c("NUMBER OF RENDEZVOUS RADAR MARKS", CompAlt),
+            c("TIME FROM IGNITION OF NEXT BURN", MinSec),
+            c("MIDDLE GIMBAL ANGLE", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 54: POS5 (shown as POS7), VEL3, DPDEG (APS-103).
+    Noun {
+        number: 54,
+        name: "RANGE, RANGE RATE, THETA",
+        components: [c("RANGE", Pos7), c("RANGE RATE", Vel3), c("THETA", Degrees)],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 55: WHOLE, DPDEG, DPDEG (APS-103).
+    Noun {
+        number: 55,
+        name: "PERIGEE CODE, ELEVATION ANGLE, CENTRAL ANGLE",
+        components: [
+            c("NUMBER OF APSIDAL CROSSINGS", CompAlt),
+            c("ELEVATION ANGLE", Degrees),
+            c("CENTRAL ANGLE OF PASSIVE VEHICLE", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
+    // 58: POS4, VEL3, VEL3 (APS-103).
+    Noun {
+        number: 58,
+        name: "POST-TPI PERIGEE, DELTA V TPI, DELTA V TPF",
+        components: [
+            c("PERIGEE ALTITUDE AFTER TPI", Pos7),
+            c("DELTA V FOR TPI", Vel3),
+            c("DELTA V FOR TPF", Vel3),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 59: 3COMP VEL3 (APS-103).
+    Noun {
+        number: 59,
+        name: "DELTA VELOCITY LOS",
+        components: [
+            c("DELTA V ALONG LINE OF SIGHT", Vel3),
+            c("DELTA V NORMAL TO LOS, IN PLANE", Vel3),
+            c("DELTA V NORMAL TO LOS, OUT OF PLANE", Vel3),
         ],
         base: Base::Decimal,
         loadable: false,
@@ -159,6 +263,18 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: false,
     },
+    // 72: DPDEG, DPDEG; the third register shows the radar's data good (a simplification, APS-103).
+    Noun {
+        number: 72,
+        name: "RR TRUNNION ANGLE, RR SHAFT ANGLE",
+        components: [
+            c("RR TRUNNION ANGLE", Degrees),
+            c("RR SHAFT ANGLE", Degrees),
+            c("RR DATA GOOD (1)", CompAlt),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
     // 74: 3COMP MIN/SEC, DPDEG(360), DPDEG(360) (APS-102).
     Noun {
         number: 74,
@@ -167,6 +283,18 @@ pub(crate) const NOUNS: &[Noun] = &[
             c("TIME FROM IGNITION", MinSec),
             c("YAW AFTER VERTICAL RISE", Degrees),
             c("PITCH AFTER VERTICAL RISE", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 75: POS7, MIN/SEC, MIN/SEC (APS-103).
+    Noun {
+        number: 75,
+        name: "DELTA ALTITUDE CDH, DELTA TIME CDH, DELTA TIME TPI",
+        components: [
+            c("DELTA ALTITUDE AT CDH", Pos7),
+            c("DELTA TIME CDH-CSI OR TPI-CDH", MinSec),
+            c("DELTA TIME TPI-CDH OR TPI-NOMTPI", MinSec),
         ],
         base: Base::Decimal,
         loadable: false,
@@ -182,6 +310,38 @@ pub(crate) const NOUNS: &[Noun] = &[
         ],
         base: Base::Decimal,
         loadable: true,
+    },
+    // 81: 3COMP VEL3, local vertical axes (APS-103).
+    Noun {
+        number: 81,
+        name: "DELTA V (LV)",
+        components: [
+            c("DELTA V X", Vel3),
+            c("DELTA V Y", Vel3),
+            c("DELTA V Z", Vel3),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 82: 3COMP VEL3, local vertical axes (APS-103).
+    Noun {
+        number: 82,
+        name: "DELTA V CDH (LV)",
+        components: [
+            c("DELTA V X", Vel3),
+            c("DELTA V Y", Vel3),
+            c("DELTA V Z", Vel3),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 85: 3COMP VEL3, body axes (APS-103).
+    Noun {
+        number: 85,
+        name: "VG (LM BODY AXES)",
+        components: [c("VG X", Vel3), c("VG Y", Vel3), c("VG Z", Vel3)],
+        base: Base::Decimal,
+        loadable: false,
     },
 ];
 
@@ -210,6 +370,16 @@ pub(crate) fn pos7(m: f64) -> i64 {
     round(m / 1852.0 * 10.0)
 }
 
+/// Radians to degrees.
+fn degrees(a: f64) -> f64 {
+    a.to_degrees()
+}
+
+/// Radians to degrees in [0, 360).
+fn degrees360(a: f64) -> f64 {
+    a.to_degrees().rem_euclid(360.0)
+}
+
 /// Rounded half away from zero, saturating.
 fn round(x: f64) -> i64 {
     // `as` saturates, and NaN gives 0.
@@ -224,10 +394,61 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
     match n {
         9 => lgc.alarms.map(i64::from),
         36 => [centis / 360_000, centis / 6000 % 60, centis % 6000],
-        33 => {
-            let tig = i64::try_from(lgc.tig.as_millis() / 10).unwrap_or(i64::MAX);
-            [tig / 360_000, tig / 6000 % 60, tig % 6000]
+        33 | 11 | 13 | 37 => {
+            let r = &lgc.rendezvous.targets;
+            let at = match n {
+                11 => r.tcsi,
+                13 => r.tcdh,
+                37 => r.ttpi,
+                _ => lgc.tig,
+            };
+            let t = i64::try_from(at.as_millis() / 10).unwrap_or(i64::MAX);
+            [t / 360_000, t / 6000 % 60, t % 6000]
         }
+        18 => lgc.rendezvous.ball.map(|a| round(degrees360(a) * 100.0)),
+        45 => {
+            let r = &lgc.rendezvous;
+            let tfi = r
+                .maneuver
+                .map_or(0.0, |m| m.tig.as_secs_f64() - lgc.clock.as_secs_f64());
+            [
+                i64::from(r.marks),
+                round(-tfi),
+                round(degrees(r.solution.mga) * 100.0),
+            ]
+        }
+        54 => {
+            let (range, rate, theta) = lgc.rendezvous_range();
+            [pos7(range), vel3(rate), round(degrees360(theta) * 100.0)]
+        }
+        55 => {
+            let t = &lgc.rendezvous.targets;
+            [
+                i64::from(t.nn),
+                round(degrees(t.elevation) * 100.0),
+                round(degrees(t.central_angle) * 100.0),
+            ]
+        }
+        58 => {
+            let s = &lgc.rendezvous.solution;
+            [pos7(s.post_tpi_perilune), vel3(s.dv_tpi), vel3(s.dv_tpf)]
+        }
+        59 => lgc.rendezvous.solution.dv_los.map(vel3),
+        72 => {
+            let r = lgc.rendezvous.radar;
+            [
+                round(degrees360(r.trunnion) * 100.0),
+                round(degrees360(r.shaft) * 100.0),
+                i64::from(r.data_good),
+            ]
+        }
+        75 => {
+            let s = &lgc.rendezvous.solution;
+            [pos7(s.diff_alt), round(s.times[0]), round(s.times[1])]
+        }
+        81 => lgc.rendezvous.solution.dv_lv.map(vel3),
+        82 => lgc.rendezvous.solution.dv_cdh.map(vel3),
+        85 => lgc.rendezvous.vg_body.map(vel3),
         74 => [
             round(g.time_from_ignition),
             round(g.yaw * 100.0),
@@ -321,7 +542,7 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
             }
             Ok(())
         }
-        36 | 33 => {
+        36 | 33 | 11 | 13 | 37 => {
             // "IN LOADING AN HOURS, MINUTES, SECONDS NOUN, ALL 3 WORDS MUST BE LOADED, OR ALARM."
             let [Some(h), Some(m), Some(cs)] = values else {
                 return Err(Rejected);
@@ -331,10 +552,27 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
             }
             let centis = u64::try_from((h * 60 + m) * 6000 + cs).map_err(|_| Rejected)?;
             let time = Duration::from_millis(centis * 10);
-            if n == 36 {
-                lgc.clock = time;
-            } else {
-                lgc.tig = time;
+            let r = &mut lgc.rendezvous.targets;
+            match n {
+                36 => lgc.clock = time,
+                11 => r.tcsi = time,
+                13 => r.tcdh = time,
+                37 => r.ttpi = time,
+                _ => lgc.tig = time,
+            }
+            Ok(())
+        }
+        55 => {
+            let t = &mut lgc.rendezvous.targets;
+            let [nn, e, angle] = values;
+            if let Some(nn) = nn {
+                t.nn = u8::try_from(nn).ok().filter(|&k| k <= 9).ok_or(Rejected)?;
+            }
+            if let Some(e) = e {
+                t.elevation = (e as f64 / 100.0).to_radians();
+            }
+            if let Some(angle) = angle {
+                t.central_angle = (angle as f64 / 100.0).to_radians();
             }
             Ok(())
         }

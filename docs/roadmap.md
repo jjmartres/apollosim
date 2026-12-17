@@ -1779,7 +1779,14 @@ I fly the whole way back to the command module.
 - The debrief compares the burns with Apollo 11's (SRC-08).
 
 **Notes:** docking itself was flown by Columbia's pilot, so it is left to the CM side. The
-manoeuvre values come from SRC-08's rendezvous tables.
+manoeuvre values come from SRC-08's rendezvous tables. Settled in `specs/103-rendezvous`: the LM
+is phased to be at its apolune at the CSI PAD's TIG (the insertion then about 64,800 ft instead
+of 60,300; Luminary's P32 does not converge otherwise) and Columbia's perilune and lead fitted on
+the nominal solutions; for the rendezvous Luminary's reference frame is the simulation's turned
+a quarter about X, its Lambert routine taking lunar orbits about −Z; the crew keys the N55 and
+N37 loads with V25 and calls P35 right after TPI and after the first midcourse; the braking is
+flown on the gates. Both computers reach station-keeping, CSI 51.5 and 51.6 ft/s, CDH 13 and
+12 ft/s (Apollo 11: 19.9), TPI 24.5 and 24.2 ft/s.
 
 ### APS-114 · [Spike] Comanche055 and the command module
 

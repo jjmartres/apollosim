@@ -30,8 +30,8 @@ use std::time::Duration;
 use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key, Pair},
-    emulator::{Descent, Luminary, Surface},
-    io::{Clicks, Crew, Deflection, ModeControl},
+    emulator::{Descent, Luminary, Orbit, Surface},
+    io::{Clicks, Crew, Deflection, ModeControl, Translation},
     simplified::{Lgc, StateVector, coast},
     trig::{asin, cos, sin},
 };
@@ -42,14 +42,15 @@ use crate::{
     events::{EventKind, EventLog, Observation},
     insertion::Insertion,
     math::Vec3,
-    mission::{self, Ascent, MassData, Mission},
+    mission::{self, Ascent, MassData, Mission, Rendezvous},
     moon::LANDING_SITE_RADIUS,
     rcs::Rcs,
+    rendezvous::{self, BurnRecord, Burns, Relative},
     simulation::{DEFAULT_SEED, Lm, Simulation},
     state::{Masses, State},
     terrain::Terrain,
     time::{STEP, SimClock},
-    touchdown::FOOTPAD_DEPTH,
+    touchdown::{FOOTPAD_DEPTH, Outcome},
 };
 
 /// One foot, m.
@@ -148,8 +149,9 @@ pub struct Options {
 impl Options {
     /// The ground elapsed time the flight starts at.
     pub fn start(&self) -> Duration {
-        match (self.phase, self.mission.ascent()) {
-            (FlightPhase::Ascent, Some(ascent)) => ascent.start,
+        match (self.phase, self.mission.ascent(), self.mission.rendezvous()) {
+            (FlightPhase::Ascent, Some(ascent), _) => ascent.start,
+            (FlightPhase::Rendezvous, _, Some(rendezvous)) => rendezvous.start,
             _ => self.mission.descent().start(),
         }
     }
@@ -158,7 +160,15 @@ impl Options {
     pub fn ascent(&self) -> Option<&'static Ascent> {
         match self.phase {
             FlightPhase::Ascent => self.mission.ascent(),
-            FlightPhase::Descent => None,
+            FlightPhase::Descent | FlightPhase::Rendezvous => None,
+        }
+    }
+
+    /// The rendezvous flown, if this is one (APS-103).
+    pub fn rendezvous(&self) -> Option<&'static Rendezvous> {
+        match self.phase {
+            FlightPhase::Rendezvous => self.mission.rendezvous(),
+            FlightPhase::Descent | FlightPhase::Ascent => None,
         }
     }
 }
@@ -171,6 +181,8 @@ pub enum FlightPhase {
     Descent,
     /// Phase 07: the ascent to orbit.
     Ascent,
+    /// Phase 08: the rendezvous with the command module (APS-103).
+    Rendezvous,
 }
 
 impl Default for Options {
@@ -389,9 +401,15 @@ impl Recording {
             self.seed,
             self.steps
         );
-        if o.phase == FlightPhase::Ascent {
-            // Written only for an ascent: a descent's saved flight reads as before APS-102.
-            text = text.replacen(" site_update=", " phase=ascent site_update=", 1);
+        // Written only for an ascent or a rendezvous: a descent's saved flight reads as before
+        // APS-102.
+        let phase = match o.phase {
+            FlightPhase::Descent => None,
+            FlightPhase::Ascent => Some("ascent"),
+            FlightPhase::Rendezvous => Some("rendezvous"),
+        };
+        if let Some(phase) = phase {
+            text = text.replacen(" site_update=", &format!(" phase={phase} site_update="), 1);
         }
         for (at, act) in &self.acts {
             let line = match act {
@@ -469,6 +487,7 @@ impl Recording {
         let phase = match words.iter().find(|(k, _)| *k == "phase") {
             None | Some((_, "descent")) => FlightPhase::Descent,
             Some((_, "ascent")) if mission.ascent().is_some() => FlightPhase::Ascent,
+            Some((_, "rendezvous")) if mission.rendezvous().is_some() => FlightPhase::Rendezvous,
             Some((_, v)) => return Err(format!("line {n}: phase={v}")),
         };
         let options = Options {
@@ -529,6 +548,7 @@ fn crew_text(c: &Crew) -> String {
         rod_clicks,
         rhc_clicks,
         rhc,
+        thc,
     } = *c;
     let bit = u8::from;
     let mode = match mode_control {
@@ -536,9 +556,15 @@ fn crew_text(c: &Crew) -> String {
         ModeControl::AttitudeHold => "att-hold",
         ModeControl::Auto => "auto",
     };
+    // The THC only when out of its centre (APS-103), so that older saves read the same.
+    let thc = if thc.active() {
+        format!(" thc={},{},{}", thc.x, thc.y, thc.z)
+    } else {
+        String::new()
+    };
     format!(
         "abort={} abort_stage={} engine_armed={} auto_throttle={} lgc={} pgncs={} mode={mode} \
-         rod={rod_clicks} clicks={},{},{} rhc={},{},{}",
+         rod={rod_clicks} clicks={},{},{} rhc={},{},{}{thc}",
         bit(abort),
         bit(abort_stage),
         bit(engine_armed),
@@ -580,6 +606,22 @@ fn crew_from(text: &str, n: usize) -> Result<Crew, String> {
     };
     let [pitch, yaw, roll] = three("clicks")?;
     let rhc = three("rhc")?;
+    let thc = if words.iter().any(|(name, _)| *name == "thc") {
+        let [x, y, z] = three("thc")?;
+        let axis = |v: i32| -> Result<i8, String> {
+            match v {
+                -1..=1 => Ok(v as i8),
+                _ => Err(format!("line {n}: thc={x},{y},{z}")),
+            }
+        };
+        Translation {
+            x: axis(x)?,
+            y: axis(y)?,
+            z: axis(z)?,
+        }
+    } else {
+        Translation::default()
+    };
     Ok(Crew {
         abort: bit("abort")?,
         abort_stage: bit("abort_stage")?,
@@ -595,6 +637,7 @@ fn crew_from(text: &str, n: usize) -> Result<Crew, String> {
             pitch: rhc[1],
             yaw: rhc[2],
         },
+        thc,
     })
 }
 
@@ -625,17 +668,21 @@ fn number<T: std::str::FromStr>(text: &str, n: usize) -> Result<T, String> {
 pub struct Sample {
     /// Ground elapsed time, s.
     pub get: f64,
-    /// Altitude above the landing-site sphere, ft.
+    /// Altitude above the landing-site sphere, ft; in a rendezvous, the range to the command
+    /// module, ft.
     pub altitude: f64,
-    /// Altitude rate, ft/s, positive up.
+    /// Altitude rate, ft/s, positive up; in a rendezvous, the range rate, positive opening.
     pub rate: f64,
     /// Descent propellant, percent of Apollo 11's load; in an ascent, the ascent propellant,
-    /// percent of its load.
+    /// percent of its load; in a rendezvous, the RCS propellant, percent of what the ascent left.
     pub fuel: f64,
 }
 
 /// Steps between two [`Sample`]s: one second.
 const SAMPLE_EVERY: u64 = 50;
+
+/// How long one press holds the THC out of detent (APS-103).
+pub const THC_PRESS: Duration = Duration::from_millis(500);
 
 /// One run of the descent: the world, the computer, the event log and CAPCOM; what the crew did
 /// and a trace, to replay and debrief it.
@@ -665,6 +712,10 @@ pub struct Flight {
     ascent_lit: bool,
     /// In an ascent: the insertion, at the ascent engine's cutoff.
     insertion: Option<Insertion>,
+    /// In a rendezvous: the burns flown (APS-103).
+    burns: Burns,
+    /// The THC axes held by [`Flight::thc`]: the direction and the step it is released at.
+    thc_held: [Option<(i8, u64)>; 3],
 }
 
 impl Flight {
@@ -706,6 +757,9 @@ impl Flight {
     fn seeded(options: Options, seed: u64) -> Self {
         if let Some(ascent) = options.ascent() {
             return Self::seeded_ascent(options, seed, ascent);
+        }
+        if let Some(rendezvous) = options.rendezvous() {
+            return Self::seeded_rendezvous(options, seed, rendezvous);
         }
         let descent = options.mission.descent();
         let start = initial_state(descent, options.fuel);
@@ -778,6 +832,8 @@ impl Flight {
             site_updated: false,
             ascent_lit: false,
             insertion: None,
+            burns: Burns::default(),
+            thc_held: [None; 3],
         };
         // V37E63E: the crew selects the braking phase program.
         for key in [
@@ -872,6 +928,8 @@ impl Flight {
             site_updated: false,
             ascent_lit: false,
             insertion: None,
+            burns: Burns::default(),
+            thc_held: [None; 3],
         };
         // V37E12E: the crew selects powered ascent guidance.
         for key in [
@@ -888,6 +946,92 @@ impl Flight {
         flight.observe();
         flight.sample();
         flight
+    }
+
+    /// The rendezvous (APS-103): Eagle after insertion at 124:51:00, staged, Columbia ahead on
+    /// its orbit; the computer in P00 with both state vectors, the radar in LGC mode, attitude in
+    /// AUTO. The crew keys P20, then the coelliptic sequence.
+    fn seeded_rendezvous(options: Options, seed: u64, rendezvous: &Rendezvous) -> Self {
+        let (start, csm) = rendezvous::initial(rendezvous);
+        let mut sim = Simulation::new(start, Lm::default(), seed)
+            .with_target(csm)
+            .starting_at(SimClock::at(rendezvous.start))
+            .in_orbit();
+        sim.stage(0.0);
+        let at = |v: Vec3| [v.x, v.y, v.z];
+        let mass = start.masses.total();
+        let computer = match options.computer {
+            ComputerChoice::Simplified => {
+                let mut lgc = Lgc::new();
+                lgc.clock = rendezvous.start;
+                lgc.navigation.set_mass(mass);
+                lgc.navigation.set_ascent(false);
+                lgc.dap.set_ascent();
+                // The coast's wide deadband, kept through the burns.
+                lgc.dap
+                    .set_deadband(apollosim_agc::simplified::WIDE_DEADBAND);
+                lgc.navigation.load(StateVector {
+                    position: at(start.position),
+                    velocity: at(start.velocity),
+                    epoch: rendezvous.start,
+                });
+                lgc.load_target(at(csm.position), at(csm.velocity), rendezvous.start);
+                Computer::Simplified(Box::new(lgc))
+            }
+            ComputerChoice::Luminary099 => {
+                Computer::Luminary(Box::new(Luminary::apollo11_rendezvous(&Orbit {
+                    position: at(start.position),
+                    velocity: at(start.velocity),
+                    csm_position: at(csm.position),
+                    csm_velocity: at(csm.velocity),
+                    get: rendezvous.start.as_secs_f64(),
+                    mass,
+                })))
+            }
+        };
+        *sim.crew_mut() = Crew {
+            lgc_in_control: true,
+            mode_select_pgncs: true,
+            mode_control: ModeControl::Auto,
+            ..Crew::default()
+        };
+        let crew = *sim.crew();
+        let mut flight = Flight {
+            sim,
+            computer,
+            events: EventLog::new(),
+            capcom: Capcom::rendezvous(options.mission),
+            options,
+            recording: Recording {
+                options,
+                seed,
+                steps: 0,
+                acts: vec![],
+            },
+            last_crew: crew,
+            script: None,
+            trace: vec![],
+            rest: None,
+            site_updated: false,
+            ascent_lit: false,
+            insertion: None,
+            burns: Burns::default(),
+            thc_held: [None; 3],
+        };
+        flight.observe();
+        flight.sample();
+        flight
+    }
+
+    /// In a rendezvous, the burns flown so far (APS-103).
+    pub fn burns(&self) -> &[BurnRecord] {
+        self.burns.records()
+    }
+
+    /// In a rendezvous, the command module seen from the LM (APS-103).
+    pub fn relative(&self) -> Option<Relative> {
+        let csm = self.sim.target()?;
+        Some(rendezvous::relative(self.sim.state(), csm))
     }
 
     /// In an ascent, the insertion once the ascent engine has cut off (APS-102).
@@ -1025,6 +1169,23 @@ impl Flight {
         c.yaw += clicks.yaw;
     }
 
+    /// The THC pushed on body `axis` (0 X, 1 Y, 2 Z) towards `direction` (±1) for [`THC_PRESS`];
+    /// pushed again the same way, it is held that much longer (APS-103).
+    pub fn thc(&mut self, axis: usize, direction: i8) {
+        let Some(held) = self.thc_held.get_mut(axis) else {
+            return;
+        };
+        let press = (THC_PRESS.as_secs_f64() / STEP.as_secs_f64()).round() as u64;
+        let now = self.recording.steps;
+        let until = match *held {
+            Some((d, until)) if d == direction && until > now => until + press,
+            _ => now + press,
+        };
+        *held = Some((direction, until));
+        let thc = &mut self.sim.crew_mut().thc;
+        *[&mut thc.x, &mut thc.y, &mut thc.z][axis] = direction;
+    }
+
     /// Advances the world, the computer, the log and CAPCOM by one step. Clicks are taken once.
     /// A computer halted by its debugger holds the flight still (APS-88).
     pub fn step(&mut self) {
@@ -1049,6 +1210,14 @@ impl Flight {
             }
             *self.sim.crew_mut() = crew;
         }
+        // The THC back in detent once a press is over.
+        for (axis, held) in self.thc_held.iter_mut().enumerate() {
+            if held.is_some_and(|(_, until)| n >= until) {
+                *held = None;
+                let thc = &mut self.sim.crew_mut().thc;
+                *[&mut thc.x, &mut thc.y, &mut thc.z][axis] = 0;
+            }
+        }
         let crew = *self.sim.crew();
         if crew != self.last_crew {
             self.recording.acts.push((n, Act::Crew(crew)));
@@ -1061,7 +1230,20 @@ impl Flight {
         {
             self.sim.stage(ascent.descent_structure * LB);
         }
+        let before = *self.sim.state();
         self.sim.step(self.computer.agc_mut());
+        if self.options.rendezvous().is_some() {
+            let get = self.get().elapsed().as_secs_f64();
+            let translating = self.sim.crew().thc.active();
+            let guided = self.program() == 41;
+            self.burns.step(
+                get,
+                STEP.as_secs_f64(),
+                (&before, self.sim.state()),
+                translating,
+                guided,
+            );
+        }
         // An abort program shown in PROG ends the descent (APS-113).
         let prog = self.display().prog;
         if [70, 71].into_iter().any(|p| Pair::number(p) == Some(prog)) {
@@ -1076,8 +1258,34 @@ impl Flight {
             self.rest = Some(self.sim.met());
         }
         self.watch_insertion();
+        self.watch_rendezvous();
         if self.recording.steps.is_multiple_of(SAMPLE_EVERY) {
             self.sample();
+        }
+    }
+
+    /// In a rendezvous: station-keeping, or a missed rendezvous; the flight then ends.
+    fn watch_rendezvous(&mut self) {
+        let Some(rendezvous) = self.options.rendezvous() else {
+            return;
+        };
+        if self.rest.is_some() {
+            return;
+        }
+        let Some(csm) = self.sim.target() else {
+            return;
+        };
+        let get = self.get().elapsed().as_secs_f64();
+        if let Some(outcome) = rendezvous::judge(rendezvous, get, self.sim.state(), csm) {
+            self.burns.close();
+            self.sim.end(outcome);
+            self.rest = Some(self.sim.met());
+            // The flight ends there: Houston's "Standing by" said at once [SRC-39 127:52:00].
+            if outcome == Outcome::StationKeeping {
+                let met = self.sim.met();
+                self.events
+                    .record(met, EventKind::Capcom(Callout::StandingBy));
+            }
         }
     }
 
@@ -1137,6 +1345,15 @@ impl Flight {
     /// Adds the flight now to the trace.
     fn sample(&mut self) {
         let s = self.sim.state();
+        if let (Some(rendezvous), Some(rel)) = (self.options.rendezvous(), self.relative()) {
+            self.trace.push(Sample {
+                get: self.get().elapsed().as_secs_f64(),
+                altitude: rel.range / FT,
+                rate: rel.range_rate / FT,
+                fuel: s.masses.rcs_total() / (rendezvous.rcs * LB) * 100.0,
+            });
+            return;
+        }
         let r = s.position.norm();
         let up = s.position * (1.0 / r);
         self.trace.push(Sample {
@@ -1155,6 +1372,8 @@ impl Flight {
         let dps = &self.sim.model().inner().inner().0;
         let (engine_on, des_qty) = if self.options.ascent().is_some() {
             (self.aps().is_on(), false)
+        } else if self.options.rendezvous().is_some() {
+            (false, false)
         } else {
             (dps.is_on(), dps.low_level())
         };
@@ -1170,6 +1389,12 @@ impl Flight {
             observation,
             alarm: latest_alarm(self.alarms()),
             thrust: self.sim.commands().thrust,
+            range: self.relative().map(|r| (r.range, -r.range_rate)),
+            burns: self
+                .burns()
+                .iter()
+                .filter(|b| b.name != rendezvous::BRAKING)
+                .count(),
         };
         for callout in self.capcom.step(met, &situation) {
             self.events.record(met, EventKind::Capcom(callout));
@@ -1710,6 +1935,55 @@ mod tests {
             Recording::from_text(&bad)
                 .unwrap_err()
                 .contains("phase=ascent")
+        );
+    }
+
+    #[test]
+    fn a_rendezvous_saves_its_phase_and_thc_and_resumes_to_the_bit() {
+        let options = Options {
+            phase: FlightPhase::Rendezvous,
+            ..Options::default()
+        };
+        let mut flight = Flight::new(options);
+        assert_eq!(flight.get().to_string(), "124:51:00");
+        assert!(flight.relative().is_some() && flight.burns().is_empty());
+        for _ in 0..100 {
+            flight.step();
+        }
+        // One press: half a second forward; two presses up: a second.
+        flight.thc(2, 1);
+        flight.thc(0, 1);
+        flight.thc(0, 1);
+        flight.step();
+        let thc = flight.sim.crew().thc;
+        assert_eq!((thc.x, thc.y, thc.z), (1, 0, 1));
+        // Held 25 steps, back in detent as the next one starts.
+        for _ in 0..25 {
+            flight.step();
+        }
+        let thc = flight.sim.crew().thc;
+        assert_eq!((thc.x, thc.z), (1, 0), "forward released after 0.5 s");
+        for _ in 0..25 {
+            flight.step();
+        }
+        assert!(!flight.sim.crew().thc.active(), "up released after 1 s");
+        // Saved with a translation under way.
+        flight.thc(1, -1);
+        flight.step();
+        let text = flight.recording().to_text();
+        assert!(text.contains(" phase=rendezvous "), "{text}");
+        assert!(text.contains(" thc=0,-1,0"), "{text}");
+        let recording = Recording::from_text(&text).unwrap();
+        assert_eq!(recording, *flight.recording());
+        let resumed = Flight::resume(&recording);
+        assert_eq!(resumed.sim.state(), flight.sim.state());
+        assert_eq!(resumed.sim.target(), flight.sim.target());
+        // Only Apollo 11's rendezvous can be flown.
+        let bad = text.replace("mission=apollo11", "mission=apollo12");
+        assert!(
+            Recording::from_text(&bad)
+                .unwrap_err()
+                .contains("phase=rendezvous")
         );
     }
 

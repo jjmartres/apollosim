@@ -135,6 +135,10 @@ pub enum Outcome {
     Orbit,
     /// The ascent engine cut off short of an orbit (APS-102).
     NoOrbit,
+    /// The LM is station-keeping with the command module (APS-103).
+    StationKeeping,
+    /// The rendezvous was not reached in time, or the RCS ran dry (APS-103).
+    MissedRendezvous,
 }
 
 /// The outcome and what it was decided on.
@@ -244,6 +248,16 @@ impl Touchdown {
                 } else {
                     Outcome::NoOrbit
                 },
+                ..assess(state, terrain)
+            });
+        }
+    }
+
+    /// The rendezvous ended (APS-103): station-keeping, or missed.
+    pub fn end(&mut self, state: &State, terrain: &Terrain, outcome: Outcome) {
+        if self.assessment.is_none() {
+            self.assessment = Some(Assessment {
+                outcome,
                 ..assess(state, terrain)
             });
         }

@@ -349,3 +349,136 @@ fn the_rendezvous_radar_cdus_steal_cycles_when_jittering() {
     agc.set_radar_cdu_jitter(false);
     assert!(!agc.radar_cdu_jitter());
 }
+
+fn rr(agc: &mut Computer) -> crate::io::RendezvousRadar {
+    let _ = agc;
+    crate::io::RendezvousRadar {
+        shaft: -PI / 4.0,
+        trunnion: PI / 8.0,
+        range: 10.0 * 1852.0,
+        range_rate: -30.0 * FT,
+        data_good: true,
+        high_scale: false,
+        auto: true,
+    }
+}
+
+#[test]
+fn the_rendezvous_radar_reaches_its_counters_and_channels() {
+    let mut agc = blank();
+    let sensors = Sensors {
+        rendezvous_radar: rr(&mut agc),
+        ..Sensors::default()
+    };
+    for _ in 0..60 {
+        sense(&mut agc, &sensors);
+    }
+    let cpu = agc.cpu();
+    assert_eq!(cpu.erasable(0, 0o35), 0o4000, "trunnion 22.5°: 2^12 counts");
+    assert_eq!(
+        cpu.erasable(0, 0o36),
+        0o70000,
+        "shaft −45°, two's complement"
+    );
+    assert_eq!(
+        cpu.channel(0o33) & 0o16,
+        0,
+        "LGC mode, low scale, data good"
+    );
+    assert_eq!(cpu.channel(0o30) & 0o100, 0o100, "the radar CDUs good");
+    // Zeroed while channel 12 bit 1 is set, then counting up again.
+    agc.cpu_mut().set_channel(0o12, 0o1);
+    sense(&mut agc, &sensors);
+    assert_eq!(agc.cpu().erasable(0, 0o35), 0);
+    agc.cpu_mut().set_channel(0o12, 0);
+    for _ in 0..60 {
+        sense(&mut agc, &sensors);
+    }
+    assert_eq!(agc.cpu().erasable(0, 0o35), 0o4000);
+    // Out of LGC mode: the bits say so, the counters stay.
+    let off = Sensors {
+        rendezvous_radar: crate::io::RendezvousRadar {
+            auto: false,
+            data_good: false,
+            high_scale: true,
+            ..sensors.rendezvous_radar
+        },
+        ..sensors
+    };
+    sense(&mut agc, &off);
+    assert_eq!(agc.cpu().channel(0o33) & 0o16, 0o16);
+}
+
+#[test]
+fn rendezvous_radar_reads_give_range_and_range_rate() {
+    let mut agc = blank();
+    let sensors = Sensors {
+        rendezvous_radar: rr(&mut agc),
+        ..Sensors::default()
+    };
+    let read = |agc: &mut Computer, select: u16| {
+        let ch13 = agc.cpu().channel(0o13);
+        agc.cpu_mut()
+            .set_channel(0o13, ch13 & !0o17 | 0o10 | select);
+        for _ in 0..5 {
+            sense(agc, &sensors);
+        }
+        assert_eq!(agc.cpu().channel(0o13) & 0o10, 0, "activity over");
+        agc.cpu().erasable(0, 0o46)
+    };
+    // 10 n.mi. = 60,761 ft at 9.38 ft a count.
+    assert_eq!(read(&mut agc, 1), 6478);
+    // Closing at 30 ft/s: 17,000 + 30 / 0.6278.
+    assert_eq!(read(&mut agc, 2), 17_048);
+}
+
+#[test]
+fn the_error_counters_drive_the_antenna_in_lgc_mode() {
+    let mut agc = blank();
+    let sensors = Sensors {
+        rendezvous_radar: rr(&mut agc),
+        ..Sensors::default()
+    };
+    sense(&mut agc, &sensors);
+    // Error counters enabled, track enabled, both axes driven.
+    let c = commanded(
+        &mut agc,
+        &[(0o12, 0o20002), (0o14, 0o6000)],
+        &[(0o53, 100), (0o54, 0o77777 - 50)],
+    );
+    let d = c.rendezvous_radar;
+    assert!(d.error_counters && d.track);
+    assert!((d.trunnion_rate - 100.0 * RR_RATE_PULSE).abs() < 1e-12);
+    assert!((d.shaft_rate + 50.0 * RR_RATE_PULSE).abs() < 1e-12);
+    // They sum, up to the limit; the X-pointer is not driven.
+    let c = commanded(&mut agc, &[], &[(0o53, 500)]);
+    assert!((c.rendezvous_radar.trunnion_rate - 384.0 * RR_RATE_PULSE).abs() < 1e-12);
+    assert_eq!(c.cross_pointer, None);
+    // Disabled: no rate.
+    let c = commanded(&mut agc, &[(0o12, 0)], &[]);
+    assert_eq!(c.rendezvous_radar.trunnion_rate, 0.0);
+    assert!(!c.rendezvous_radar.track);
+}
+
+#[test]
+fn the_translation_controller_reaches_channel_31() {
+    let mut agc = blank();
+    let sensors = Sensors {
+        crew: Crew {
+            thc: crate::io::Translation { x: 1, y: -1, z: 0 },
+            ..Crew::default()
+        },
+        ..Sensors::default()
+    };
+    sense(&mut agc, &sensors);
+    assert_eq!(agc.cpu().channel(0o31) & 0o7700, 0o7700 & !0o100 & !0o1000);
+    let sensors = Sensors {
+        crew: Crew {
+            thc: crate::io::Translation { x: -1, y: 0, z: 1 },
+            ..Crew::default()
+        },
+        ..Sensors::default()
+    };
+    sense(&mut agc, &sensors);
+    assert_eq!(agc.cpu().channel(0o31) & 0o7700, 0o7700 & !0o200 & !0o2000);
+}

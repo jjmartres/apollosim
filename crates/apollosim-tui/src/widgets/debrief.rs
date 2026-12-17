@@ -1,10 +1,17 @@
 //! [`DebriefView`]: the debrief of a flight (APS-73): three charts of the flight against its
 //! mission's profile (altitude, altitude rate, descent propellant) and a summary with the score.
 //! An ascent (APS-102) is charted against its own profile, with the ascent propellant, and its
-//! summary gives the insertion and the orbit.
+//! summary gives the insertion and the orbit. A rendezvous (APS-103) charts the range, the range
+//! rate and the RCS propellant against Apollo 11's call-outs, and its summary lists the burns
+//! flown beside Apollo 11's.
 
 use apollosim_sim::{
-    debrief::Debrief, mission::Mission, scenario::Sample, time::SimClock, touchdown::Outcome,
+    debrief::{Debrief, burn_within},
+    mission::Mission,
+    rendezvous::{BRAKING, BurnRecord},
+    scenario::Sample,
+    time::SimClock,
+    touchdown::Outcome,
 };
 use ratatui::{
     buffer::Buffer,
@@ -31,6 +38,7 @@ pub struct DebriefView<'a> {
     replay: bool,
     mission: Mission,
     ascent: bool,
+    burns: Option<&'a [BurnRecord]>,
 }
 
 impl<'a> DebriefView<'a> {
@@ -51,6 +59,7 @@ impl<'a> DebriefView<'a> {
             replay: false,
             mission: Mission::Apollo11,
             ascent: false,
+            burns: None,
         }
     }
 
@@ -62,6 +71,14 @@ impl<'a> DebriefView<'a> {
     /// Says that the flight debriefed is an ascent (APS-102).
     pub fn ascent(self, ascent: bool) -> Self {
         Self { ascent, ..self }
+    }
+
+    /// Says that the flight debriefed is a rendezvous, which flew `burns` (APS-103).
+    pub fn rendezvous(self, burns: &'a [BurnRecord]) -> Self {
+        Self {
+            burns: Some(burns),
+            ..self
+        }
     }
 
     /// Says that the flight debriefed is a replay.
@@ -82,6 +99,8 @@ pub fn outcome_name(outcome: Option<Outcome>) -> &'static str {
         Some(Outcome::FuelExhausted) => "Fuel exhausted",
         Some(Outcome::Orbit) => "In lunar orbit",
         Some(Outcome::NoOrbit) => "Short of orbit",
+        Some(Outcome::StationKeeping) => "Station-keeping",
+        Some(Outcome::MissedRendezvous) => "Missed rendezvous",
     }
 }
 
@@ -98,9 +117,26 @@ impl Widget for DebriefView<'_> {
         let [charts, summary] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(SUMMARY)]).areas(area);
         let rows = Layout::vertical([Constraint::Fill(1); 3]).split(charts);
-        let profile = match self.mission.ascent().filter(|_| self.ascent) {
-            Some(a) => a.profile,
-            None => self.mission.descent().profile,
+        let rendezvous = self.mission.rendezvous().filter(|_| self.burns.is_some());
+        let profile = match (rendezvous, self.mission.ascent().filter(|_| self.ascent)) {
+            (Some(r), _) => r.profile,
+            (None, Some(a)) => a.profile,
+            (None, None) => self.mission.descent().profile,
+        };
+        let titles = if rendezvous.is_some() {
+            ["RANGE · ft", "RANGE RATE · ft/s", "RCS PROPELLANT · %"]
+        } else if self.ascent {
+            [
+                "ALTITUDE · ft",
+                "ALTITUDE RATE · ft/s",
+                "ASCENT PROPELLANT · %",
+            ]
+        } else {
+            [
+                "ALTITUDE · ft",
+                "ALTITUDE RATE · ft/s",
+                "DESCENT PROPELLANT · %",
+            ]
         };
         let (reference_altitude, reference_rate) = (profile.altitude, profile.rate);
         let first = self
@@ -126,30 +162,20 @@ impl Widget for DebriefView<'_> {
         };
         let charts = [
             (
-                "ALTITUDE · ft",
+                titles[0],
                 &altitude,
                 reference_altitude,
                 range(&altitude, reference_altitude, [0.0, 1_000.0]),
                 t.sapphire,
             ),
             (
-                "ALTITUDE RATE · ft/s",
+                titles[1],
                 &rate,
                 reference_rate,
                 range(&rate, reference_rate, [-10.0, 10.0]),
                 t.lavender,
             ),
-            (
-                if self.ascent {
-                    "ASCENT PROPELLANT · %"
-                } else {
-                    "DESCENT PROPELLANT · %"
-                },
-                &fuel,
-                self.fuel,
-                [0.0, 100.0],
-                t.peach,
-            ),
+            (titles[2], &fuel, self.fuel, [0.0, 100.0], t.peach),
         ];
         for ((title, own, theirs, y, accent), &row) in charts.into_iter().zip(rows.iter()) {
             chart(
@@ -235,7 +261,9 @@ impl DebriefView<'_> {
         let d = &self.debrief;
         let (outcome, tone) = match d.outcome {
             None => (outcome_name(None), t.sky),
-            Some(Outcome::Nominal | Outcome::Orbit) => (outcome_name(d.outcome), t.green),
+            Some(Outcome::Nominal | Outcome::Orbit | Outcome::StationKeeping) => {
+                (outcome_name(d.outcome), t.green)
+            }
             Some(Outcome::HardLanding) => (outcome_name(d.outcome), t.yellow),
             Some(_) => (outcome_name(d.outcome), t.red),
         };
@@ -247,6 +275,14 @@ impl DebriefView<'_> {
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.1} ft/s"));
         let from = format!("FROM {}", d.target.to_uppercase());
         let rows = match (self.ascent, d.insertion) {
+            _ if self.burns.is_some() => [
+                ("OUTCOME", outcome.to_owned(), tone),
+                ("SCORE", score, t.mauve),
+                (&*from, format!("{:.0} ft", d.distance / 0.3048), t.text),
+                ("RCS PROPELLANT", format!("{:.1} %", d.fuel), t.text),
+                ("", String::new(), t.text),
+                ("", String::new(), t.text),
+            ],
             (true, insertion) => {
                 let dash = || "—".to_owned();
                 [
@@ -302,6 +338,9 @@ impl DebriefView<'_> {
             );
             y = y.saturating_add(3);
         }
+        if let Some(burns) = self.burns {
+            y = self.burns_table(buf, inner, x, y, burns);
+        }
         put(
             buf,
             inner,
@@ -324,6 +363,7 @@ impl DebriefView<'_> {
             x,
             y.saturating_add(2),
             match self.mission {
+                Mission::Apollo11 if self.burns.is_some() => "   SRC-08, SRC-39",
                 Mission::Apollo11 if self.ascent => "   SRC-08, SRC-38",
                 Mission::Apollo11 => "   SRC-06, SRC-08",
                 Mission::Apollo12 => "   SRC-32, SRC-33",
@@ -331,6 +371,55 @@ impl DebriefView<'_> {
             },
             Style::new().fg(t.subtext0),
         );
+    }
+}
+
+impl DebriefView<'_> {
+    /// The burns flown beside Apollo 11's, ΔV in ft/s, from row `y`: green within the full-flight
+    /// tolerance, yellow off it; the crew's braking last. Returns the row after.
+    fn burns_table(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        x: u16,
+        y: u16,
+        flown: &[BurnRecord],
+    ) -> u16 {
+        let t = self.theme;
+        let dim = Style::new().fg(t.subtext0);
+        put(buf, area, x, y, "BURN GET     FLOWN   A11", dim);
+        let mut y = y.saturating_add(1);
+        let Some(apollo) = self.mission.rendezvous() else {
+            return y;
+        };
+        for theirs in &apollo.burns {
+            let ours = flown.iter().find(|b| b.name == theirs.name);
+            let (time, dv, colour) = match ours {
+                Some(b) => (
+                    clock(b.start),
+                    format!("{:5.1}", b.total),
+                    if burn_within(b) { t.green } else { t.yellow },
+                ),
+                None => ("—".to_owned(), "    —".to_owned(), t.subtext0),
+            };
+            let line = format!("{:<5}{time:<8}{dv}{:>6.1}", theirs.name, theirs.total);
+            put(buf, area, x, y, &line, Style::new().fg(colour));
+            y = y.saturating_add(1);
+        }
+        let braking: f64 = flown
+            .iter()
+            .filter(|b| b.name == BRAKING)
+            .map(|b| b.total)
+            .sum();
+        put(
+            buf,
+            area,
+            x,
+            y,
+            &format!("{BRAKING:<13}{braking:5.1}"),
+            Style::new().fg(t.text),
+        );
+        y.saturating_add(2)
     }
 }
 
@@ -455,6 +544,73 @@ mod tests {
             assert!(s.contains(part), "{part}\n{s}");
         }
         assert!(!s.contains("TOUCHDOWN"), "{s}");
+    }
+
+    #[test]
+    fn the_rendezvous_lists_the_burns_beside_apollo_11_s() {
+        use apollosim_sim::debrief::rendezvous_score;
+        let t = Theme::default();
+        let trace: Vec<Sample> = (0..=600)
+            .map(|i| Sample {
+                get: 449_460.0 + 17.0 * f64::from(i),
+                altitude: (600.0 - f64::from(i)) * 1_600.0,
+                rate: -60.0 + f64::from(i) / 10.0,
+                fuel: 90.0 - f64::from(i) / 10.0,
+            })
+            .collect();
+        let burn = |name: &'static str, start: f64, total: f64| BurnRecord {
+            name,
+            start,
+            components: [total, 0.0, 0.0],
+            total,
+        };
+        let burns = [
+            burn("CSI", 451_175.5, 51.6),
+            burn("CDH", 454_664.5, 12.3),
+            burn("TPI", 456_964.0, 33.0),
+            burn("MCC1", 458_008.0, 1.1),
+            burn(BRAKING, 459_000.0, 30.1),
+        ];
+        let debrief = Debrief {
+            target: "Columbia",
+            outcome: Some(Outcome::StationKeeping),
+            distance: 40.0,
+            fuel: 30.0,
+            speed: None,
+            score: Some(rendezvous_score(Outcome::StationKeeping, &burns, 30.0)),
+            insertion: None,
+        };
+        let area = Rect::new(0, 0, 160, 46);
+        let mut buf = Buffer::empty(area);
+        DebriefView::new(&t, &trace, debrief, &[])
+            .rendezvous(&burns)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for part in [
+            "RANGE · ft",
+            "RANGE RATE · ft/s",
+            "RCS PROPELLANT · %",
+            "Station-keeping",
+            "FROM COLUMBIA",
+            "131 ft",
+            "30.0 %",
+            "CSI  125:19   51.6  51.5",
+            "TPI  126:56   33.0  25.1",
+            "MCC2 —           —   1.3",
+            "Braking       30.1",
+            "SRC-08, SRC-39",
+        ] {
+            assert!(s.contains(part), "{part}\n{s}");
+        }
+        // TPI off the tolerance: yellow; CSI within: green.
+        let (x, y) = (0..area.height)
+            .find_map(|y| {
+                let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                row.find("TPI  126").map(|i| (i, y))
+            })
+            .unwrap();
+        let col = s.lines().nth(y as usize).unwrap()[..x].chars().count() as u16;
+        assert_eq!(buf[(col, y)].fg, t.yellow);
     }
 
     #[test]

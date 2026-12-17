@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rendezvous with Columbia (APS-103): phase 08 of Apollo 11 can be flown. It starts in lunar
+  orbit at GET 124:51:00, Eagle on its 47.3 by 9.5 n.mi. orbit and Columbia ahead on its 62.4
+  by 56.6, phased so that the nominal coelliptic sequence falls on Apollo 11's times. P20 points
+  the LM at Columbia and tracks it with the rendezvous radar; P32 (CSI), P33 (CDH), P34 (TPI on
+  the 26.6° elevation angle) and P35 (midcourse corrections) compute the burns from the CSI
+  PAD, and P41 shows the velocity to gain (N85) while the crew translates with the RCS. Then the
+  braking, flown on the radar's range and range rate, ends in station-keeping (within 200 ft,
+  under 1 ft/s) or a missed rendezvous (128:15:00, RCS dry, crash). Both computers fly it: the
+  simplified one gains P20, P32–P35, P41 and their nouns; Luminary099 runs its own, the
+  rendezvous radar and the THC wired as hardware. With the scripted crew both reach
+  station-keeping, CSI within 0.1 ft/s of Apollo 11's 51.5. The tapes read RNG and RNG RT,
+  Columbia shows in the window, CAPCOM speaks Ron Evans' calls and Michael Collins calls from
+  Columbia, and the debrief charts the range and range rate against the crew's call-outs, lists
+  the burns beside Apollo 11's and scores the rendezvous. Saved flights record the phase and the
+  THC.
+- THC translation keys (APS-103): `U`/`O`, `L`/`J`, `I`/`K` push the thrust/translation
+  controller up/down, right/left, forward/aft for half a second a press.
+- Time warp ×50 and ×100 (APS-103), for the rendezvous' long coasts.
+
 - Apollo 12 (APS-106): `m` on the mission select screen chooses Apollo 12's powered descent to
   Surveyor III. It starts at GET 110:10:38 from the Apollo 12 mission report's PDI state and
   LM-6's masses; the computer's navigation is 4,200 ft off downrange until the ground uplinks the
@@ -47,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The fuel margin "Apollo 11" is now named "as flown", the load of the mission chosen.
 - With six options, the briefing on the mission select screen lists them in two columns when a
   short terminal leaves too few rows.
+- Simplified computer's DAP (APS-103): inside the deadband it lets a slow drift back toward the
+  attitude run instead of reversing it, and fires no pulse that would not reduce the rate error,
+  so a long attitude hold no longer chatters away the RCS. The descent's pinned states moved by
+  less than the tolerances.
 
 ## [0.1.0] - 2026-12-16
 
