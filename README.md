@@ -110,8 +110,7 @@ No state is shown by colour alone:
 ## Controls
 
 The simulator starts on the mission select screen: `↑`/`↓` (or `k`/`j`) choose a phase of
-Apollo 11 and `Enter` launches it. Only the powered descent can be flown so far; the other phases
-are marked "coming soon". Before launching it, `a` turns the Apollo 11 program alarms on or off,
+Apollo 11 and `Enter` launches it. Phases not built yet are marked "coming soon". Before launching it, `a` turns the Apollo 11 program alarms on or off,
 `b` the boulder fields around the site, `f` cycles the fuel margin (Apollo 11's load, 300 lb
 or 600 lb less), and `c` chooses the computer: the simplified one, or *Luminary099*, the Apollo 11
 flight software itself, on the AGC emulator.
@@ -182,6 +181,26 @@ V50N25 00016 and V01N71. After the second star PRO the star angle difference (V0
 torquing angles (V06N93): the gyros turn the platform back, and ENTR at V50N25 00014 ends P52.
 Comanche055 asks for a program afterwards (flashing V37). MCC-2 flown on a platform left
 unaligned misses its attitude by half a degree.
+
+Phase 09 of Apollo 11, the entry, starts at GET 194:40:00 on the coast home (the transearth
+injection and coast are not flown), Columbia's CSM on the state that reaches table 7-VII's entry
+interface. `j` jumps to two minutes before Apollo 11's CM/SM separation. Key P61 (`V37E61E`) and
+PRO through the Entry PAD's displays: V06N61 (the splash target 13.32°N 169.15°W, lift up),
+V06N60 (max g, entry speed and flight-path angle) and V06N63 (range to go, VIO, time to entry).
+P62 flashes V50N25 00041: PRO separates the service module. PRO V06N61, and the CM turns to the
+entry attitude (V06N22); `j` then jumps to two minutes before entry interface. P63 waits for
+0.05 g; P64 steers the lift (V06N74: roll command, speed, g), finds the up-control solution and
+goes to P65 (V16N69), then P67 to the end of steering at 1,000 ft/s (flashing V16N67). The
+drogues open at 24,000 ft, the mains at 11,000 ft, and the CM lands at 32 ft/s. The cockpit shows
+the Entry PAD, the entry monitor system (g-meter from 0.05 g, range to go, speed), altitude,
+speed, flight-path and bank angles, the peak g and the SM SEP, BLACKOUT, DROGUE, MAIN and SPLASH
+lights, and the ground track to the target; CAPCOM (Evans) and the crew speak Apollo 11's words.
+`a` switches the CM to ATT HOLD and the RHC's roll keys roll it by hand. Both computers fly it:
+with Comanche055 the CM lands about 1.6 n.mi. from the target at a peak of 6.4 g, with the
+simplified CMC about 1.0 n.mi. (Apollo 11:
+1.69 n.mi., 6.56 g). The debrief gives the splashdown's time and place, its miss from the target
+and from Apollo 11's, the peak load and the drogues' time; the score rewards a splashdown within
+2 n.mi. of the target and a peak below 10 g.
 
 Phase 08 of Apollo 11, the rendezvous, starts in lunar orbit at GET 124:51:00: Eagle on its
 47.3 by 9.5 n.mi. orbit, Columbia 160 n.mi. ahead on its 62.4 by 56.6, both coasting, the

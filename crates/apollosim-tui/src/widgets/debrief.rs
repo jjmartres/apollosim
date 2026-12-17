@@ -5,13 +5,16 @@
 //! rate and the RCS propellant against Apollo 11's call-outs, and its summary lists the burns
 //! flown beside Apollo 11's. The translunar cruise (APS-104) has its own view,
 //! [`CruiseDebriefView`]: the distances from the Earth and the Moon, the burns against their
-//! PADs and Apollo 11's, the pericynthion against Apollo 11's.
+//! PADs and Apollo 11's, the pericynthion against Apollo 11's. The entry (APS-105) shares it:
+//! the altitude and the speed, the splashdown's time and place, its miss from the target and from
+//! Apollo 11's, the peak load beside Apollo 11's 6.56 g and the drogues' time.
 
 use apollosim_sim::{
     cruise::{
         CruiseBurn, CruiseSample,
         flight::{APOLLO_11_PERICYNTHION, Alignment, GOOD_ALIGNMENT, Outcome as CruiseOutcome},
         ground::{PLANS, Pad},
+        reentry::{APOLLO_11_PEAK_G, DROGUES, LANDING, Reentry},
         world::APOLLO_11_N93,
     },
     debrief::{Debrief, burn_within},
@@ -446,6 +449,7 @@ pub struct CruiseDebriefView<'a> {
     score: Option<u8>,
     replay: bool,
     alignment: Alignment,
+    entry: Option<Reentry>,
 }
 
 impl<'a> CruiseDebriefView<'a> {
@@ -468,6 +472,15 @@ impl<'a> CruiseDebriefView<'a> {
             score,
             replay: false,
             alignment: Alignment::default(),
+            entry: None,
+        }
+    }
+
+    /// The entry flown (APS-105): its own charts and summary.
+    pub fn entry(self, entry: Reentry) -> Self {
+        Self {
+            entry: Some(entry),
+            ..self
         }
     }
 
@@ -495,6 +508,11 @@ impl Widget for CruiseDebriefView<'_> {
             .last()
             .map_or(first + 1.0, |s| s.get)
             .max(first + 1.0);
+        if let Some(entry) = self.entry {
+            self.entry_charts(buf, [earth_row, moon_row], [first, last]);
+            self.entry_summary(buf, summary, entry);
+            return;
+        }
         let earth: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.earth / NM)).collect();
         let moon: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.moon / NM)).collect();
         let top = |v: &[(f64, f64)], floor: f64| v.iter().fold(floor, |m, &(_, y)| m.max(y));
@@ -531,6 +549,122 @@ impl Widget for CruiseDebriefView<'_> {
 }
 
 impl CruiseDebriefView<'_> {
+    /// The entry's charts: altitude (kft) and speed (ft/s) against time.
+    fn entry_charts(&self, buf: &mut Buffer, rows: [Rect; 2], x: [f64; 2]) {
+        let t = self.theme;
+        let feet = |m: f64| m / 0.3048;
+        let altitude: Vec<(f64, f64)> = self
+            .trace
+            .iter()
+            .map(|s| (s.get, feet(s.earth - apollosim_sim::earth::RADIUS) / 1000.0))
+            .collect();
+        let speed: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, feet(s.speed))).collect();
+        let top = |v: &[(f64, f64)], floor: f64| v.iter().fold(floor, |m, &(_, y)| m.max(y));
+        chart(
+            t,
+            buf,
+            rows[0],
+            "ALTITUDE · kft",
+            t.blue,
+            &altitude,
+            &[],
+            x,
+            [0.0, top(&altitude, 400.0).min(2_000.0)],
+            "Apollo 11",
+        );
+        chart(
+            t,
+            buf,
+            rows[1],
+            "SPEED · ft/s",
+            t.peach,
+            &speed,
+            &[],
+            x,
+            [0.0, top(&speed, 36_000.0)],
+            "Apollo 11",
+        );
+    }
+
+    /// The entry's summary: outcome, score, splashdown, misses, peak load, drogues.
+    fn entry_summary(&self, buf: &mut Buffer, area: Rect, e: Reentry) {
+        let t = self.theme;
+        let title = if self.replay {
+            "DEBRIEF · REPLAY"
+        } else {
+            "DEBRIEF"
+        };
+        let panel = Panel::new(t, title).accent(t.mauve).focused(true);
+        let inner = panel.block().inner(area);
+        panel.render(area, buf);
+        let at = |d: std::time::Duration| SimClock::at(d).to_string();
+        let (outcome, tone, misses) = match self.outcome {
+            None => ("In flight", t.sky, "—".to_owned()),
+            Some(
+                o @ CruiseOutcome::Splashdown {
+                    miss_target,
+                    miss_apollo,
+                    ..
+                },
+            ) => (
+                o.name(),
+                if miss_target <= 2.0 {
+                    t.green
+                } else {
+                    t.yellow
+                },
+                format!("{miss_target:.1} · A11 {miss_apollo:.1} n.mi."),
+            ),
+            Some(o) => (o.name(), t.red, "—".to_owned()),
+        };
+        let score = self
+            .score
+            .map_or_else(|| "—".to_owned(), |s| format!("{s} / 100"));
+        let splash = e.splash.map_or_else(
+            || "—".to_owned(),
+            |s| {
+                format!(
+                    "{} · {:.2} {:.2} (A11 {})",
+                    at(s.at),
+                    s.place.0,
+                    s.place.1,
+                    at(LANDING)
+                )
+            },
+        );
+        let peak = format!("{:.2} g · A11 {APOLLO_11_PEAK_G:.2} g", e.peak_g);
+        let drogues = e.drogues.map_or_else(
+            || "—".to_owned(),
+            |d| format!("{} · A11 {}", at(d), at(DROGUES)),
+        );
+        let rows = [
+            ("OUTCOME", outcome.to_owned(), tone),
+            ("SCORE", score, t.mauve),
+            ("SPLASHDOWN", splash, t.text),
+            ("MISS · TARGET", misses, tone),
+            (
+                "PEAK LOAD",
+                peak,
+                if e.peak_g < 10.0 { t.green } else { t.red },
+            ),
+            ("DROGUES", drogues, t.text),
+        ];
+        let x = inner.x.saturating_add(1);
+        let mut y = inner.y.saturating_add(1);
+        for (name, value, colour) in rows {
+            put(buf, inner, x, y, name, Style::new().fg(t.subtext0));
+            put(
+                buf,
+                inner,
+                x,
+                y.saturating_add(1),
+                &value,
+                Style::new().fg(colour).add_modifier(Modifier::BOLD),
+            );
+            y = y.saturating_add(3);
+        }
+    }
+
     /// The summary: outcome, score, pericynthion, the burns.
     fn summary(&self, buf: &mut Buffer, area: Rect) {
         let t = self.theme;
@@ -1050,5 +1184,62 @@ mod tests {
         // In flight, and nothing to draw.
         CruiseDebriefView::new(&t, &[], &[], &[], None, None).render(area, &mut buf);
         assert!(text(&buf).contains("In flight"));
+    }
+
+    #[test]
+    fn the_entry_debrief_shows_the_splashdown_and_the_peak_load() {
+        use apollosim_sim::cruise::reentry::Splash;
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 120, 30);
+        let trace: Vec<CruiseSample> = (0..20)
+            .map(|k| CruiseSample {
+                get: 702_000.0 + 50.0 * f64::from(k),
+                earth: 6.4e6 + 1.0e5 - 5.0e3 * f64::from(k),
+                moon: 3.8e8,
+                speed: 11_000.0 - 500.0 * f64::from(k),
+                position: apollosim_sim::math::Vec3::new(6.4e6, 0.0, 0.0),
+            })
+            .collect();
+        let entry = Reentry {
+            peak_g: 6.41,
+            drogues: Some(DROGUES),
+            splash: Some(Splash {
+                at: LANDING,
+                place: (13.26, -169.19),
+            }),
+            ..Reentry::default()
+        };
+        let outcome = CruiseOutcome::Splashdown {
+            miss_target: 4.4,
+            miss_apollo: 3.5,
+            peak_g: 6.41,
+        };
+        let mut buf = Buffer::empty(area);
+        CruiseDebriefView::new(&t, &trace, &[], &[], Some(outcome), Some(88))
+            .replay(true)
+            .entry(entry)
+            .render(area, &mut buf);
+        let s: String = buf.content().iter().map(|c| c.symbol()).collect();
+        for text in [
+            "Splashdown",
+            "88 / 100",
+            "195:18:35",
+            "4.4 · A11 3.5",
+            "6.41 g · A11 6.56 g",
+            "ALTITUDE",
+            "REPLAY",
+        ] {
+            assert!(s.contains(text), "{text} in {s}");
+        }
+        let mut buf = Buffer::empty(area);
+        CruiseDebriefView::new(&t, &trace, &[], &[], None, None)
+            .entry(Reentry::default())
+            .render(area, &mut buf);
+        let mut buf = Buffer::empty(area);
+        CruiseDebriefView::new(&t, &trace, &[], &[], Some(CruiseOutcome::Lost), Some(0))
+            .entry(Reentry::default())
+            .render(area, &mut buf);
+        let s: String = buf.content().iter().map(|c| c.symbol()).collect();
+        assert!(s.contains("Lost"));
     }
 }

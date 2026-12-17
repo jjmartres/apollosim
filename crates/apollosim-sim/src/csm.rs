@@ -18,13 +18,21 @@
 //!
 //! Placeholders, named as such in research.md: the S-IVB thrust, flow and pitch programme, the
 //! gimbal rate and arm, and the quad geometry.
+//!
+//! The entry (APS-105) adds the CSM alone, after the LM is gone, and the command module alone
+//! after CM/SM separation: its mass and inertia [SRC-08], its 12 reaction control jets on the
+//! same channel bits as the SM's ([`cm_jet`], research R5), its trim aerodynamics with the lift
+//! rolled by the bank (research R4) and its parachutes ([`crate::entry::els`]).
 
 use std::time::Duration;
 
 use apollosim_agc::io::{Commands, Engine, Jets};
 
 use crate::{
+    atmosphere,
     dynamics::{Derivative, Model},
+    earth,
+    entry::{aero, els::Chutes},
     math::{Quat, Vec3},
     state::{Masses, State},
 };
@@ -87,6 +95,108 @@ pub const SIVB_THRUST: f64 = 900_000.0;
 pub const SIVB_FLOW: f64 = SIVB_THRUST / 4_130.0;
 /// The S-IVB propellant at ignition, kg: enough for 360 s.
 pub const SIVB_PROPELLANT: f64 = SIVB_FLOW * 360.0;
+
+/// The CSM alone before CM/SM separation: 26,656.5 lb [SRC-08 mass properties table].
+pub const CSM_MASS: f64 = 26_656.5 * LB;
+/// Its moments of inertia, kg m² [SRC-08].
+pub const CSM_INERTIA: Vec3 = Vec3::new(
+    15_406.0 * SLUG_FT2,
+    49_739.0 * SLUG_FT2,
+    51_338.0 * SLUG_FT2,
+);
+/// The command module after separation: 12,107.4 lb [SRC-08].
+pub const CM_MASS: f64 = 12_107.4 * LB;
+/// The command module at entry interface, at drogue deployment, at main parachute deployment
+/// and at landing, kg [SRC-08].
+pub const CM_MASSES: [f64; 4] = [12_095.5 * LB, 11_603.7 * LB, 11_318.9 * LB, 10_873.0 * LB];
+/// The command module's moments of inertia at entry, kg m² [SRC-08].
+pub const CM_INERTIA: Vec3 = Vec3::new(6_253.0 * SLUG_FT2, 5_463.0 * SLUG_FT2, 4_994.0 * SLUG_FT2);
+/// One CM RCS jet's thrust, N (93 lbf, handbook value, placeholder).
+pub const CM_JET_THRUST: f64 = 93.0 * LBF;
+/// The CM roll jets' arm about the X axis, m (placeholder).
+pub const CM_ROLL_ARM: f64 = 1.0;
+/// The CM pitch and yaw jets' arm, m (placeholder).
+pub const CM_PITCH_ARM: f64 = 1.5;
+/// The CM's aerodynamic stiffness toward trim in pitch and yaw, N·m per radian per pascal of
+/// dynamic pressure (placeholder: a period of about 2 s at the peak load).
+pub const TRIM_STIFFNESS: f64 = 3.5;
+
+/// The SM jet number the channel bits name, as the CM jet they drive after the RCS transfer
+/// (research R5): the axis (0 roll, 1 pitch, 2 yaw) and the sense. The entry DAP's codes,
+/// channel 5 +P 00005, −P 00012, +Y 00120, −Y 00240, channel 6 +R 00005, −R 00012 [SRC-02
+/// `CM_ENTRY_DIGITAL_AUTOPILOT.agc`], land on the SM jets that turn the CSM the same way.
+pub fn cm_jet(n: u8) -> Option<(usize, f64)> {
+    match n {
+        1 | 10 => Some((1, 1.0)),
+        2 | 9 => Some((1, -1.0)),
+        13 | 6 => Some((2, 1.0)),
+        14 | 5 => Some((2, -1.0)),
+        3 | 7 | 11 | 15 => Some((0, 1.0)),
+        4 | 8 | 12 | 16 => Some((0, -1.0)),
+        _ => None,
+    }
+}
+
+/// The air's velocity relative to the spacecraft's, inertial: the velocity less the Earth's
+/// rotation at the position.
+pub fn relative_wind(state: &State) -> Vec3 {
+    state.velocity - Vec3::new(0.0, 0.0, earth::ROTATION).cross(state.position)
+}
+
+/// The direction of the lift for the CM at `attitude` in the wind `u` (unit, the direction of
+/// travel through the air): its body Z axis square to the wind (research R4). `None` when Z
+/// lies along the wind.
+pub fn lift_direction(attitude: Quat, u: Vec3) -> Option<Vec3> {
+    let z = attitude.rotate(Vec3::new(0.0, 0.0, 1.0));
+    let across = z - u * z.dot(u);
+    let n = across.norm();
+    (n > 1e-9).then(|| across * (1.0 / n))
+}
+
+/// The lift-up direction at `position` for the wind `u`: the local vertical square to it.
+pub fn lift_up(position: Vec3, u: Vec3) -> Vec3 {
+    let up = position * (1.0 / position.norm());
+    let across = up - u * up.dot(u);
+    across * (1.0 / across.norm())
+}
+
+/// The bank angle, rad: the lift's angle from lift up, positive toward the right of the
+/// direction of travel.
+pub fn bank(attitude: Quat, position: Vec3, u: Vec3) -> f64 {
+    let Some(lift) = lift_direction(attitude, u) else {
+        return 0.0;
+    };
+    let up = lift_up(position, u);
+    let right = u.cross(up);
+    apollosim_agc::trig::atan2(lift.dot(right), lift.dot(up))
+}
+
+/// The CM's attitude trimmed at `alpha` (degrees, from +X to the direction of travel) in the
+/// wind `u`, its lift along `lift` (unit, square to `u`): the apex tilted toward the lift.
+pub fn trimmed(u: Vec3, lift: Vec3, alpha: f64) -> Quat {
+    let a = (180.0 - alpha).to_radians();
+    let (s, c) = (apollosim_agc::trig::sin(a), apollosim_agc::trig::cos(a));
+    let x = u * -c + lift * s;
+    let z = lift * c + u * s;
+    from_axes(x, z.cross(x), z)
+}
+
+/// The command module's masses after separation.
+pub fn cm_masses() -> Masses {
+    Masses {
+        dry: CM_MASS,
+        ..Masses::default()
+    }
+}
+
+/// The CSM's masses before separation.
+pub fn csm_masses() -> Masses {
+    Masses {
+        dry: CSM_MASS - RCS_LOADED / 2.0,
+        rcs: [RCS_LOADED / 4.0, RCS_LOADED / 4.0],
+        ..Masses::default()
+    }
+}
 
 /// The masses of the docked spacecraft at the end of transposition and docking.
 pub fn docked_masses() -> Masses {
@@ -177,6 +287,13 @@ pub enum Stage {
     },
     /// Columbia and Eagle docked.
     Docked,
+    /// Columbia alone, the LM gone (APS-105).
+    Csm,
+    /// The command module alone after CM/SM separation, with its parachutes (APS-105).
+    Cm {
+        /// The parachutes.
+        chutes: Chutes,
+    },
 }
 
 /// The S-IVB's pitch programme: the thrust above the local horizontal, rad, `t` seconds after
@@ -283,9 +400,78 @@ impl Csm {
         gimballed(self.gimbal[0] + SPS_BIAS[0], self.gimbal[1] + SPS_BIAS[1])
     }
 
-    /// The moments of inertia at `mass`, kg m²: table B-1's, in proportion to the mass.
-    pub fn inertia(mass: f64) -> Vec3 {
-        DOCKED_INERTIA * (mass / DOCKED_MASS)
+    /// The CSM alone, the SPS off (APS-105).
+    pub fn alone() -> Self {
+        Csm {
+            stage: Stage::Csm,
+            ..Self::docked()
+        }
+    }
+
+    /// The moments of inertia at `mass`, kg m²: table B-1's docked ones in proportion to the
+    /// mass, or the CSM's or the CM's [SRC-08].
+    pub fn inertia(&self, mass: f64) -> Vec3 {
+        match self.stage {
+            Stage::Sivb { .. } | Stage::Docked => DOCKED_INERTIA * (mass / DOCKED_MASS),
+            Stage::Csm => CSM_INERTIA * (mass / CSM_MASS),
+            Stage::Cm { .. } => CM_INERTIA,
+        }
+    }
+
+    /// The command module's forces and torques: the air (with the parachutes) and the jets.
+    fn cm(&self, met: Duration, state: &State, chutes: Chutes) -> Derivative {
+        let mass = state.masses.total();
+        let mut d = Derivative::default();
+        let mut force = Vec3::ZERO;
+        let mut torque = Vec3::ZERO;
+        let i = CM_INERTIA;
+        let w = state.rates;
+        let wind = relative_wind(state);
+        let speed = wind.norm();
+        let altitude = state.position.norm() - earth::RADIUS;
+        if speed > 1e-3 {
+            let u = wind * (1.0 / speed);
+            let air = atmosphere::at(altitude);
+            let q = 0.5 * air.density * speed * speed;
+            let (alpha, cl, cd) = aero::trim(speed / air.sound);
+            let chute = chutes.drag_area(met.as_secs_f64());
+            force = force - u * (q * (cd * aero::REFERENCE_AREA + chute));
+            let lift = lift_direction(state.attitude, u);
+            let wanted = match (chutes, lift) {
+                (Chutes::Stowed, Some(l)) => {
+                    force = force + l * (q * cl * aero::REFERENCE_AREA);
+                    trimmed(u, l, alpha).rotate(Vec3::new(1.0, 0.0, 0.0))
+                }
+                // Under the parachutes the CM hangs apex up, along the wind.
+                _ => -u,
+            };
+            let x = state.attitude.rotate(Vec3::new(1.0, 0.0, 0.0));
+            let error = state.attitude.conjugate().rotate(x.cross(wanted));
+            let k = TRIM_STIFFNESS * q;
+            let damping = [1.4 * (k * i.y).sqrt(), 1.4 * (k * i.z).sqrt()];
+            torque = torque
+                + Vec3::new(
+                    0.0,
+                    k * error.y - damping[0] * w.y,
+                    k * error.z - damping[1] * w.z,
+                );
+        }
+        for n in 1..=16 {
+            if self.jets.fires(n)
+                && let Some((axis, sense)) = cm_jet(n)
+            {
+                let arm = if axis == 0 { CM_ROLL_ARM } else { CM_PITCH_ARM };
+                let mut t = [0.0; 3];
+                t[axis] = sense * CM_JET_THRUST * arm;
+                torque = torque + Vec3::new(t[0], t[1], t[2]);
+            }
+        }
+        d.acceleration = force * (1.0 / mass);
+        d.torque = torque;
+        let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+        let net = torque - w.cross(momentum);
+        d.angular_acceleration = Vec3::new(net.x / i.x, net.y / i.y, net.z / i.z);
+        d
     }
 }
 
@@ -315,7 +501,8 @@ impl Model for Csm {
                     d.flow.descent = -SIVB_FLOW;
                 }
             }
-            Stage::Docked => {
+            Stage::Cm { chutes } => return self.cm(met, state, chutes),
+            Stage::Docked | Stage::Csm => {
                 let mut force = Vec3::ZERO;
                 let mut torque = Vec3::ZERO;
                 if self.sps && state.masses.descent > 0.0 {
@@ -342,7 +529,7 @@ impl Model for Csm {
                 }
                 d.acceleration = state.attitude.rotate(force) * (1.0 / mass);
                 d.torque = torque;
-                let i = Self::inertia(mass);
+                let i = self.inertia(mass);
                 let w = state.rates;
                 let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
                 let net = torque - w.cross(momentum);
@@ -513,5 +700,162 @@ mod tests {
             );
             assert!((q.norm() - 1.0).abs() < 1e-12);
         }
+    }
+    /// A CM at 60 km, 7 km/s eastward over the equator, trimmed with the lift at `bank`.
+    fn entering(bank: f64) -> State {
+        let r = Vec3::new(earth::RADIUS + 60_000.0, 0.0, 0.0);
+        let v = Vec3::new(0.0, 7_000.0, 0.0);
+        let mut s = State {
+            position: r,
+            velocity: v,
+            masses: cm_masses(),
+            ..State::default()
+        };
+        let u = relative_wind(&s);
+        let u = u * (1.0 / u.norm());
+        let up = lift_up(r, u);
+        let right = u.cross(up);
+        let lift = up * apollosim_agc::trig::cos(bank) + right * apollosim_agc::trig::sin(bank);
+        let mach = relative_wind(&s).norm() / atmosphere::at(60_000.0).sound;
+        s.attitude = trimmed(u, lift, aero::trim(mach).0);
+        s
+    }
+
+    fn cm() -> Csm {
+        Csm {
+            stage: Stage::Cm {
+                chutes: Chutes::Stowed,
+            },
+            ..Csm::docked()
+        }
+    }
+
+    #[test]
+    fn the_cm_jets_turn_it_about_their_axes() {
+        let state = State {
+            masses: cm_masses(),
+            position: Vec3::new(1e9, 0.0, 0.0),
+            velocity: Vec3::new(0.0, 0.0, 0.0),
+            ..State::default()
+        };
+        for (rotation, axis) in [([1, 0, 0], 0), ([0, 1, 0], 1), ([0, 0, 1], 2)] {
+            for sense in [1i8, -1] {
+                let mut csm = cm();
+                let mut r = [0i8; 3];
+                r[axis] = rotation[axis] * sense;
+                csm.jets = jets_for(r, 0);
+                let d = csm.derivative(Duration::ZERO, &state);
+                let a = [
+                    d.angular_acceleration.x,
+                    d.angular_acceleration.y,
+                    d.angular_acceleration.z,
+                ];
+                assert!(a[axis] * f64::from(sense) > 0.0, "{r:?} {a:?}");
+                for (k, other) in a.iter().enumerate() {
+                    if k != axis {
+                        assert!(other.abs() < 1e-12);
+                    }
+                }
+                assert!(d.acceleration.norm() < 1e-9);
+            }
+        }
+        // Two roll jets: about 5.6°/s².
+        let mut csm = cm();
+        csm.jets = jets_for([1, 0, 0], 0);
+        let roll = csm
+            .derivative(Duration::ZERO, &state)
+            .angular_acceleration
+            .x;
+        assert!(
+            (roll.to_degrees() - 5.6).abs() < 0.2,
+            "{}",
+            roll.to_degrees()
+        );
+        assert_eq!(cm_jet(17), None);
+    }
+
+    #[test]
+    fn the_bank_turns_the_lift() {
+        for bank_deg in [0.0_f64, 60.0, 180.0, -90.0] {
+            let s = entering(bank_deg.to_radians());
+            let u = relative_wind(&s);
+            let u = u * (1.0 / u.norm());
+            let b = bank(s.attitude, s.position, u).to_degrees();
+            let wrapped = (b - bank_deg + 540.0).rem_euclid(360.0) - 180.0;
+            assert!(wrapped.abs() < 1e-6, "{bank_deg} {b}");
+            let d = cm().derivative(Duration::ZERO, &s);
+            let up = lift_up(s.position, u);
+            // Lift up raises, lift down lowers; drag slows.
+            let vertical = d.acceleration.dot(up);
+            let expected = apollosim_agc::trig::cos(bank_deg.to_radians());
+            assert!(vertical * expected >= -1e-9, "{bank_deg} {vertical}");
+            assert!(d.acceleration.dot(u) < 0.0);
+            // Trimmed: no pitch or yaw torque.
+            assert!(
+                d.torque.y.abs() < 1e-6 && d.torque.z.abs() < 1e-6,
+                "{:?}",
+                d.torque
+            );
+        }
+        // Lift over drag is table I's.
+        let s = entering(0.0);
+        let d = cm().derivative(Duration::ZERO, &s);
+        let u = relative_wind(&s);
+        let u = u * (1.0 / u.norm());
+        let along = d.acceleration.dot(u).abs();
+        let across = (d.acceleration - u * d.acceleration.dot(u)).norm();
+        let mach = relative_wind(&s).norm() / atmosphere::at(60_000.0).sound;
+        let (cl, cd) = aero::coefficients(mach);
+        assert!((across / along - cl / cd).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_air_restores_the_trim() {
+        let mut s = entering(0.0);
+        // Pitched 5° off trim: the torque pitches it back.
+        s.attitude = s.attitude * crate::optics::turn(Vec3::new(0.0, 0.087, 0.0));
+        let d = cm().derivative(Duration::ZERO, &s);
+        assert!(d.torque.y < 0.0, "{:?}", d.torque);
+        s.attitude = entering(0.0).attitude * crate::optics::turn(Vec3::new(0.0, 0.0, 0.087));
+        let d = cm().derivative(Duration::ZERO, &s);
+        assert!(d.torque.z < 0.0, "{:?}", d.torque);
+        // The rates are damped.
+        let mut s = entering(0.0);
+        s.rates = Vec3::new(0.0, 0.1, -0.1);
+        let d = cm().derivative(Duration::ZERO, &s);
+        assert!(d.torque.y < 0.0 && d.torque.z > 0.0);
+    }
+
+    #[test]
+    fn under_the_mains_it_comes_down_slowly() {
+        let mut s = State {
+            position: Vec3::new(earth::RADIUS + 100.0, 0.0, 0.0),
+            masses: Masses {
+                dry: crate::entry::els::LANDING_MASS,
+                ..Masses::default()
+            },
+            ..State::default()
+        };
+        // Falling at 32 ft/s, the air turning with the Earth.
+        s.velocity = Vec3::new(0.0, 0.0, earth::ROTATION).cross(s.position)
+            - s.position * (9.75 / s.position.norm());
+        let csm = Csm {
+            stage: Stage::Cm {
+                chutes: Chutes::Mains { deployed: -60.0 },
+            },
+            ..Csm::docked()
+        };
+        let d = csm.derivative(Duration::ZERO, &s);
+        let up = s.position * (1.0 / s.position.norm());
+        let g = 9.806_65;
+        // The drag about balances gravity (the standard's g at sea level).
+        assert!(
+            (d.acceleration.dot(up) - g).abs() < 0.2,
+            "{}",
+            d.acceleration.dot(up)
+        );
+        assert_eq!(Csm::alone().inertia(CSM_MASS), CSM_INERTIA);
+        assert!((csm_masses().total() - CSM_MASS).abs() < 1e-9);
+        assert!((CM_MASSES[3] - crate::entry::els::LANDING_MASS).abs() < 1e-9);
     }
 }

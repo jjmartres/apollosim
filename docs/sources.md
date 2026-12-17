@@ -175,6 +175,56 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   precessed to July 1969 by `scripts/bright-stars.py` into `stars_table.rs`.
 - **Epics**: APS-100.
 
+#### SRC-43 · Apollo Flight Journal — Apollo 11, Day 9: approach and entry
+
+- **What**: the annotated transcript of Apollo 11's last day: the Entry PAD read up by CAPCOM
+  Evans at 191:43:57 and updated at 194:16:57, the CM/SM separation, the entry interface, the
+  blackout, the drogues, the mains and the splashdown, with the public affairs predictions.
+- **Author**: David Woods, Frank O'Brien and others (Apollo Flight Journal, NASA History).
+- **Version**: exact (the transcript).
+- **Link**: <https://apollojournals.org/afj/ap11fj/26day9-approach-earth.html> and
+  <https://apollojournals.org/afj/ap11fj/27day9-entry.html> (links checked 2026-12-17).
+- **Rights**: NASA transcript (public domain); the commentary is quoted for facts only.
+- **Usage**: the PAD (splash target, EMS range to go and speed, blackout times), the event
+  times and CAPCOM's calls of the entry (APS-105); cite as `[SRC-43 GET 195:03:06]`.
+- **Epics**: APS-100.
+
+#### SRC-44 · Apollo Experience Report — Earth Landing System (TN D-7437)
+
+- **What**: the CM's landing system: the forward heat shield jettison and drogue deployment at
+  24,000 ft, the mains at 11,000 ft, reefing, and the splashdown speeds (32 ft/s on three mains,
+  36 ft/s on two).
+- **Author**: Robert B. West (NASA Manned Spacecraft Center), November 1973.
+- **Version**: exact.
+- **Link**: <https://ntrs.nasa.gov/api/citations/19740003586/downloads/19740003586.pdf> (link
+  checked 2026-12-17).
+- **Rights**: NASA technical note (public domain).
+- **Usage**: the parachute sequence of the entry (APS-105).
+- **Epics**: APS-100.
+
+#### SRC-45 · Apollo Experience Report — Mission Planning for Apollo Entry (TN D-6725)
+
+- **What**: the entry corridor, the guidance's phases and table I, the trim aerodynamic
+  coefficients of Apollo 11's command module by Mach number.
+- **Author**: Claude A. Graves and Jon C. Harpold (NASA Manned Spacecraft Center), March 1972.
+- **Version**: exact.
+- **Link**: <https://ntrs.nasa.gov/api/citations/19720013191/downloads/19720013191.pdf> (link
+  checked 2026-12-17).
+- **Rights**: NASA technical note (public domain).
+- **Usage**: the CM's lift and drag (APS-105), the guidance phases beside SRC-02.
+- **Epics**: APS-100.
+
+#### SRC-46 · Entry Aerodynamics at Lunar Return Conditions Obtained from the Flight of Apollo 4 (TN D-5399)
+
+- **What**: flight-derived entry aerodynamics of the Apollo CM; the reference area 129.35 ft².
+- **Author**: Ernest R. Hillje (NASA Manned Spacecraft Center), October 1969.
+- **Version**: exact.
+- **Link**: <https://ntrs.nasa.gov/api/citations/19690029435/downloads/19690029435.pdf> (link
+  checked 2026-12-17).
+- **Rights**: NASA technical note (public domain).
+- **Usage**: the CM's aerodynamic reference area (APS-105).
+- **Epics**: APS-100.
+
 #### SRC-31 · yaAGC emulator engine (Virtual AGC)
 
 - **What**: `agc_engine.c`, the instruction-level engine of the yaAGC emulator, which runs the
@@ -612,7 +662,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
-| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-39, SRC-40, SRC-41, SRC-42, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 11 rendezvous (APS-103): orbits and burns from SRC-08; PAD, call-outs and calls from SRC-39; P20, P32–P35, P41 and the rendezvous radar interface from SRC-01 (`P20-P25.agc`, `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`, `LEM_GEOMETRY.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Command module (APS-114): the rope SRC-40 and its source map; the CSM wiring from SRC-02 (ADR 0003). Translunar cruise (APS-104): trajectory, burns and masses from SRC-08 tables 7-II, 7-III and B-1; PADs, calls and crew actions from SRC-41; P30, P40 (the SPS mechanical bias PBIAS and YBIAS, impulsive burns unsteered), the CSM channels and the ephemeris padload from SRC-02. CM navigation (APS-112): the P52s, stars and torquing angles from SRC-41; P51-P53, R52–R55, the optics geometry (SXTNB, NB1NB2), OPTDRIVE, MARKRUPT and the gyro torquing from SRC-02; the background stars from SRC-42. Later phases need their own sources (see Gaps). |
+| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-39, SRC-40, SRC-41, SRC-42, SRC-43, SRC-44, SRC-45, SRC-46, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 11 rendezvous (APS-103): orbits and burns from SRC-08; PAD, call-outs and calls from SRC-39; P20, P32–P35, P41 and the rendezvous radar interface from SRC-01 (`P20-P25.agc`, `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`, `LEM_GEOMETRY.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Command module (APS-114): the rope SRC-40 and its source map; the CSM wiring from SRC-02 (ADR 0003). Translunar cruise (APS-104): trajectory, burns and masses from SRC-08 tables 7-II, 7-III and B-1; PADs, calls and crew actions from SRC-41; P30, P40 (the SPS mechanical bias PBIAS and YBIAS, impulsive burns unsteered), the CSM channels and the ephemeris padload from SRC-02. CM navigation (APS-112): the P52s, stars and torquing angles from SRC-41; P51-P53, R52–R55, the optics geometry (SXTNB, NB1NB2), OPTDRIVE, MARKRUPT and the gyro torquing from SRC-02; the background stars from SRC-42. Entry (APS-105): the entry interface, the landing, the masses and inertias from SRC-08 (table 7-VII, §7.5, §8.6.7); the Entry PAD, times and calls from SRC-43; the landing system from SRC-44; the trim aerodynamics from SRC-45 and the reference area from SRC-46; P61–P67, the entry guidance, the entry DAP and the pad loads from SRC-02 (`P61-P67.agc`, `REENTRY_CONTROL.agc`, `CM_ENTRY_DIGITAL_AUTOPILOT.agc`, `ENTRY_LEXICON.agc`). Later phases need their own sources (see Gaps). |
 
 ## Gaps
 
@@ -637,7 +687,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | Colossus 2A GSOP (R-577 Sections 4/5) | The CM programs' intended procedures and equations | APS-100 | The Comanche055 code (SRC-02) |
 | CSM-107 prelaunch erasable load | Comanche055's pad loads (EMDOT, LAD, LOD, the TVC and DAP data) | APS-100 | The values the code needs, from SRC-08 and the code's defaults, each named a placeholder (ADR 0003) |
 | CSM Operations Handbook and Data Book (SPS, SM and CM RCS geometry, inertia, entry aerodynamics, parachutes) | CSM and CM dynamics | APS-100 | SPS thrust and flow from SRC-02 (`FENG`, `3MDOT`); the rest placeholders until a source is found per story |
-| Apollo 11 translunar and transearth trajectory (TLI state, midcourse, LOI, entry interface, splashdown) | The cruise and entry phases | APS-100 | Partly closed (APS-104): TLI, the evasive burn, MCC-2 and LOI from SRC-08 tables 7-II and 7-III; the S-IVB's thrust and pitch programme are placeholders fitted to them. Entry and splashdown remain |
+| Apollo 11 translunar and transearth trajectory (TLI state, midcourse, LOI, entry interface, splashdown) | The cruise and entry phases | APS-100 | Partly closed (APS-104): TLI, the evasive burn, MCC-2 and LOI from SRC-08 tables 7-II and 7-III; the S-IVB's thrust and pitch programme are placeholders fitted to them. Closed for the entry (APS-105): table 7-VII, SRC-43, SRC-44, SRC-45; the transearth injection and coast remain |
 
 ## Citing sources
 

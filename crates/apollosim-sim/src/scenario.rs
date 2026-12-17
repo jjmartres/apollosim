@@ -153,6 +153,7 @@ impl Options {
             (FlightPhase::Ascent, Some(ascent), _) => ascent.start,
             (FlightPhase::Rendezvous, _, Some(rendezvous)) => rendezvous.start,
             (FlightPhase::Translunar, _, _) => crate::cruise::world::START,
+            (FlightPhase::Entry, _, _) => crate::cruise::reentry::START,
             _ => self.mission.descent().start(),
         }
     }
@@ -161,7 +162,10 @@ impl Options {
     pub fn ascent(&self) -> Option<&'static Ascent> {
         match self.phase {
             FlightPhase::Ascent => self.mission.ascent(),
-            FlightPhase::Descent | FlightPhase::Rendezvous | FlightPhase::Translunar => None,
+            FlightPhase::Descent
+            | FlightPhase::Rendezvous
+            | FlightPhase::Translunar
+            | FlightPhase::Entry => None,
         }
     }
 
@@ -169,7 +173,10 @@ impl Options {
     pub fn rendezvous(&self) -> Option<&'static Rendezvous> {
         match self.phase {
             FlightPhase::Rendezvous => self.mission.rendezvous(),
-            FlightPhase::Descent | FlightPhase::Ascent | FlightPhase::Translunar => None,
+            FlightPhase::Descent
+            | FlightPhase::Ascent
+            | FlightPhase::Translunar
+            | FlightPhase::Entry => None,
         }
     }
 }
@@ -187,6 +194,16 @@ pub enum FlightPhase {
     /// Phase 02: translunar injection and the midcourse corrections, in the command module
     /// (APS-104), flown by [`crate::cruise::Cruise`].
     Translunar,
+    /// Phase 09: the entry and splashdown, in the command module (APS-105), flown by
+    /// [`crate::cruise::Cruise`] too.
+    Entry,
+}
+
+impl FlightPhase {
+    /// Whether the command module flies it, as a [`crate::cruise::Cruise`].
+    pub fn command_module(self) -> bool {
+        matches!(self, FlightPhase::Translunar | FlightPhase::Entry)
+    }
 }
 
 impl Default for Options {
@@ -482,6 +499,7 @@ impl Recording {
             FlightPhase::Ascent => Some("ascent"),
             FlightPhase::Rendezvous => Some("rendezvous"),
             FlightPhase::Translunar => Some("translunar"),
+            FlightPhase::Entry => Some("entry"),
         };
         if let Some(phase) = phase {
             text = text.replacen(" site_update=", &format!(" phase={phase} site_update="), 1);
@@ -568,6 +586,7 @@ impl Recording {
             Some((_, "ascent")) if mission.ascent().is_some() => FlightPhase::Ascent,
             Some((_, "rendezvous")) if mission.rendezvous().is_some() => FlightPhase::Rendezvous,
             Some((_, "translunar")) if mission == Mission::Apollo11 => FlightPhase::Translunar,
+            Some((_, "entry")) if mission == Mission::Apollo11 => FlightPhase::Entry,
             Some((_, v)) => return Err(format!("line {n}: phase={v}")),
         };
         let options = Options {
@@ -601,16 +620,12 @@ impl Recording {
                     None => return Err(format!("line {n}: key {rest}")),
                 },
                 (Some("crew"), rest) => Act::Crew(crew_from(rest, n)?),
-                (Some("jump"), "") if phase == FlightPhase::Translunar => Act::Jump,
-                (Some("optics"), rest) if phase == FlightPhase::Translunar => {
+                (Some("jump"), "") if phase.command_module() => Act::Jump,
+                (Some("optics"), rest) if phase.command_module() => {
                     Act::Optics(OpticsControls::from_text(rest, n)?)
                 }
-                (Some("mark"), "") if phase == FlightPhase::Translunar => {
-                    Act::Mark { reject: false }
-                }
-                (Some("reject"), "") if phase == FlightPhase::Translunar => {
-                    Act::Mark { reject: true }
-                }
+                (Some("mark"), "") if phase.command_module() => Act::Mark { reject: false },
+                (Some("reject"), "") if phase.command_module() => Act::Mark { reject: true },
                 _ => return Err(format!("line {n}: {line}")),
             };
             acts.push((at, act));

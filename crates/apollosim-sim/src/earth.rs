@@ -23,6 +23,10 @@ pub const MU: f64 = 3.986_004_418e14;
 /// The Earth's equatorial radius, m (WGS 84).
 pub const RADIUS: f64 = 6_378_137.0;
 
+/// The Earth's flattening (WGS 84): the entry measures altitudes above the ellipsoid and
+/// latitudes as geodetic, as the mission report does (APS-105).
+pub const FLATTENING: f64 = 1.0 / 298.257_223_563;
+
 /// The Earth's rotation rate, rad/s (sidereal).
 pub const ROTATION: f64 = 7.292_115_146_7e-5;
 
@@ -107,7 +111,68 @@ pub fn geographic(position: Vec3, get: f64) -> (f64, f64) {
     (latitude.to_degrees(), longitude.to_degrees())
 }
 
+/// The geocentric latitude (degrees) of a geodetic latitude (degrees) on the ellipsoid.
+pub fn geocentric(geodetic: f64) -> f64 {
+    let p = geodetic.to_radians();
+    let k = (1.0 - FLATTENING) * (1.0 - FLATTENING);
+    apollosim_agc::trig::atan2(k * sin(p), cos(p)).to_degrees()
+}
+
+/// The geodetic latitude (degrees) of a geocentric latitude (degrees) on the ellipsoid.
+pub fn geodetic(geocentric: f64) -> f64 {
+    let p = geocentric.to_radians();
+    let k = (1.0 - FLATTENING) * (1.0 - FLATTENING);
+    apollosim_agc::trig::atan2(sin(p), k * cos(p)).to_degrees()
+}
+
+/// The ellipsoid's radius (m) at a geocentric latitude (degrees).
+pub fn ellipsoid_radius(geocentric: f64) -> f64 {
+    let s = sin(geocentric.to_radians());
+    let b = RADIUS * (1.0 - FLATTENING);
+    let c = cos(geocentric.to_radians());
+    RADIUS * b / ((b * c) * (b * c) + (RADIUS * s) * (RADIUS * s)).sqrt()
+}
+
+/// The height of `position` above the ellipsoid, m (along the radius, close enough at entry
+/// altitudes).
+pub fn altitude(position: Vec3) -> f64 {
+    let r = position.norm();
+    let latitude = apollosim_agc::trig::asin((position.z / r).clamp(-1.0, 1.0));
+    r - ellipsoid_radius(latitude.to_degrees())
+}
+
+/// The great-circle distance (m, on [`RADIUS`]) between two points given by latitude and
+/// longitude, degrees.
+pub fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (p1, p2) = (a.0.to_radians(), b.0.to_radians());
+    let dl = (b.1 - a.1).to_radians();
+    let x = cos(p2) * sin(dl);
+    let y = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl);
+    let z = sin(p1) * sin(p2) + cos(p1) * cos(p2) * cos(dl);
+    RADIUS * apollosim_agc::trig::atan2((x * x + y * y).sqrt(), z)
+}
+
 /// The Earth's gravitational acceleration at `position`, m/s²: −μ r/|r|³.
+/// The Earth's second zonal harmonic, J2 (WGS 84).
+pub const J2: f64 = 1.082_63e-3;
+
+/// The flattening's pull, J2, at `position` (inertial, the pole on Z), m/s²: the entry's
+/// navigation in Comanche055 carries it (APS-105), so its world does.
+pub fn j2(position: Vec3) -> Vec3 {
+    let r = position.norm();
+    if r == 0.0 {
+        return Vec3::ZERO;
+    }
+    let z = position.z / r;
+    let k = -1.5 * J2 * MU * RADIUS * RADIUS / r.powi(4);
+    Vec3::new(
+        k * (1.0 - 5.0 * z * z) * position.x / r,
+        k * (1.0 - 5.0 * z * z) * position.y / r,
+        k * (3.0 - 5.0 * z * z) * z,
+    )
+}
+
+/// The Earth's pull as a point mass at `position`, m/s².
 pub fn gravity(position: Vec3) -> Vec3 {
     let r = position.norm();
     if r == 0.0 {
@@ -127,6 +192,18 @@ mod tests {
         // JD 2440419.063889 (Meeus' algorithm 7.1 for 1969 July 16.5639).
         assert!((LAUNCH_JD - 2_440_419.063_889).abs() < 1e-6);
         assert!((julian_date(86_400.0) - LAUNCH_JD - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn j2_pulls_the_equator_and_pushes_the_poles() {
+        let equator = j2(Vec3::new(RADIUS, 0.0, 0.0));
+        assert!(
+            equator.x < 0.0 && (equator.x + 0.0159).abs() < 0.0005,
+            "{equator:?}"
+        );
+        let pole = j2(Vec3::new(0.0, 0.0, RADIUS));
+        assert!(pole.z > 0.0 && (pole.z - 0.0318).abs() < 0.001, "{pole:?}");
+        assert_eq!(j2(Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]
@@ -177,5 +254,24 @@ mod tests {
         let g = gravity(Vec3::new(RADIUS, 0.0, 0.0));
         assert!((g.x + MU / (RADIUS * RADIUS)).abs() < 1e-12 && g.y == 0.0);
         assert_eq!(gravity(Vec3::ZERO), Vec3::ZERO);
+    }
+    #[test]
+    fn the_ellipsoid_s_latitudes_and_radius() {
+        // 13.32°N geodetic is 0.085° lower geocentric: 5 n.mi., why the entry needs it.
+        assert!(
+            (geocentric(13.32) - 13.234).abs() < 0.001,
+            "{}",
+            geocentric(13.32)
+        );
+        assert!((geodetic(geocentric(13.32)) - 13.32).abs() < 1e-9);
+        assert_eq!(geocentric(0.0), 0.0);
+        assert!((ellipsoid_radius(0.0) - RADIUS).abs() < 1e-6);
+        assert!((ellipsoid_radius(90.0) - 6_356_752.314).abs() < 0.01);
+        let p = Vec3::new(0.0, 0.0, ellipsoid_radius(90.0) + 100.0);
+        assert!((altitude(p) - 100.0).abs() < 1e-6);
+        // One degree of longitude on the equator: 60 n.mi. on this sphere, about.
+        let d = distance((0.0, 10.0), (0.0, 11.0));
+        assert!((d - RADIUS * 1f64.to_radians()).abs() < 1e-6);
+        assert!(distance((13.3, -169.15), (13.3, -169.15)) < 1e-6);
     }
 }

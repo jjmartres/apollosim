@@ -1916,3 +1916,13 @@ that the crew comes home.
 - **Computers**: P61–P67 on the simplified CMC and on Comanche055.
 - **Cockpit**: the entry monitor system's g-meter and range to go.
 - **Mission select**: phase 09 becomes flyable.
+
+**Delivered** (specs/105-entry): as noted. Phase 09 starts at 194:40:00 on the coast home; P61
+and P62 with the separation on PRO at V50N25 00041, P63 to P67 on both computers to drogues and
+splashdown. With the scripted crew Comanche055 lands 1.6 n.mi. from the target at 6.4 g, the
+simplified CMC 1.0 n.mi. LADPAD
+0.30 and LODPAD 0.18 are the lexicon's nominals and EMSALT 297,431 ft the CMC data's nominal
+(Apollo 11's pad loads unverified); the blackout's end is a game rule fitted to the PAD's EI+3:51;
+the Earth's J2 acts in the entry only. Jumps stop at entry interface (the coast propagator has no
+drag): the descent under the parachutes runs at the time warp. Out of scope as planned: the
+transearth injection and coast, P37, the EMS backup mode, the recovery.

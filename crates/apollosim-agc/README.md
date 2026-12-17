@@ -114,6 +114,14 @@ Comanche055's: the star codes keyed (octal), the auto optics driving the sextant
 as OPTDRIVE does, the marks, the star angle difference (N05), the torquing angles (N93) found
 from the two stars (TRIAD) and the gyros torqued at 3,200 pulses a second.
 
+Entry (`simplified::entry`, APS-105): P61–P67 on Comanche055's DSKY flow (V06N61, V06N60,
+V06N63, V50N25 00041, V06N22, V06N64, V06N74, V16N69, V06N66, V16N67) and its entry guidance
+ported from REENTRY_CONTROL (initial roll, constant drag, HUNTEST with the Kepler and
+reference-trajectory range, up-control, Kepler, the final phase on the VREFER table, the lateral
+logic), with an entry DAP rolling to ROLLC and damping pitch and yaw on the CM jets. Comanche055's
+set-up (`emulator::comanche::Setup.entry`, an `EntryPad`) pad-loads LADPAD, LODPAD, ALFAPAD, EMSALT, the splash
+target, AZO and the polar axis; its uplink keeps average-G's 2 s cycle.
+
 Stand-in computer (`mock`):
 - `MockAgc` shows the display and returns the commands a test sets, and records every key and
   step.

@@ -254,7 +254,9 @@ fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -
                         | Callout::StandingBy
                         | Callout::GoForTli
                         | Callout::TliCutoff
-                        | Callout::CopiedResiduals => Tone::Good,
+                        | Callout::CopiedResiduals
+                        | Callout::ClearedForLanding
+                        | Callout::Splashdown => Tone::Good,
                         Callout::Fuel(_)
                         | Callout::LowLevel
                         | Callout::WorkaroundBeforeTig
@@ -267,6 +269,13 @@ fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -
                         | Callout::GoAt(_)
                         | Callout::ThrottleDownAt
                         | Callout::AscentGo(_)
+                        | Callout::ReadyForSep
+                        | Callout::OverTheHill
+                        | Callout::SeeYouLater
+                        | Callout::ThroughAria
+                        | Callout::Drogues
+                        | Callout::HelloHornet { .. }
+                        | Callout::StableTwo
                         | Callout::AscentLookingGood
                         | Callout::MightyFine
                         | Callout::TrimResiduals

@@ -42,6 +42,27 @@ const REFSMFLG: u16 = 0o10000;
 const OPTMODES: u16 = 2 << 8 | 0o331;
 /// THETAD, unswitched 1155: the attitude the DAP holds, CDU counts of X, Y and Z.
 const THETAD: u16 = 2 << 8 | 0o155;
+/// EMSALT, E4,1417: the 0.05 g altitude for P61's EMS data, m B29 (APS-105).
+const EMSALT: u16 = 4 << 8 | 0o17;
+/// LADPAD, E6,1407: the CM's nominal L/D, single precision.
+const LADPAD: u16 = 6 << 8 | 0o7;
+/// LODPAD, E6,1410: the final phase's L/D.
+const LODPAD: u16 = 6 << 8 | 0o10;
+/// ALFAPAD, E6,1411: the trim angle of attack / 180°.
+const ALFAPAD: u16 = 6 << 8 | 0o11;
+/// LAT(SPL), E7,1400, then LNG(SPL), E7,1402: the splash target / 360°, double precision.
+const LAT_SPL: u16 = 7 << 8;
+/// AZO, E3,1711: the Earth's angle at GET 0, revolutions B0 (the entry's lat/long).
+const AZO: u16 = 3 << 8 | 0o311;
+/// UNITW, E3,1713: the Earth's polar axis, full unit vector B0.
+const UNITW: u16 = 3 << 8 | 0o313;
+/// RN, VN, PIPTIME, GDT/2, unswitched 1170: average-G's state (m B29, m/cs B7, cs B28,
+/// m/cs B7).
+const RN: u16 = 2 << 8 | 0o170;
+/// RN1, VN1, PIPTIME1, unswitched 1231: average-G's next state.
+const RN1: u16 = 2 << 8 | 0o231;
+/// The Earth's gravitational parameter, m³/s².
+const MU_EARTH: f64 = 3.986_004_418e14;
 /// TIME2, then TIME1.
 const TIME2: u16 = 0o24;
 /// RRECTCSM, E3,1554: the CSM's permanent state vector, then the conic and Encke variables.
@@ -97,6 +118,28 @@ pub struct Setup {
     pub lm_weight: f64,
     /// The lunar and solar ephemerides.
     pub ephemeris: Ephemeris,
+    /// The entry's pad loads, for phase 09 (APS-105).
+    pub entry: Option<EntryPad>,
+}
+
+/// The entry's pad loads (APS-105, research R10) [SRC-02 `ERASABLE_ASSIGNMENTS.agc`,
+/// `ENTRY_LEXICON.agc`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntryPad {
+    /// LADPAD: the CM's nominal lift-to-drag ratio.
+    pub lad: f64,
+    /// LODPAD: the final phase's lift-to-drag ratio.
+    pub lod: f64,
+    /// ALFAPAD: the hypersonic trim angle of attack, degrees, negative (Comanche's convention,
+    /// from the heat shield's axis).
+    pub alpha: f64,
+    /// EMSALT: the altitude of 0.05 g, m.
+    pub ems_altitude: f64,
+    /// LAT(SPL) and LNG(SPL): the splash target, degrees, east positive.
+    pub target: (f64, f64),
+    /// AZO: the Earth's angle from the reference X axis at GET 0, revolutions, such that
+    /// AZO + WEARTH·GET is Greenwich's.
+    pub azo: f64,
 }
 
 /// Comanche055 on the emulator, loaded for the cruise.
@@ -193,7 +236,12 @@ impl Comanche {
     /// the trims as they stand. Then V46, which turns the DAP on with them.
     fn dap_data(&mut self, setup: &Setup) {
         self.keys("V48E");
-        self.keys("V21E21102EV22E01111EP");
+        // R1's first digit: 2 the CSM and the LM docked, 1 the CSM alone (the entry).
+        if setup.lm_weight > 0.0 {
+            self.keys("V21E21102EV22E01111EP");
+        } else {
+            self.keys("V21E11102EV22E01111EP");
+        }
         let weight = |w: f64| format!("+{:05}", w.round().clamp(0.0, 99_999.0) as u32);
         let n47 = format!(
             "V21E{}EV22E{}EP",
@@ -242,13 +290,59 @@ impl Comanche {
         self.write(FLAGWRD8, self.read(FLAGWRD8) & !CMOONFLG);
         self.write_states(setup.get, setup.position, setup.velocity);
         self.write_clock(setup.get);
+        if let Some(pad) = setup.entry {
+            self.write(LADPAD, Self::words::<1>(pad.lad)[0]);
+            self.write(LODPAD, Self::words::<1>(pad.lod)[0]);
+            self.write(ALFAPAD, Self::words::<1>(pad.alpha / 180.0)[0]);
+            self.write_dp(EMSALT, pad.ems_altitude / 2f64.powi(29));
+            self.write_dp(LAT_SPL, pad.target.0 / 360.0);
+            self.write_dp(LAT_SPL + 2, pad.target.1 / 360.0);
+            self.write_dp(AZO, pad.azo.rem_euclid(1.0));
+            // The polar axis: the reference frame's Z, held just below one.
+            self.write_vector(UNITW, [0.0, 0.0, 1.0 - 2f64.powi(-28)]);
+        }
     }
 
     /// The ground's uplink after a jump: the clock set to `get` and the state vector
     /// (reference frame) written, rectified at `get`.
     pub fn uplink(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3]) {
         self.write_states(get, position, velocity);
+        // Average-G running (its last PIPA reading within a cycle or two of the clock): its
+        // state is written at that reading's time, moved by the jump, so that its 2 s cycle
+        // keeps its phase; else at `get`.
+        let lag = self.read_clock() - self.read_dp(RN + 12) * 2f64.powi(28) / 100.0;
+        if (0.0..=4.0).contains(&lag) {
+            let r = position.iter().map(|c| c * c).sum::<f64>().sqrt();
+            let g = position.map(|c| -MU_EARTH * c / (r * r * r));
+            let back = |k: usize| position[k] - velocity[k] * lag + 0.5 * g[k] * lag * lag;
+            let earlier = [back(0), back(1), back(2)];
+            let slower = [0, 1, 2].map(|k| velocity[k] - g[k] * lag);
+            self.write_average_g(get - lag, earlier, slower);
+        } else {
+            self.write_average_g(get, position, velocity);
+        }
         self.write_clock(get);
+    }
+
+    /// The clock, TIME2 and TIME1, s.
+    fn read_clock(&self) -> f64 {
+        let cs = (u32::from(self.read(TIME2) & 0o37777) << 14)
+            | u32::from(self.read(TIME2 + 1) & 0o37777);
+        f64::from(cs) / 100.0
+    }
+
+    /// Average-G's state, now and next (RN, VN, PIPTIME and RN1, VN1, PIPTIME1), and its
+    /// gravity term GDT/2 for a 2 s cycle: the entry's jumps land while it runs (APS-105).
+    fn write_average_g(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3]) {
+        let r = position.iter().map(|c| c * c).sum::<f64>().sqrt();
+        for base in [RN, RN1] {
+            self.write_vector(base, position.map(|c| c / 2f64.powi(29)));
+            self.write_vector(base + 6, velocity.map(|c| c / 100.0 / 2f64.powi(7)));
+            self.write_dp(base + 12, get * 100.0 / 2f64.powi(28));
+        }
+        // g·Δt/2 with Δt = 2 s, m/cs.
+        let gdt = position.map(|c| -MU_EARTH * c / (r * r * r) / 100.0 / 2f64.powi(7));
+        self.write_vector(RN + 14, gdt);
     }
 
     /// The CSM's and the LM's state vectors, Earth-centred: positions B29 m, velocities B7
@@ -422,7 +516,49 @@ mod tests {
                 sun: [1.5e11, 0.0, 0.0],
                 sun_velocity: [0.0, 29_800.0, 0.0],
             },
+            entry: None,
         }
+    }
+
+    #[test]
+    fn the_entry_set_up_loads_the_pad() {
+        let pad = EntryPad {
+            lad: 0.3,
+            lod: 0.18,
+            alpha: -19.94,
+            ems_altitude: 88_400.0,
+            target: (13.32, -169.15),
+            azo: 1.25,
+        };
+        let comanche = Comanche::apollo11(&Setup {
+            entry: Some(pad),
+            lm_weight: 0.0,
+            csm_weight: 26_656.5,
+            ..setup()
+        });
+        let single = |w: u16| {
+            if w & 0o40000 != 0 {
+                -f64::from(!w & 0o37777) / 16384.0
+            } else {
+                f64::from(w) / 16384.0
+            }
+        };
+        assert!((single(comanche.read(LADPAD)) - 0.3).abs() < 1e-4);
+        assert!((single(comanche.read(LODPAD)) - 0.18).abs() < 1e-4);
+        assert!((single(comanche.read(ALFAPAD)) * 180.0 + 19.94).abs() < 0.02);
+        assert!((comanche.read_dp(EMSALT) * 2f64.powi(29) - 88_400.0).abs() < 1.0);
+        assert!((comanche.read_dp(LAT_SPL) * 360.0 - 13.32).abs() < 1e-6);
+        assert!((comanche.read_dp(LAT_SPL + 2) * 360.0 + 169.15).abs() < 1e-6);
+        assert!((comanche.read_dp(AZO) - 0.25).abs() < 1e-8);
+        assert!(comanche.read_dp(UNITW + 4) > 0.999_999);
+        let mut comanche = comanche;
+        comanche.uplink(700_000.0, [6.5e6, 0.0, 0.0], [0.0, 11_000.0, 0.0]);
+        assert!((comanche.read_dp(RN) * 2f64.powi(29) - 6.5e6).abs() < 1.0);
+        assert!((comanche.read_dp(RN1 + 8) * 2f64.powi(7) * 100.0 - 11_000.0).abs() < 0.01);
+        let g = -comanche.read_dp(RN + 14) * 2f64.powi(7) * 100.0;
+        assert!((g - 9.43).abs() < 0.01, "{g}");
+        // The CSM alone: R1 11102.
+        assert_eq!(comanche.read(DAPDATR1), 0o11102);
     }
 
     #[test]

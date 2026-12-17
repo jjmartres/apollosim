@@ -158,6 +158,30 @@ pub enum Callout {
     P52Attitude,
     /// The cruise (APS-112): the state vector to come after P52, 024:16:58 [SRC-41].
     UplinkAfterP52,
+    /// The entry (APS-105): Evans seeing the crew ready for separation, 194:48:54 [SRC-43].
+    ReadyForSep,
+    /// The entry: Evans clearing them for landing, 194:50:42 [SRC-43].
+    ClearedForLanding,
+    /// The entry: Evans before the blackout, 195:03:01 [SRC-43].
+    OverTheHill,
+    /// The entry: Armstrong's answer, 195:03:06 [SRC-43].
+    SeeYouLater,
+    /// The entry: Evans calling through ARIA after the blackout, 195:07:15 [SRC-43].
+    ThroughAria,
+    /// The entry: Evans calling the drogues, 195:12:09 [SRC-43].
+    Drogues,
+    /// The entry: Armstrong's position under the mains, 195:15:07 [SRC-43] (adapted: the
+    /// flight's latitude and longitude, hundredths of a degree).
+    HelloHornet {
+        /// Latitude, hundredths of a degree, north positive.
+        latitude: i32,
+        /// Longitude, hundredths of a degree, west positive.
+        longitude: i32,
+    },
+    /// The entry: Swim 1 at splashdown, 195:18:18 [SRC-43].
+    Splashdown,
+    /// The entry: Swim 1 on the CM upside down [SRC-43].
+    StableTwo,
 }
 
 impl Callout {
@@ -167,7 +191,10 @@ impl Callout {
             Self::OneMinuteToTig
             | Self::MileAndAHalf(_)
             | Self::PointSevenMile(_)
-            | Self::P52Attitude => "Columbia",
+            | Self::P52Attitude
+            | Self::SeeYouLater
+            | Self::HelloHornet { .. } => "Columbia",
+            Self::Splashdown | Self::StableTwo => "Swim 1",
             _ => "CAPCOM",
         }
     }
@@ -253,6 +280,33 @@ impl Callout {
             Self::UplinkAfterP52 => "After you've completed P52, we'd like to uplink you a new \
                                      state vector."
                 .to_owned(),
+            Self::ReadyForSep => "Apollo 11, Houston. We see you getting ready for Sep. \
+                                  Everything looks mighty fine down here."
+                .to_owned(),
+            Self::ClearedForLanding => "Apollo 11, Houston. You're still looking mighty fine \
+                                        here. You're cleared for landing."
+                .to_owned(),
+            Self::OverTheHill => "And 11, Houston. You're going over the hill there shortly. \
+                                  You're looking mighty fine to us."
+                .to_owned(),
+            Self::SeeYouLater => "See you later.".to_owned(),
+            Self::ThroughAria => "Apollo 11, Houston through ARIA.".to_owned(),
+            Self::Drogues => "Drogues.".to_owned(),
+            Self::HelloHornet {
+                latitude,
+                longitude,
+            } => format!(
+                "Hello, Hornet. This is Apollo 11 reading you loud and clear. Our position \
+                 {}, {:02}; {}, {:02}.",
+                latitude / 100,
+                (latitude % 100).abs(),
+                longitude / 100,
+                (longitude % 100).abs()
+            ),
+            Self::Splashdown => "Splashdown! Apollo has splashdown.".to_owned(),
+            Self::StableTwo => {
+                "This is Swim 1. The Command Module is at stable 2, stable 2. Over.".to_owned()
+            }
             Self::AscentGo(1) => "Eagle, Houston. One minute and you're looking good.".to_owned(),
             Self::AscentGo(2) => {
                 "You're looking good at 2. PGNS, AGS, and MSFN all agree.".to_owned()

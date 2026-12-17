@@ -72,6 +72,7 @@ mod optics_view;
 mod panel;
 mod pill;
 mod propulsion;
+mod reentry;
 mod reference;
 mod register;
 mod tape;
@@ -102,6 +103,7 @@ pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use propulsion::{
     LogLine, PropulsionPanel, PropulsionReading, QuantityMonitor, ascent_log_lines, log_lines,
 };
+pub use reentry::{EntryMap, EntryPanel, EntryReading, EntryScene};
 pub use reference::ReferencePanel;
 pub use register::Register;
 pub use tape::Tape;

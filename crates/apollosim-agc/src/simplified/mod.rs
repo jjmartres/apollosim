@@ -18,6 +18,7 @@ mod burnbaby;
 pub mod cmc;
 pub mod conic;
 mod dap;
+pub mod entry;
 mod executive;
 mod landing;
 mod navigation;
