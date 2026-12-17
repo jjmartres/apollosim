@@ -51,7 +51,7 @@ const LODPAD: u16 = 6 << 8 | 0o10;
 /// ALFAPAD, E6,1411: the trim angle of attack / 180°.
 const ALFAPAD: u16 = 6 << 8 | 0o11;
 /// LAT(SPL), E7,1400, then LNG(SPL), E7,1402: the splash target / 360°, double precision.
-const LAT_SPL: u16 = 7 << 8 | 0o0;
+const LAT_SPL: u16 = 7 << 8;
 /// AZO, E3,1711: the Earth's angle at GET 0, revolutions B0 (the entry's lat/long).
 const AZO: u16 = 3 << 8 | 0o311;
 /// UNITW, E3,1713: the Earth's polar axis, full unit vector B0.
@@ -307,8 +307,28 @@ impl Comanche {
     /// (reference frame) written, rectified at `get`.
     pub fn uplink(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3]) {
         self.write_states(get, position, velocity);
-        self.write_average_g(get, position, velocity);
+        // Average-G running (its last PIPA reading within a cycle or two of the clock): its
+        // state is written at that reading's time, moved by the jump, so that its 2 s cycle
+        // keeps its phase; else at `get`.
+        let lag = self.read_clock() - self.read_dp(RN + 12) * 2f64.powi(28) / 100.0;
+        if (0.0..=4.0).contains(&lag) {
+            let r = position.iter().map(|c| c * c).sum::<f64>().sqrt();
+            let g = position.map(|c| -MU_EARTH * c / (r * r * r));
+            let back = |k: usize| position[k] - velocity[k] * lag + 0.5 * g[k] * lag * lag;
+            let earlier = [back(0), back(1), back(2)];
+            let slower = [0, 1, 2].map(|k| velocity[k] - g[k] * lag);
+            self.write_average_g(get - lag, earlier, slower);
+        } else {
+            self.write_average_g(get, position, velocity);
+        }
         self.write_clock(get);
+    }
+
+    /// The clock, TIME2 and TIME1, s.
+    fn read_clock(&self) -> f64 {
+        let cs = (u32::from(self.read(TIME2) & 0o37777) << 14)
+            | u32::from(self.read(TIME2 + 1) & 0o37777);
+        f64::from(cs) / 100.0
     }
 
     /// Average-G's state, now and next (RN, VN, PIPTIME and RN1, VN1, PIPTIME1), and its

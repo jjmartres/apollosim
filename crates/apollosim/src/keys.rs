@@ -198,7 +198,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Mission",
         "j",
-        "Translunar cruise: jump to 15 min before the next burn, or to lunar orbit insertion",
+        "Cruise: jump to 15 min before the next burn or to lunar orbit insertion; entry: to 2 min \
+         before separation, then before entry interface",
         None,
         Any,
         &[Char('j')],

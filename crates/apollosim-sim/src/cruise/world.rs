@@ -84,7 +84,9 @@ impl Model for Cruising {
     fn derivative(&self, met: Duration, state: &State) -> Derivative {
         let d = self.csm.derivative(met, state);
         Derivative {
-            acceleration: d.acceleration + gravity(met.as_secs_f64(), state.position),
+            acceleration: d.acceleration
+                + gravity(met.as_secs_f64(), state.position)
+                + self.flattening(state.position),
             ..d
         }
     }
@@ -94,13 +96,32 @@ impl Model for Cruising {
     }
 }
 
-/// Gravity alone, for coasts.
-struct Coasting;
+impl Cruising {
+    /// J2 for the CSM alone and the CM (the entry, APS-105); none before, as the translunar
+    /// cruise was built on a point-mass Earth.
+    fn flattening(&self, position: Vec3) -> Vec3 {
+        if matches!(self.csm.stage, Stage::Csm | Stage::Cm { .. }) {
+            earth::j2(position)
+        } else {
+            Vec3::ZERO
+        }
+    }
+}
+
+/// Gravity alone, for coasts; with J2 for the entry's.
+struct Coasting {
+    j2: bool,
+}
 
 impl Model for Coasting {
     fn derivative(&self, met: Duration, state: &State) -> Derivative {
+        let flattening = if self.j2 {
+            earth::j2(state.position)
+        } else {
+            Vec3::ZERO
+        };
         Derivative {
-            acceleration: gravity(met.as_secs_f64(), state.position),
+            acceleration: gravity(met.as_secs_f64(), state.position) + flattening,
             ..Derivative::default()
         }
     }
@@ -172,11 +193,16 @@ fn coast_step(get: f64, position: Vec3) -> f64 {
 
 /// `state` coasted from `from` to `to` (GET) under gravity alone, its attitude held.
 pub fn coast(state: &State, from: Duration, to: Duration) -> State {
+    coast_with(state, from, to, false)
+}
+
+/// `state` coasted from `from` to `to`, with J2 if `j2` (the entry's coasts).
+fn coast_with(state: &State, from: Duration, to: Duration, j2: bool) -> State {
     let mut s = *state;
     let mut t = from;
     while t < to {
         let h = Duration::from_secs_f64(coast_step(t.as_secs_f64(), s.position)).min(to - t);
-        s = rk4(&Coasting, t, &s, h);
+        s = rk4(&Coasting { j2 }, t, &s, h);
         t += h;
     }
     State {
@@ -195,7 +221,7 @@ pub fn pericynthion(state: &State, from: Duration, until: Duration) -> (f64, Dur
     let mut best = (distance(&s, t), t);
     while t < until {
         let h = Duration::from_secs_f64(coast_step(t.as_secs_f64(), s.position)).min(until - t);
-        s = rk4(&Coasting, t, &s, h);
+        s = rk4(&Coasting { j2: false }, t, &s, h);
         t += h;
         let d = distance(&s, t);
         if d < best.0 {
@@ -393,10 +419,39 @@ impl World {
         }
     }
 
+    /// J2 at `position` when the world flies the CSM alone or the CM, else nothing.
+    fn flattening(&self, position: Vec3) -> Vec3 {
+        self.model.flattening(position)
+    }
+
+    /// The computer's commands as the crew lets them through: in the CM at ATT HOLD the crew's
+    /// RHC fires the roll jets instead of the computer (APS-105, research R9).
+    fn crew_commands(&self) -> Commands {
+        let mut commands = self.commands;
+        if !self.separated() || self.crew.mode_control != ModeControl::AttitudeHold {
+            return commands;
+        }
+        let mut jets = apollosim_agc::io::Jets::NONE;
+        for n in 1..=16u8 {
+            let on = commands.jets.0 & (1 << (n - 1)) != 0;
+            if on && csm::cm_jet(n).is_some_and(|(axis, _)| axis != 0) {
+                jets = jets.with(n);
+            }
+        }
+        let roll = self.crew.rhc.roll.signum();
+        let pair: [u8; 2] = if roll > 0 { [3, 11] } else { [4, 12] };
+        if roll != 0 {
+            jets = jets.with(pair[0]).with(pair[1]);
+        }
+        commands.jets = jets;
+        commands
+    }
+
     /// Advances one [`STEP`]: the S-IVB's ignition and cutoff, the spacecraft integrated, then
     /// the IMU read and the computer stepped.
     pub fn step<A: Agc + ?Sized>(&mut self, agc: &mut A) {
-        self.model.advance(STEP, &self.state, &self.commands);
+        let commands = self.crew_commands();
+        self.model.advance(STEP, &self.state, &commands);
         let now = self.met.elapsed();
         if let Stage::Sivb { ignition, lit } = &mut self.model.csm.stage
             && !*lit
@@ -433,8 +488,8 @@ impl World {
         self.sensors.optics = self.optics.reading(mark, reject);
         self.sensors.crew = self.crew;
         let g = (
-            gravity(now.as_secs_f64(), before.position),
-            gravity(self.get(), self.state.position),
+            gravity(now.as_secs_f64(), before.position) + self.flattening(before.position),
+            gravity(self.get(), self.state.position) + self.flattening(self.state.position),
         );
         let inverse = self.platform.conjugate();
         let reading = self.imu.measure(
@@ -462,7 +517,7 @@ impl World {
             let burnt = STEP.mul_f64(fraction);
             let mut s = rk4(&self.model, now, before, burnt);
             self.cutoff_state(&mut s);
-            self.state = rk4(&Coasting, now + burnt, &s, STEP - burnt);
+            self.state = rk4(&Coasting { j2: false }, now + burnt, &s, STEP - burnt);
             return;
         }
         let t = (now + STEP).saturating_sub(ignition).as_secs_f64();
@@ -498,7 +553,8 @@ impl World {
         if to <= from {
             return;
         }
-        self.state = coast(&self.state, from, to);
+        let j2 = self.flattening(self.state.position) != Vec3::ZERO;
+        self.state = coast_with(&self.state, from, to, j2);
         self.turn_platform(self.drift * (to - from).as_secs_f64());
         self.met = SimClock::at(to);
     }
@@ -550,7 +606,7 @@ mod tests {
         let mut stepped = state;
         let mut t = from;
         while t < to {
-            stepped = rk4(&Coasting, t, &stepped, STEP);
+            stepped = rk4(&Coasting { j2: false }, t, &stepped, STEP);
             t += STEP;
         }
         assert!((jumped.position - stepped.position).norm() < 1e-3);

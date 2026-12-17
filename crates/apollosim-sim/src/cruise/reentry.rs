@@ -138,9 +138,9 @@ pub fn entry_platform() -> crate::math::Quat {
     (interface_attitude() * from_gimbals(o, i, m).conjugate()).normalized()
 }
 
-/// One RK4 step of `h` seconds on the Earth alone.
+/// One RK4 step of `h` seconds on the Earth alone, J2 included.
 fn kepler_rk4(r: Vec3, v: Vec3, h: f64) -> (Vec3, Vec3) {
-    let a = earth::gravity;
+    let a = |r: Vec3| earth::gravity(r) + earth::j2(r);
     let (k1r, k1v) = (v, a(r));
     let (k2r, k2v) = (v + k1v * (h / 2.0), a(r + k1r * (h / 2.0)));
     let (k3r, k3v) = (v + k2v * (h / 2.0), a(r + k2r * (h / 2.0)));

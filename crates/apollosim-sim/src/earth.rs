@@ -153,6 +153,26 @@ pub fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 /// The Earth's gravitational acceleration at `position`, m/s²: −μ r/|r|³.
+/// The Earth's second zonal harmonic, J2 (WGS 84).
+pub const J2: f64 = 1.082_63e-3;
+
+/// The flattening's pull, J2, at `position` (inertial, the pole on Z), m/s²: the entry's
+/// navigation in Comanche055 carries it (APS-105), so its world does.
+pub fn j2(position: Vec3) -> Vec3 {
+    let r = position.norm();
+    if r == 0.0 {
+        return Vec3::ZERO;
+    }
+    let z = position.z / r;
+    let k = -1.5 * J2 * MU * RADIUS * RADIUS / r.powi(4);
+    Vec3::new(
+        k * (1.0 - 5.0 * z * z) * position.x / r,
+        k * (1.0 - 5.0 * z * z) * position.y / r,
+        k * (3.0 - 5.0 * z * z) * z,
+    )
+}
+
+/// The Earth's pull as a point mass at `position`, m/s².
 pub fn gravity(position: Vec3) -> Vec3 {
     let r = position.norm();
     if r == 0.0 {
@@ -172,6 +192,18 @@ mod tests {
         // JD 2440419.063889 (Meeus' algorithm 7.1 for 1969 July 16.5639).
         assert!((LAUNCH_JD - 2_440_419.063_889).abs() < 1e-6);
         assert!((julian_date(86_400.0) - LAUNCH_JD - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn j2_pulls_the_equator_and_pushes_the_poles() {
+        let equator = j2(Vec3::new(RADIUS, 0.0, 0.0));
+        assert!(
+            equator.x < 0.0 && (equator.x + 0.0159).abs() < 0.0005,
+            "{equator:?}"
+        );
+        let pole = j2(Vec3::new(0.0, 0.0, RADIUS));
+        assert!(pole.z > 0.0 && (pole.z - 0.0318).abs() < 0.001, "{pole:?}");
+        assert_eq!(j2(Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]

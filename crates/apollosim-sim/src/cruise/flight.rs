@@ -94,6 +94,8 @@ pub fn p52_attitude(platform: Quat) -> Quat {
 pub const JUMP_LEAD: Duration = Duration::from_secs(15 * 60);
 /// The trace's interval of ground elapsed time.
 const TRACE_EVERY: Duration = Duration::from_secs(60);
+/// The entry's trace, finer for its ground track (APS-105).
+const ENTRY_TRACE_EVERY: Duration = Duration::from_secs(5);
 /// The pericynthion that counts as on course, n.mi.
 pub const ON_COURSE: (f64, f64) = (50.0, 75.0);
 
@@ -289,6 +291,7 @@ pub struct Cruise {
     /// The ticks at which the optics hand controller lets go, shaft and trunnion (0: held
     /// by no press).
     hand_release: [u64; 2],
+    roll_release: u64,
 }
 
 /// One press of the optics hand controller holds it this many steps: half a second.
@@ -352,6 +355,7 @@ impl Cruise {
             alignment: Alignment::default(),
             sighting: None,
             hand_release: [0; 2],
+            roll_release: 0,
         };
         cruise.last_optics = cruise.optics_controls();
         cruise.uplink(Duration::ZERO);
@@ -568,6 +572,16 @@ impl Cruise {
                 == "00041"
     }
 
+    /// The RHC rolled `direction` (±1) for [`ROLL_PRESS`] (APS-105): it fires the CM's roll
+    /// jets at ATT HOLD (the crew's change is recorded).
+    pub fn roll(&mut self, direction: i8) {
+        if self.script.is_some() {
+            return;
+        }
+        self.world.crew.rhc.roll = i32::from(direction.signum()) * 42;
+        self.roll_release = self.ticks + ROLL_PRESS;
+    }
+
     /// Whether this is the entry (APS-105).
     pub fn is_entry(&self) -> bool {
         self.options.phase == FlightPhase::Entry
@@ -676,6 +690,10 @@ impl Cruise {
         if self.outcome.is_some() {
             return;
         }
+        if self.roll_release != 0 && self.ticks >= self.roll_release {
+            self.roll_release = 0;
+            self.world.crew.rhc.roll = 0;
+        }
         if self.world.crew != self.last_crew {
             self.recording
                 .acts
@@ -713,7 +731,12 @@ impl Cruise {
         }
         let get = self.world.met.elapsed();
         let last = self.trace.last().map_or(0.0, |s| s.get);
-        if get.as_secs_f64() - last >= TRACE_EVERY.as_secs_f64() {
+        let every = if self.is_entry() {
+            ENTRY_TRACE_EVERY
+        } else {
+            TRACE_EVERY
+        };
+        if get.as_secs_f64() - last >= every.as_secs_f64() {
             self.sample();
         }
         self.watch_p52();
@@ -1039,6 +1062,9 @@ impl Cruise {
 /// Apollo 11's predicted pericynthion after MCC-2: 61.5 n.mi. at 75:53:35 [SRC-08 table 7-III].
 pub const APOLLO_11_PERICYNTHION: (f64, Duration) =
     (61.5, Duration::from_secs((75 * 60 + 53) * 60 + 35));
+
+/// How long one RHC roll press fires the roll jets, steps (0.5 s).
+pub const ROLL_PRESS: u64 = 25;
 
 /// The load that loses the entry, g.
 pub const LOST_G: f64 = 15.0;

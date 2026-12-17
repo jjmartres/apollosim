@@ -66,17 +66,33 @@ fn fly(computer: ComputerChoice) -> Flown {
             break;
         }
         let d = *cruise.display();
-        let now = format!(
-            "{}{}{}{:?}",
-            d.verb.text(),
-            d.noun.text(),
-            d.flashing,
-            d.r.map(|r| r.text())
-        );
+        // The registers may count (TTE on N63, ROLLC on N69): the display holds once its verb
+        // and noun do, the registers filled in by then.
+        let now = format!("{}{}{}", d.verb.text(), d.noun.text(), d.flashing);
         if now == shown {
             same += 1;
         } else {
+            if std::env::var("ENTRY_TRACE").is_ok() {
+                println!(
+                    "{} P{:02} {now} {:?}",
+                    cruise.get(),
+                    cruise.program(),
+                    d.r.map(|r| r.text())
+                );
+            }
             (same, shown) = (0, now);
+        }
+        if std::env::var("ENTRY_TRACE").is_ok()
+            && cruise.get().elapsed().as_millis() % 10_000 == 0
+            && cruise.program() >= 64
+        {
+            let (lat, lon) = reentry::ground(cruise.world.state.position, cruise.world.get());
+            println!(
+                "  {} {:?} {lat:.3} {lon:.3} miss {:.1}",
+                cruise.get(),
+                d.r.map(|r| r.text()),
+                reentry::miss((lat, lon), reentry::TARGET)
+            );
         }
         if wait > 0 {
             wait -= 1;
@@ -166,5 +182,12 @@ fn check(flown: &Flown) {
 fn comanche055_flies_the_entry() {
     let flown = fly(ComputerChoice::Luminary099);
     assert!(flown.cruise.comanche().is_some());
+    check(&flown);
+}
+
+#[test]
+fn the_simplified_cmc_flies_the_entry() {
+    let flown = fly(ComputerChoice::Simplified);
+    assert!(flown.cruise.comanche().is_none());
     check(&flown);
 }

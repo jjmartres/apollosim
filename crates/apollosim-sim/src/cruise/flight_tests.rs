@@ -367,3 +367,31 @@ fn the_entry_calls_follow_the_flight() {
         .contains("13, 30; 169, 15")
     );
 }
+
+#[test]
+fn at_att_hold_the_crew_rolls_the_cm() {
+    use apollosim_agc::io::ModeControl;
+    let mut cruise = Cruise::new(entry());
+    cruise.world.separate();
+    cruise
+        .world
+        .jump_to(reentry::ENTRY_INTERFACE - Duration::from_secs(60));
+    cruise.world.crew.mode_control = ModeControl::AttitudeHold;
+    let rate = |c: &Cruise| c.world.state.rates.x;
+    let before = rate(&cruise);
+    cruise.roll(1);
+    for _ in 0..ROLL_PRESS + 5 {
+        cruise.step();
+    }
+    assert_eq!(cruise.world.crew.rhc.roll, 0, "released");
+    let after = rate(&cruise);
+    assert!(after - before > 1.0f64.to_radians(), "{before} {after}");
+    cruise.roll(-1);
+    for _ in 0..ROLL_PRESS + 5 {
+        cruise.step();
+    }
+    assert!((rate(&cruise) - before).abs() < 0.5f64.to_radians());
+    // The recording carries the presses and the releases.
+    let replay = Cruise::replaying(cruise.recording());
+    assert!(replay.is_replay());
+}
