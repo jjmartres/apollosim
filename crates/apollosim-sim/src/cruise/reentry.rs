@@ -84,6 +84,11 @@ pub fn start_state() -> State {
     s
 }
 
+/// EMSALT: the altitude of 0.05 g above the Fischer ellipsoid, m (pad load, SRC-02
+/// `P61-P67.agc`). Comanche gives only its scaling; 297,431 ft is the CMC data's nominal, kept
+/// as an assumption (unverified for Apollo 11).
+pub const EMS_ALTITUDE: f64 = 297_431.0 * FT;
+
 /// The Entry PAD's gimbal angles at 0.05 g, outer (roll), inner (pitch) and middle (yaw),
 /// degrees [SRC-43 GET 191:43:57: "roll 000, 152, 001"].
 pub const PAD_GIMBALS: [f64; 3] = [0.0, 152.0, 1.0];

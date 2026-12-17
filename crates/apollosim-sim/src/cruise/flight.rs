@@ -315,7 +315,13 @@ impl Cruise {
                 CmComputer::Simplified(Box::new(cmc))
             }
             ComputerChoice::Luminary099 => CmComputer::Comanche(Box::new(
-                apollosim_agc::emulator::comanche::Comanche::apollo11(&comanche_setup(&world)),
+                apollosim_agc::emulator::comanche::Comanche::apollo11(&if options.phase
+                    == FlightPhase::Entry
+                {
+                    comanche_entry_setup(&world)
+                } else {
+                    comanche_setup(&world)
+                }),
             )),
         };
         let world_crew = world.crew;
@@ -1104,6 +1110,26 @@ pub fn comanche_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup
         csm_weight: 63_473.0,
         lm_weight: 33_294.5,
         ephemeris: super::padload::ephemeris(),
+        entry: None,
+    }
+}
+
+/// What Comanche055 is loaded with for the entry (APS-105, research R10): the CSM alone
+/// (26,656.5 lb), the entry REFSMMAT and the pad loads: L/D 0.30 and 0.18 (the lexicon's
+/// nominals), the trim α (160.06° from the heat shield's axis, so −19.94°), the 0.05 g
+/// altitude and the splash target.
+pub fn comanche_entry_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup {
+    apollosim_agc::emulator::comanche::Setup {
+        csm_weight: 26_656.5,
+        lm_weight: 0.0,
+        entry: Some(apollosim_agc::emulator::comanche::EntryPad {
+            lad: 0.3,
+            lod: 0.18,
+            alpha: crate::entry::aero::TRIM_ALPHA - 180.0,
+            ems_altitude: reentry::EMS_ALTITUDE,
+            target: reentry::TARGET,
+        }),
+        ..comanche_setup(world)
     }
 }
 
