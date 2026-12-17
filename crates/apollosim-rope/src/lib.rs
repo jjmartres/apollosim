@@ -41,6 +41,14 @@ pub const LUMINARY099: &str = include_str!("../data/Luminary099.binsource");
 pub const LUMINARY099_IMAGE_SHA256: &str =
     "a6492da94fa33a106eb54a206a67d90fadc53b96446787ebcb640ee81e405181";
 
+/// The octal listing of Colossus 2A, Comanche 055 (Apollo 11 CM, APS-114).
+// Source: [SRC-40] — Comanche055.binsource, page images 1598 on.
+pub const COMANCHE055: &str = include_str!("../data/Comanche055.binsource");
+
+/// SHA-256 of [`Rope::image`] for Comanche055 (APS-114, ADR 0003).
+pub const COMANCHE055_IMAGE_SHA256: &str =
+    "80fc470efeae0370690fa1313ddc39c2d881325d9188b19238fe016ed4aa8379";
+
 /// A core rope: 36 banks of 1,024 15-bit words.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Rope {
@@ -85,6 +93,16 @@ impl Rope {
     #[must_use]
     pub fn luminary099() -> Self {
         Self::parse(LUMINARY099).expect("the embedded Luminary099 listing is valid")
+    }
+
+    /// The Comanche055 rope flown in Columbia on Apollo 11 (APS-114).
+    ///
+    /// # Panics
+    ///
+    /// Never: the embedded listing is checked by the crate's tests.
+    #[must_use]
+    pub fn comanche055() -> Self {
+        Self::parse(COMANCHE055).expect("the embedded Comanche055 listing is valid")
     }
 
     /// Reads an octal listing in the Virtual AGC `binsource` format.

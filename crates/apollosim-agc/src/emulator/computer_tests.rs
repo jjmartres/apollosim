@@ -190,6 +190,66 @@ fn luminary099_is_operated_from_the_keyboard() {
     assert_eq!(agc.cpu().restarts(), 0);
 }
 
+fn comanche() -> Computer {
+    let rope = apollosim_rope::Rope::comanche055();
+    Computer::new(Box::new(*rope.banks()))
+}
+
+#[test]
+fn comanche055_runs_on_the_same_computer() {
+    use Key::{Digit, Entr, Noun, Rset, Verb};
+    // Keys at the crew's pace: half a second each.
+    let press = |agc: &mut Computer, keys: &[Key]| {
+        for key in keys {
+            agc.key(key.input());
+            run(agc, 0.5);
+        }
+    };
+    let mut agc = comanche();
+    run(&mut agc, 3.0);
+    // The CM's program cold starts as the LM's does: alarm 1107.
+    assert!(agc.display().light(Light::Prog));
+    press(
+        &mut agc,
+        &[Verb, Digit(0), Digit(5), Noun, Digit(0), Digit(9), Entr],
+    );
+    assert_eq!(agc.display().r[0].text(), " 01107");
+    press(&mut agc, &[Rset]);
+    assert!(!agc.display().light(Light::Prog));
+    // V37E00E: P00, once the fresh start has settled (a V37 keyed in its first seconds is
+    // dropped).
+    run(&mut agc, 10.0);
+    press(
+        &mut agc,
+        &[Verb, Digit(3), Digit(7), Entr, Digit(0), Digit(0), Entr],
+    );
+    run(&mut agc, 1.0);
+    assert_eq!(agc.display().prog.text(), "00");
+    // MODREG (1011) holds the program.
+    assert_eq!(agc.cpu().erasable(2, 0o11), 0);
+    // V16N36: the clock, counting.
+    press(
+        &mut agc,
+        &[Verb, Digit(1), Digit(6), Noun, Digit(3), Digit(6), Entr],
+    );
+    let seconds = |agc: &Computer| agc.display().r[2].text()[1..].parse::<u32>().unwrap();
+    let before = seconds(&agc);
+    assert_eq!(text(agc.display())[..12].to_string(), "P00 V16 N36 ");
+    run(&mut agc, 2.0);
+    assert_eq!(seconds(&agc) - before, 200);
+    assert_eq!(agc.cpu().restarts(), 0);
+}
+
+#[test]
+fn comanche055_s_own_self_check_runs_clean() {
+    let mut agc = comanche();
+    self_check(&mut agc);
+    run(&mut agc, 130.0);
+    assert!(!agc.display().light(Light::Prog));
+    assert_eq!(self_check_errors(&mut agc), " 00000");
+    assert_eq!(agc.cpu().restarts(), 0);
+}
+
 // ----- validation: Luminary099's own self-check (APS-85) -----
 
 /// Clears the cold-start alarm, then starts self-check option 10 (erasable and fixed memory)

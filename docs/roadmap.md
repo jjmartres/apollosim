@@ -1804,6 +1804,22 @@ flown on the gates. Both computers reach station-keeping, CSI 51.5 and 51.6 ft/s
 - the CSM's dynamics: the SPS engine and the CM's RCS;
 - the CM's DSKYs and panel, and what of the TUI is shared with the LM.
 
+**Notes:** settled in `specs/114-comanche055` and
+[ADR 0003](adr/0003-command-module.md).
+
+- **Rope**: `apollosim-rope` embeds Comanche055 (SRC-40) and its source map, checked word for
+  word.
+- **Emulator**: Comanche055 runs on the same emulator unchanged. It cold starts with 1107,
+  selects P00, counts the clock, and its self-check runs clean.
+- **CM side**: each story gets the following:
+  - a `comanche` set-up and a CSM wiring: optics on CDUS/CDUT, SPS on channel 11 bit 13, TVC
+    through CDUSCMD/CDUTCMD, the SM and CM RCS on channels 5 and 6, and the CM DSKY's ten lamps;
+  - a simplified CMC sharing PINBALL and the executive, with only the programs the story needs;
+  - a central body (Earth or Moon, the Moon on an SRC-08 ephemeris), with long coasts jumped
+    event to event while the ground uplinks the state;
+  - the shared cockpit widgets, plus the CM's entry monitor system and the optics views.
+- **Order**: APS-104 → APS-112 → APS-105.
+
 ### APS-112 · [Story] CM navigation: sextant and star sightings
 
 | Field | Value |
@@ -1821,6 +1837,13 @@ align the platform as Collins did.
 
 - Sextant and telescope views show the star catalogue.
 - P52 aligns the IMU from two sightings, on Comanche055 and on a simplified CMC.
+
+**Notes:** after APS-104 (ADR 0003).
+
+- P52 is flown in the cruise phase.
+- The optics count into CDUT (trunnion) and CDUS (shaft), and MARK goes in on channel 16.
+- The gyro torquing is wired for the fine alignment.
+- The catalogue: the 37 stars of `STAR_TABLES.agc`, over a bright-star background.
 
 ### APS-104 · [Story] Translunar injection and midcourse corrections
 
@@ -1841,6 +1864,17 @@ I fly the cruise.
   P30/P40.
 - The trajectory reaches lunar orbit insertion within the sources' tolerances.
 
+**Notes:** the first CM story (ADR 0003), so it builds:
+
+- the CSM (SPS 20,500 lbf, 63.8 lb/s; SM RCS);
+- the Earth–Moon system, with the Moon on an ephemeris fitted to SRC-08;
+- long coasts jumped to the next event, the ground uplinking the state;
+- Comanche055's set-up and the CSM wiring;
+- the simplified CMC (P00, P15, P30, P40, P41, P47);
+- the CM cockpit (the DSKY with the CM lamps, the entry monitor system's ΔV counter).
+
+Mission select phase 02 becomes flyable.
+
 ### APS-105 · [Story] Entry and splashdown
 
 | Field | Value |
@@ -1859,3 +1893,11 @@ that the crew comes home.
 - P61–P67 fly the entry with lift steering. The g-load, the blackout and the drogue and main
   parachutes are shown.
 - With no input, the splashdown is within the sources' distance of Apollo 11's.
+
+**Notes:** after APS-112 (ADR 0003).
+
+- **Vehicle**: the Earth's atmosphere and rotation, the CM alone (CM RCS, the trimmed L/D
+  pad-loaded as LAD and LOD, the drogue and main parachutes).
+- **Computers**: P61–P67 on the simplified CMC and on Comanche055.
+- **Cockpit**: the entry monitor system's g-meter and range to go.
+- **Mission select**: phase 09 becomes flyable.

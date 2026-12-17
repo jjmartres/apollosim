@@ -30,6 +30,9 @@ AGC emulator (`emulator`, APS-80, in progress):
   channels 15 (KEYRUPT1) and 32 (PRO).
 - `spacecraft::Spacecraft` (APS-86): the LM's sensors and effectors on the counters and
   channels, and the Apollo 11 rendezvous radar CDU jitter.
+- Comanche055 (APS-114) runs on the same `Computer` unchanged: it cold starts with alarm 1107,
+  selects P00 and passes its own self-check. The command module's set-up and wiring are planned
+  in [ADR 0003](../../docs/adr/0003-command-module.md).
 - `luminary::Luminary` (APS-87): Luminary099 from `apollosim-rope`, started, its DAP data loaded
   (V48), then LM-5's prelaunch erasable load (SRC-26, IMU compensation left out), the LM and CSM
   state vectors, the landing REFSMMAT, mass, TLAND and clock written from a `Descent`. The
