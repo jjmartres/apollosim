@@ -12,10 +12,13 @@
 //! changes with the value (finer as the LM gets lower), in feet up to 99,999 ft and in nautical
 //! miles above.
 //!
+//! In the rendezvous (APS-103) the same tapes show the rendezvous radar's range and range rate,
+//! RNG and RNG RT, while it is locked on the command module: the crew flew the braking on them.
+//!
 //! Placeholders (the real tape's markings are not documented in the sources at hand): the ladder of
 //! graduation steps and the band limits, the colours and the layout.
 
-use apollosim_agc::io::{ALTITUDE_COUNT, AltitudeMeter, LandingRadar, RATE_COUNT};
+use apollosim_agc::io::{ALTITUDE_COUNT, AltitudeMeter, LandingRadar, RATE_COUNT, RendezvousRadar};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, style::Style};
 
 use super::{Pixels, put};
@@ -72,6 +75,8 @@ pub struct TapeReading {
     pub rate: Option<f64>,
     /// Where the values come from.
     pub source: ModeSelect,
+    /// The rendezvous radar's range and range rate in place of altitude and altitude rate.
+    pub rendezvous: bool,
 }
 
 impl TapeReading {
@@ -93,6 +98,36 @@ impl TapeReading {
             altitude,
             rate,
             source: mode,
+            rendezvous: false,
+        }
+    }
+
+    /// The rendezvous radar's range and range rate (positive opening), OFF without lock-on.
+    pub fn rendezvous(radar: &RendezvousRadar) -> Self {
+        let good = radar.data_good;
+        Self {
+            altitude: good.then_some(radar.range / FT),
+            rate: good.then_some(radar.range_rate / FT),
+            source: ModeSelect::Pgncs,
+            rendezvous: true,
+        }
+    }
+
+    /// The source's name above the tapes.
+    fn source_name(&self) -> &'static str {
+        if self.rendezvous {
+            "RNDZ RADAR"
+        } else {
+            self.source.name()
+        }
+    }
+
+    /// The two tapes' names.
+    fn names(&self) -> [&'static str; 2] {
+        if self.rendezvous {
+            ["RNG", "RNG RT"]
+        } else {
+            ["ALT", "ALT RATE"]
         }
     }
 }
@@ -252,9 +287,10 @@ impl<'a> TapeMeter<'a> {
             }
             return;
         };
-        put(buf, area, area.x, area.y, r.source.name(), dim);
-        put(buf, area, area.x, area.y + 1, "ALT", dim);
-        put(buf, area, area.x + l.half, area.y + 1, "ALT RATE", dim);
+        let [first, second] = r.names();
+        put(buf, area, area.x, area.y, r.source_name(), dim);
+        put(buf, area, area.x, area.y + 1, first, dim);
+        put(buf, area, area.x + l.half, area.y + 1, second, dim);
         let bottom = area.bottom() - 1;
         put(buf, area, area.x, bottom, &alt.0, alt.1);
         put(buf, area, area.x + l.half, bottom, &rate.0, rate.1);
@@ -415,6 +451,29 @@ mod tests {
     }
 
     #[test]
+    fn in_the_rendezvous_the_tapes_show_the_rendezvous_radar() {
+        let mut rr = RendezvousRadar {
+            range: 20.0 * 1852.0,
+            range_rate: -40.0 * FT,
+            data_good: true,
+            ..RendezvousRadar::default()
+        };
+        let r = TapeReading::rendezvous(&rr);
+        assert!((r.altitude.unwrap() - 20.0 * NMI).abs() < 1e-6);
+        assert!((r.rate.unwrap() + 40.0).abs() < 1e-9);
+        let (buf, _) = render(r);
+        let text = format!("{buf:?}");
+        for label in ["RNDZ RADAR", "RNG", "RNG RT", "20.0 NM", "-40 FT/S"] {
+            assert!(text.contains(label), "{label}");
+        }
+        assert!(!text.contains("ALT"));
+        // No lock-on, no data.
+        rr.data_good = false;
+        let r = TapeReading::rendezvous(&rr);
+        assert_eq!((r.altitude, r.rate), (None, None));
+    }
+
+    #[test]
     fn the_tape_meter_graduation_gets_finer_lower_down() {
         let steps: Vec<f64> = [40_000.0, 5_000.0, 100.0]
             .iter()
@@ -463,6 +522,7 @@ mod tests {
             altitude: Some(altitude),
             rate: Some(rate),
             source: ModeSelect::Pgncs,
+            rendezvous: false,
         }
     }
 

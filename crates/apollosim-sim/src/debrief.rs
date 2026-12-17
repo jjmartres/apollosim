@@ -34,12 +34,22 @@
 //! [SRC-08 table 5-V, §5.6 and the mass properties]. Where a line calls several values, the
 //! first is placed at its time.
 //!
-//! The score is a game rule, not a historical one: see [`score`] and [`ascent_score`].
+//! Apollo 11's rendezvous (APS-103) is charted on the range and range rate the crew called
+//! [SRC-39]: Armstrong's "at 49,000 feet we're supposed to be 65 feet per second" (127:26:37, the
+//! braking gate); Collins' "closing at 32 feet per second and a mile-and-a-half" (127:41:21) and
+//! "0.7 mile and I got you at 31 feet per second" (127:43:43); Armstrong's "about 11 feet a
+//! second coming in" (127:46:13, no range given) and "We're station-keeping" (127:52:05).
+//! Armstrong's "8.2 miles, 40 feet per second" (127:36:14) is left out: 8.2 n.mi. five minutes
+//! before 1.5 n.mi. at 32 ft/s cannot be, and the unit is not said. No RCS reading was called.
+//!
+//! The score is a game rule, not a historical one: see [`score`], [`ascent_score`] and
+//! [`rendezvous_score`].
 
 use crate::{
     insertion::Insertion,
     mission::{self, Mission},
     moon::LANDING_SITE_RADIUS,
+    rendezvous::{BRAKING, BurnRecord},
     scenario::{Flight, FuelMargin, descent_loaded, masses},
     touchdown::Outcome,
 };
@@ -151,6 +161,31 @@ pub const RATE_ASCENT: [(f64, f64); 5] = [
 pub const FUEL_ASCENT: [(f64, f64); 2] = [
     (get(124, 22, 0) + 0.8, 100.0),
     (get(124, 29, 17), 402.0 / 5_238.0 * 100.0),
+];
+
+/// Apollo 11's rendezvous profile: range, ft, and range rate, ft/s, from the crew's calls
+/// [SRC-39]; no RCS points.
+pub const APOLLO11_RENDEZVOUS: Profile = Profile {
+    altitude: &RANGE_RENDEZVOUS,
+    rate: &RATE_RENDEZVOUS,
+    fuel: &[],
+};
+
+/// Apollo 11's range to Columbia, ft, by GET (s) [SRC-39].
+pub const RANGE_RENDEZVOUS: [(f64, f64); 4] = [
+    (get(127, 26, 37), 49_000.0),
+    (get(127, 41, 21), 1.5 * 1852.0 / FT),
+    (get(127, 43, 43), 0.7 * 1852.0 / FT),
+    (get(127, 52, 5), 0.0),
+];
+
+/// Apollo 11's range rate, ft/s, negative closing, by GET (s) [SRC-39].
+pub const RATE_RENDEZVOUS: [(f64, f64); 5] = [
+    (get(127, 26, 37), -65.0),
+    (get(127, 41, 21), -32.0),
+    (get(127, 43, 43), -31.0),
+    (get(127, 46, 13), -11.0),
+    (get(127, 52, 5), 0.0),
 ];
 
 /// GET in seconds from hours, minutes and seconds.
@@ -326,6 +361,20 @@ pub struct Debrief {
 impl Debrief {
     /// The debrief of `flight` as it is now.
     pub fn of(flight: &Flight) -> Self {
+        if let Some(rendezvous) = flight.options().rendezvous() {
+            let s = flight.sim.state();
+            let outcome = flight.sim.touchdown().assessment().map(|a| a.outcome);
+            let rcs = s.masses.rcs_total() / (rendezvous.rcs * 0.453_592_37) * 100.0;
+            return Debrief {
+                target: "Columbia",
+                outcome,
+                distance: flight.relative().map_or(0.0, |r| r.range),
+                fuel: rcs,
+                speed: None,
+                score: outcome.map(|o| rendezvous_score(o, flight.burns(), rcs)),
+                insertion: None,
+            };
+        }
         if let Some(ascent) = flight.options().ascent() {
             let s = flight.sim.state();
             let assessment = flight.sim.touchdown().assessment();
@@ -398,6 +447,40 @@ pub fn ascent_score(outcome: Outcome, insertion: Option<&Insertion>) -> u8 {
     total.round() as u8
 }
 
+/// Whether a burn flown is within the full-flight tests' tolerance of Apollo 11's: CSI within
+/// 5 ft/s of 51.5, CDH within 8 of 19.9, TPI within 6 of 25.1, a midcourse below 5.
+pub fn burn_within(burn: &BurnRecord) -> bool {
+    match burn.name {
+        "CSI" => (burn.total - 51.5).abs() < 5.0,
+        "CDH" => (burn.total - 19.9).abs() < 8.0,
+        "TPI" => (burn.total - 25.1).abs() < 6.0,
+        _ => burn.total < 5.0,
+    }
+}
+
+/// The rendezvous' score, out of 100: a game rule. Nothing short of station-keeping; else 40,
+/// plus 12 for each of CSI, CDH, TPI, MCC1 and MCC2 flown within [`burn_within`] (a midcourse
+/// too small to fly counts as within), less up to 20 for the RCS: nothing off with half the
+/// propellant left (`rcs`, percent of what the ascent left), 20 off when it is empty.
+pub fn rendezvous_score(outcome: Outcome, burns: &[BurnRecord], rcs: f64) -> u8 {
+    if outcome != Outcome::StationKeeping {
+        return 0;
+    }
+    let within = ["CSI", "CDH", "TPI", "MCC1", "MCC2"]
+        .iter()
+        .filter(|&&name| {
+            let flown = burns.iter().find(|b| b.name == name && b.name != BRAKING);
+            match flown {
+                Some(b) => burn_within(b),
+                None => name.starts_with("MCC"),
+            }
+        })
+        .count();
+    let overuse = (1.0 - rcs / 50.0).clamp(0.0, 1.0) * 20.0;
+    let total = 40.0 + 12.0 * within as f64 - overuse;
+    total.round().clamp(0.0, 100.0) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +521,61 @@ mod tests {
         assert_eq!(
             fuel_profile_of(Mission::Apollo12, true),
             fuel_profile(Mission::Apollo12)
+        );
+    }
+
+    #[test]
+    fn the_rendezvous_score_rule() {
+        let burn = |name: &'static str, total: f64| BurnRecord {
+            name,
+            start: 0.0,
+            components: [total, 0.0, 0.0],
+            total,
+        };
+        let apollo11 = [
+            burn("CSI", 51.5),
+            burn("CDH", 19.9),
+            burn("TPI", 25.1),
+            burn("MCC1", 1.0),
+            burn("MCC2", 1.3),
+            burn(BRAKING, 30.0),
+        ];
+        assert_eq!(
+            rendezvous_score(Outcome::StationKeeping, &apollo11, 60.0),
+            100
+        );
+        assert_eq!(
+            rendezvous_score(Outcome::StationKeeping, &apollo11, 25.0),
+            90
+        );
+        assert_eq!(
+            rendezvous_score(Outcome::StationKeeping, &apollo11, 0.0),
+            80
+        );
+        // No midcourse needed: still within.
+        assert_eq!(
+            rendezvous_score(Outcome::StationKeeping, &apollo11[..3], 60.0),
+            100
+        );
+        // A CDH far off, no TPI.
+        let poor = [burn("CSI", 51.5), burn("CDH", 40.0)];
+        assert_eq!(rendezvous_score(Outcome::StationKeeping, &poor, 60.0), 76);
+        assert_eq!(
+            rendezvous_score(Outcome::MissedRendezvous, &apollo11, 60.0),
+            0
+        );
+        assert!(burn_within(&burn("TPI", 30.0)) && !burn_within(&burn("TPI", 32.0)));
+        // Apollo 11's call-outs are in time order, closing.
+        let p = APOLLO11_RENDEZVOUS;
+        assert!(
+            p.altitude
+                .windows(2)
+                .all(|w| w[0].0 < w[1].0 && w[0].1 > w[1].1)
+        );
+        assert!(
+            p.rate
+                .windows(2)
+                .all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1)
         );
     }
 

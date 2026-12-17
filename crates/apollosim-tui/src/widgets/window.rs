@@ -7,6 +7,9 @@
 //! level; the designated site is marked where it is seen. Terrain, outline, scale and marker share
 //! one [`Camera`], aimed at the outline's centre and fitted to the area.
 //!
+//! In the rendezvous (APS-103) the command module is drawn where it is seen: a bright dot far off,
+//! a disc of its 11 m length's apparent size as it nears.
+//!
 //! Simplifications: the eye looks from the vehicle's origin, not from the design eye half a metre
 //! away (parallax under 0.1° beyond 300 m); the two reticles of the real LPD, which the commander
 //! lines up to register his eye, are one; the graduations every 5°, labelled every 10°, are a
@@ -58,6 +61,8 @@ pub const LPD_MAX: f64 = 65.0;
 pub const GRADUATION: f64 = 5.0;
 
 const DEG: f64 = std::f64::consts::PI / 180.0;
+/// The command and service module's length, metres: its size in the window.
+pub const CSM_LENGTH: f64 = 11.0;
 
 /// The body direction seen at an LPD angle of `angle` degrees: in the X-Z plane, `angle` below Z.
 pub fn lpd_direction(angle: f64) -> Vec3 {
@@ -90,6 +95,7 @@ pub struct CommanderWindow<'a> {
     attitude: Quat,
     sun: Vec3,
     site: Option<Vec3>,
+    target: Option<Vec3>,
     sky: Option<Sky>,
     stars: &'a [Vec3],
     shadow: bool,
@@ -113,6 +119,7 @@ impl<'a> CommanderWindow<'a> {
             attitude,
             sun,
             site: None,
+            target: None,
             sky: None,
             stars: &[],
             shadow: false,
@@ -144,6 +151,28 @@ impl<'a> CommanderWindow<'a> {
     pub fn site(mut self, site: Vec3) -> Self {
         self.site = Some(site);
         self
+    }
+
+    /// Shows the command module at `position` (simulation frame), if it is seen (APS-103).
+    pub fn target(mut self, position: Vec3) -> Self {
+        self.target = Some(position);
+        self
+    }
+
+    /// Where the command module appears in an image of `w` × `h` displayed pixels, and its
+    /// apparent radius in pixels (half a pixel at least), if it is seen through the window.
+    pub fn target_marker(&self, w: usize, h: usize) -> Option<(f64, f64, f64)> {
+        let d = self
+            .attitude
+            .conjugate()
+            .rotate(self.target? - self.position);
+        if !through_window(d) {
+            return None;
+        }
+        let camera = Self::camera(w, h);
+        let (x, y) = camera.project(d)?;
+        let radius = (CSM_LENGTH / 2.0 / d.norm().max(1.0) * camera.focal).max(0.5);
+        Some((x, y, radius))
     }
 
     /// The camera for an image of `w` × `h` displayed pixels: aimed at the outline's centre, the
@@ -286,6 +315,19 @@ impl<'a> CommanderWindow<'a> {
                 dot(x + dx, y + dy, mark, pixels);
             }
         }
+        // The command module.
+        if let Some((x, y, r)) = self.target_marker(w, h) {
+            let bright = rgb(self.theme.text);
+            let reach = r.ceil() as i32;
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    let (cx, cy) = (x.floor() + f64::from(dx), y.floor() + f64::from(dy));
+                    if (f64::from(dx).powi(2) + f64::from(dy).powi(2)).sqrt() <= r.max(0.5) {
+                        dot(cx, cy, bright, pixels);
+                    }
+                }
+            }
+        }
         pixels.draw(buf, area.x, area.y);
         // The scale's labels, where they fit inside the window.
         let text = self.theme.peach;
@@ -420,6 +462,36 @@ mod tests {
                 Some(rgb(t.green))
             );
         }
+    }
+
+    #[test]
+    fn columbia_is_a_dot_far_off_and_grows_as_it_nears() {
+        let t = Theme::default();
+        let terrain = Terrain::flat();
+        // In orbit, the nose (+Z) on the command module straight ahead.
+        let position = Vec3::new(LANDING_SITE_RADIUS + 15_000.0, 0.0, 0.0);
+        let attitude = Quat::new(1.0, 0.0, 0.0, 0.0);
+        let window = CommanderWindow::new(&t, &terrain, position, attitude, sun());
+        assert_eq!(window.target_marker(100, 72), None);
+        let ahead = |range: f64| position + Vec3::new(0.0, 0.0, range);
+        let (x, y, far) = window
+            .target(ahead(100_000.0))
+            .target_marker(100, 72)
+            .unwrap();
+        let camera = CommanderWindow::camera(100, 72);
+        let (cx, cy) = camera.project(Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        assert!((x - cx).abs() < 1e-9 && (y - cy).abs() < 1e-9);
+        assert_eq!(far, 0.5, "a dot");
+        let (_, _, near) = window.target(ahead(30.0)).target_marker(100, 72).unwrap();
+        assert!(near > 3.0, "{near}");
+        let (_, pixels) = render(&window.target(ahead(100_000.0)));
+        assert_eq!(
+            pixels.get(2 * x as usize, 2 * y as usize),
+            Some(rgb(t.text))
+        );
+        // Behind: not seen.
+        let behind = position + Vec3::new(0.0, 0.0, -1_000.0);
+        assert_eq!(window.target(behind).target_marker(100, 72), None);
     }
 
     #[test]

@@ -248,7 +248,10 @@ fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -
                         | Callout::StayForT1
                         | Callout::GoForFraMauro
                         | Callout::AntaresGoForLanding
-                        | Callout::CopyInsertion => Tone::Good,
+                        | Callout::CopyInsertion
+                        | Callout::WarmFeeling
+                        | Callout::SolutionsLookGood
+                        | Callout::StandingBy => Tone::Good,
                         Callout::Fuel(_)
                         | Callout::LowLevel
                         | Callout::WorkaroundBeforeTig
@@ -263,9 +266,13 @@ fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -
                         | Callout::AscentGo(_)
                         | Callout::AscentLookingGood
                         | Callout::MightyFine
-                        | Callout::TrimResiduals => Tone::Info,
+                        | Callout::TrimResiduals
+                        | Callout::OneMinuteToTig
+                        | Callout::AftOmni
+                        | Callout::MileAndAHalf(_)
+                        | Callout::PointSevenMile(_) => Tone::Info,
                     };
-                    (format!("CAPCOM: {}", callout.text()), tone)
+                    (format!("{}: {}", callout.speaker(), callout.text()), tone)
                 }
             };
             LogLine {

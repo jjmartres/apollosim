@@ -39,9 +39,23 @@
 //!   (forward) and CDUTCMD (lateral) while channel 14 bits 11 and 12 drive them, with the radar
 //!   error counters enabled (channel 12 bit 2). Both read `None` unless MODE SEL is at PGNCS.
 //!
+//! - **Rendezvous radar** (APS-103), with the radar in LGC mode (channel 33 bit 2): the antenna
+//!   angles count into CDUT (trunnion) and CDUS (shaft) as the IMU's do, 2^15 counts a turn,
+//!   and are zeroed while channel 12 bit 1 is set; channel 30 bit 7 says the radar CDUs are
+//!   good, channel 33 bit 3 the range scale (1: high) and bit 4 data good (0: good). Reads with
+//!   select code 1 (range: 9.38 ft a count, 75.04 on the high scale) and 2 (range rate:
+//!   17,000 less the rate over 0.6278 ft/s) answer through RNRAD and RADARUPT as the landing
+//!   radar's do [SRC-01 `RADAR_LEADIN_ROUTINES.agc`, `P20-P25.agc`].
+//! - **Translation controller**: channel 31 bits 7–12 (+X, −X, +Y, −Y, +Z, −Z; 0 when
+//!   deflected).
+//!
+//! Outputs, besides those above: with the radar in LGC mode, CDUTCMD and CDUSCMD (taken while
+//! channel 14 bits 12 and 11 drive them, the error counters enabled by channel 12 bit 2) sum into
+//! the antenna's rate commands, about 0.026°/s a count up to ±384; channel 12 bit 14 enables the
+//! lock-on and track. Out of LGC mode they drive the X-pointer, as in the descent.
+//!
 //! Simplifications: output counters are emptied at once instead of being counted down pulse by
-//! pulse; IMU coarse alignment, gyro torquing, the rendezvous radar and the CDU zeroing are not
-//! wired. The rendezvous radar CDUs can be made to steal cycles as on Apollo 11
+//! pulse; IMU coarse alignment, gyro torquing and the IMU CDU zeroing are not wired. The rendezvous radar CDUs can be made to steal cycles as on Apollo 11
 //! ([`Spacecraft::jitter`]): 6,400 pulses a second on each of CDUT and CDUS [SRC-31].
 
 use std::collections::VecDeque;
@@ -74,6 +88,18 @@ const RATED_THRUST: f64 = 10_500.0 * 4.448_221_615_260_5;
 const MINIMUM_THROTTLE: f64 = 0.1;
 /// Rendezvous radar CDU pulses a second on each of CDUT and CDUS when they jitter [SRC-31].
 const JITTER_RATE: f64 = 6_400.0;
+/// The rendezvous radar's rate command, rad/s per error counter count (about 0.026°/s).
+pub const RR_RATE_PULSE: f64 = 0.026 * std::f64::consts::PI / 180.0;
+/// The rate command's limit, counts.
+const RR_RATE_LIMIT: i32 = 384;
+/// The rendezvous radar's range, metres a count, low and high scale.
+const RR_RANGE_LOW: f64 = 9.38 * 0.3048;
+/// ... on the high scale.
+const RR_RANGE_HIGH: f64 = 75.04 * 0.3048;
+/// The range rate's bias, counts, and its scale, ft/s a count.
+const RR_RATE_BIAS: f64 = 17_000.0;
+/// ... its scale.
+const RR_RATE_SCALE: f64 = 0.6278;
 /// One foot, in metres.
 const FT: f64 = 0.3048;
 
@@ -135,6 +161,14 @@ pub struct Spacecraft {
     pgncs: bool,
     /// The rendezvous radar CDU jitter: since when, and pulses sent.
     jitter: Option<(u64, u64)>,
+    /// The rendezvous radar's last data.
+    rr: crate::io::RendezvousRadar,
+    /// The radar CDU counts the antenna angles call for, T and S.
+    rr_cdu: [i32; 2],
+    /// The radar CDU pulses still to send, T and S.
+    rr_pending: [i32; 2],
+    /// The antenna rate commands, counts, T and S.
+    rr_rate: [i32; 2],
 }
 
 impl Spacecraft {
@@ -167,7 +201,8 @@ impl Spacecraft {
         ] {
             ch30 = if present { ch30 & !bit } else { ch30 | bit };
         }
-        cpu.set_channel(0o30, ch30);
+        // Bit 7, RR CDU fail: 1 when the radar CDUs are good.
+        cpu.set_channel(0o30, ch30 | 0o100);
         self.pgncs = crew.mode_select_pgncs;
         if !self.pgncs {
             self.cross = None;
@@ -182,6 +217,18 @@ impl Spacecraft {
         }
         if crew.rhc.out_of_detent() {
             ch31 &= !0o40000;
+        }
+        let thc = crew.thc;
+        for (axis, plus, minus) in [
+            (thc.x, 0o100, 0o200),
+            (thc.y, 0o400, 0o1000),
+            (thc.z, 0o2000, 0o4000),
+        ] {
+            if axis > 0 {
+                ch31 &= !plus;
+            } else if axis < 0 {
+                ch31 &= !minus;
+            }
         }
         cpu.set_channel(0o31, ch31);
         for (clicks, plus, minus) in [
@@ -212,8 +259,32 @@ impl Spacecraft {
         ] {
             ch33 = if present { ch33 & !bit } else { ch33 | bit };
         }
+        // Bits 2–4: the rendezvous radar in LGC mode, its low scale and data good, inverted.
+        let rr = sensors.rendezvous_radar;
+        for (bit, present) in [(0o2, rr.auto), (0o4, !rr.high_scale), (0o10, rr.data_good)] {
+            ch33 = if present { ch33 & !bit } else { ch33 | bit };
+        }
         cpu.set_channel(0o33, ch33);
         self.radar = radar;
+        self.rr = rr;
+        if !rr.auto {
+            self.rr_rate = [0; 2];
+        }
+        // The radar CDUs: zeroed while channel 12 bit 1 is set, else counting to the angles.
+        if cpu.channel(0o12) & 0o1 != 0 {
+            self.rr_cdu = [0; 2];
+            self.rr_pending = [0; 2];
+            cpu.set_erasable(0, usize::from(CDUT), 0);
+            cpu.set_erasable(0, usize::from(CDUT + 1), 0);
+        } else if rr.auto {
+            for (axis, angle) in [rr.trunnion, rr.shaft].into_iter().enumerate() {
+                let target = (angle / TAU * 32768.0).round() as i64;
+                let delta = (target - i64::from(self.rr_cdu[axis])).rem_euclid(32768);
+                let delta = if delta >= 16384 { delta - 32768 } else { delta } as i32;
+                self.rr_pending[axis] += delta;
+                self.rr_cdu[axis] = (self.rr_cdu[axis] + delta).rem_euclid(32768);
+            }
+        }
         // The IMU: CDU pulses toward the gimbal angles, PIPA pulses.
         let cdu = sensors.imu.cdu;
         for (axis, angle) in [cdu.outer, cdu.inner, cdu.middle].into_iter().enumerate() {
@@ -288,8 +359,21 @@ impl Spacecraft {
             self.apply_holds(cpu);
             cpu.request(Interrupt::Key2);
         }
-        if self.cdu_pending != [0; 3] && now / CDU_CYCLES != self.cdu_slot {
+        if (self.cdu_pending != [0; 3] || self.rr_pending != [0; 2])
+            && now / CDU_CYCLES != self.cdu_slot
+        {
             self.cdu_slot = now / CDU_CYCLES;
+            for (axis, pending) in self.rr_pending.iter_mut().enumerate() {
+                if *pending != 0 {
+                    let sequence = if *pending > 0 {
+                        Sequence::Pcdu
+                    } else {
+                        Sequence::Mcdu
+                    };
+                    cpu.count(CDUT + axis as u16, sequence);
+                    *pending -= pending.signum();
+                }
+            }
             for (axis, pending) in self.cdu_pending.iter_mut().enumerate() {
                 if *pending != 0 {
                     let sequence = if *pending > 0 {
@@ -347,10 +431,21 @@ impl Spacecraft {
         }
     }
 
-    /// The landing radar word for the select bits `select` (channel 13 bits 1–3).
+    /// The radar word for the select bits `select` (channel 13 bits 1–3): the rendezvous radar's
+    /// range (1) or range rate (2), the landing radar's velocities (4–6) or altitude (7).
     fn reading(&self, select: u16) -> u16 {
         let radar = &self.radar;
+        let rr = &self.rr;
         let counts = match select {
+            1 => {
+                rr.range
+                    / if rr.high_scale {
+                        RR_RANGE_HIGH
+                    } else {
+                        RR_RANGE_LOW
+                    }
+            }
+            2 => RR_RATE_BIAS - rr.range_rate / FT / RR_RATE_SCALE,
             4..=6 => {
                 let axis = usize::from(select - 4);
                 let scale = [-0.644, 1.212, 0.8668][axis];
@@ -407,7 +502,18 @@ impl Spacecraft {
         } else if ch12 & 0o40 == 0 {
             self.needles = [0; 3];
         }
-        if self.pgncs && ch12 & 0o2 != 0 {
+        if self.rr.auto {
+            if ch12 & 0o2 == 0 {
+                self.rr_rate = [0; 2];
+            }
+            // CDUTCMD while bit 12 drives T, CDUSCMD while bit 11 drives S.
+            for (axis, drive) in [(0, 0o4000), (1, 0o2000)] {
+                if ch12 & 0o2 != 0 && ch14 & drive != 0 {
+                    self.rr_rate[axis] = (self.rr_rate[axis] + take(cpu, CDUTCMD + axis as u16))
+                        .clamp(-RR_RATE_LIMIT, RR_RATE_LIMIT);
+                }
+            }
+        } else if self.pgncs && ch12 & 0o2 != 0 {
             for (axis, drive) in [(0, 0o4000), (1, 0o2000)] {
                 if ch14 & drive != 0 {
                     let limit = i32::from(VELOCITY_LIMIT);
@@ -443,6 +549,23 @@ impl Spacecraft {
                 forward: forward as i16,
                 lateral: lateral as i16,
             }),
+            rendezvous_radar: self.radar_drive(ch12),
+        }
+    }
+}
+
+impl Spacecraft {
+    /// The rendezvous radar drive: the error counters' rates, and track enabled (channel 12
+    /// bit 14). Nothing out of LGC mode.
+    fn radar_drive(&self, ch12: u16) -> crate::io::RadarDrive {
+        if !self.rr.auto {
+            return crate::io::RadarDrive::default();
+        }
+        crate::io::RadarDrive {
+            error_counters: ch12 & 0o2 != 0,
+            trunnion_rate: f64::from(self.rr_rate[0]) * RR_RATE_PULSE,
+            shaft_rate: f64::from(self.rr_rate[1]) * RR_RATE_PULSE,
+            track: ch12 & 0o20000 != 0,
         }
     }
 }

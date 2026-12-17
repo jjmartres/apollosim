@@ -157,6 +157,22 @@ pitches over and steers to 60,000 ft; at insertion the engine cuts off and the d
 insertion and the orbit against Apollo 11's (60,300 ft, 32 ft/s, 5,537 ft/s; 47.3 by 9.5 n.mi.).
 Without ABORT STAGE the ascent engine stays disarmed and the LM stays on the surface.
 
+Phase 08 of Apollo 11, the rendezvous, starts in lunar orbit at GET 124:51:00: Eagle on its
+47.3 by 9.5 n.mi. orbit, Columbia 160 n.mi. ahead on its 62.4 by 56.6, both coasting, the
+computer in P00. Key P20 (`V37E20E`): the computer turns the LM's +Z axis toward Columbia (at
+V50N18, PRO to manoeuvre, ENTR once turned), the rendezvous radar locks on and the tapes show its
+range and range rate (RNG, RNG RT). Then the coelliptic sequence from the CSI PAD: P32 (load N11
+125:19:34.70, N55 one apsis and 26.6°, N37 126:57:00) computes CSI, P33 CDH, P34 TPI on the
+elevation angle, P35 the midcourse corrections, each 15 minutes after it starts. Each burn is
+flown in P41 with the RCS: translate with the THC (`U`/`O` up and down, `L`/`J` right and left,
+`I`/`K` forward and aft, half a second a press) until the computer's N85 is near zero. After the
+last midcourse, brake on the radar's range and range rate, as Armstrong did, down to
+station-keeping: within 200 ft of Columbia, under 1 ft/s. The flight misses if it is not there by
+128:15:00 or the RCS runs dry. `+` warps time up to ×100 over the long coasts. Columbia shows in
+the window, a dot growing as it nears; CAPCOM speaks Ron Evans' calls and Michael Collins calls
+from Columbia; the debrief charts the range and range rate against the crew's call-outs and lists
+the burns beside Apollo 11's.
+
 With Luminary099 the computer asks what the real one asked. PRO the flashing V06N61 (landing
 site and time); at V50N25 R1 00014, ENTR skips the fine alignment (the platform is perfect); at
 V50N18, PRO lets the computer turn the LM to the ignition attitude, then ENTR accepts it; PRO the
@@ -178,7 +194,7 @@ practise a phase again and again. `Esc` leaves the flight for the mission select
 | Key | Action |
 | --- | --- |
 | `space` | Pause or resume the mission clock |
-| `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10 (when the window has the focus) |
+| `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10, ×50, ×100 (when the window has the focus) |
 | `t` | Next colour theme: Latte → Frappé → Macchiato → Mocha |
 | `tab` | Window or DSKY: which one is shown (compact layout) or focused (full layout) |
 | `?` | Show or hide the help: every key, by context. `Esc` closes it |
@@ -190,6 +206,7 @@ practise a phase again and again. `Esc` leaves the flight for the mission select
 | `a` | Mode control: AUTO or ATT HOLD |
 | `]` / `[` | Rate-of-descent switch: one DESCENT+ (1 ft/s slower) or DESCENT− click |
 | arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |
+| `U` `O` / `L` `J` / `I` `K` | THC translation, half a second a press (repeat to hold longer): up/down (±X), right/left (±Y), forward/aft (±Z) |
 | `m` / `x` / `o` | MODE SEL (LDG RADAR, PGNCS, AGS), X-POINTER SCALE (HI, LO), PRPLNT QTY MON (DES 1, DES 2, OFF) |
 | `A` / `S` | ABORT / ABORT STAGE |
 | `w` / `l` | Save the flight (one slot) / resume it, on the mission select screen |

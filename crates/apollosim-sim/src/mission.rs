@@ -167,13 +167,22 @@ pub const PHASES: [Phase; 9] = [
             alarms: &[],
         }),
     },
-    soon(
-        "08",
-        "Rendezvous & docking",
-        "LM · P20 P34",
-        "Rendezvous & docking — joining Columbia",
-        "Track the command module with the rendezvous radar and close in for docking.",
-    ),
+    Phase {
+        number: "08",
+        name: "Rendezvous & docking",
+        programs: "LM · P20 P32 → P35 P41",
+        heading: "Rendezvous & docking — joining Columbia",
+        briefing: "Lock the radar on Columbia with P20, then fly the coelliptic sequence: P32 \
+                   (CSI, TIG 125:19:34.70), P33 (CDH), P34 (TPI on the 26.6° line of sight) and \
+                   P35 for the midcourses, each burn nulled in P41 with the translation \
+                   controller. Brake on the radar to station-keeping.",
+        flight: Some(Flight {
+            difficulty: 4,
+            // 124:51:00 to station-keeping at 127:52:05 [SRC-39].
+            minutes: 181,
+            alarms: &[],
+        }),
+    },
     soon(
         "09",
         "Transearth & entry",
@@ -189,6 +198,18 @@ pub const FIRST: usize = 4;
 
 /// The index of the ascent to orbit (APS-102), flown on Apollo 11 only.
 pub const ASCENT: usize = 6;
+
+/// The index of the rendezvous (APS-103), flown on Apollo 11 only.
+pub const RENDEZVOUS: usize = 7;
+
+/// The rendezvous as a phase still to come, for the missions that do not fly it yet.
+const RENDEZVOUS_SOON: Phase = soon(
+    "08",
+    "Rendezvous & docking",
+    "LM · P20 P34",
+    "Rendezvous & docking — joining the command module",
+    "Track the command module with the rendezvous radar and close in for docking.",
+);
 
 /// The ascent as a phase still to come, for the missions that do not fly it yet.
 const ASCENT_SOON: Phase = soon(
@@ -217,6 +238,7 @@ pub const PHASES_12: [Phase; 9] = {
         }),
     };
     phases[ASCENT] = ASCENT_SOON;
+    phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases
 };
 
@@ -238,6 +260,7 @@ pub const PHASES_14: [Phase; 9] = {
         }),
     };
     phases[ASCENT] = ASCENT_SOON;
+    phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases
 };
 
@@ -330,6 +353,14 @@ impl Mission {
     pub fn ascent(self) -> Option<&'static Ascent> {
         match self {
             Mission::Apollo11 => Some(&APOLLO11_ASCENT),
+            Mission::Apollo12 | Mission::Apollo14 => None,
+        }
+    }
+
+    /// Its rendezvous with the command module, when it can be flown (APS-103: Apollo 11 only).
+    pub fn rendezvous(self) -> Option<&'static Rendezvous> {
+        match self {
+            Mission::Apollo11 => Some(&APOLLO11_RENDEZVOUS),
             Mission::Apollo12 | Mission::Apollo14 => None,
         }
     }
@@ -505,6 +536,119 @@ pub const APOLLO11_ASCENT: Ascent = Ascent {
     profile: debrief::APOLLO11_ASCENT,
 };
 
+/// A burn flown during the rendezvous, as Apollo 11 flew it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlownBurn {
+    /// Its name: CSI, CDH, TPI, MCC1, MCC2.
+    pub name: &'static str,
+    /// Ignition, ground elapsed time.
+    pub tig: Duration,
+    /// The velocity change as the crew read it, ft/s: N81 (local vertical: forward, right,
+    /// down) for CSI, CDH and TPI, N85 (body axes) for the midcourses.
+    pub components: [f64; 3],
+    /// Its magnitude, ft/s.
+    pub total: f64,
+}
+
+/// The rendezvous with the command module (APS-103): from after insertion to station-keeping.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rendezvous {
+    /// The start of the scenario, ground elapsed time.
+    pub start: Duration,
+    /// Orbit insertion, ground elapsed time.
+    pub insertion: Duration,
+    /// The LM's orbit after insertion: apolune by perilune, n.mi., its perilune over the site;
+    /// the LM is at its apolune at the CSI PAD's TIG, where the coelliptic plan puts CSI.
+    pub lm_orbit: (f64, f64),
+    /// The command module's orbit: apolune by perilune, n.mi.
+    pub csm_orbit: (f64, f64),
+    /// The command module's perilune from the site's direction, degrees, along the orbit.
+    pub csm_perilune: f64,
+    /// How far ahead of the LM the command module is at the start, degrees.
+    pub lead: f64,
+    /// The CSI PAD's TIG (N11).
+    pub tcsi: Duration,
+    /// The CSI PAD's TPI time (N37).
+    pub ttpi: Duration,
+    /// The ascent stage's mass at insertion, lb.
+    pub mass: f64,
+    /// The ascent propellant left, lb.
+    pub ascent_propellant: f64,
+    /// The RCS propellant left after the ascent, lb.
+    pub rcs: f64,
+    /// Station-keeping must be reached by then.
+    pub deadline: Duration,
+    /// Station-keeping: within this range of the command module, ft.
+    pub station_range: f64,
+    /// ... and closing or opening slower than this, ft/s.
+    pub station_rate: f64,
+    /// Apollo 11's burns.
+    pub burns: [FlownBurn; 5],
+    /// Station-keeping on Apollo 11 ("We're station-keeping.").
+    pub station_keeping: Duration,
+    /// Apollo 11's range and range rate call-outs, for the debrief.
+    pub profile: debrief::Profile,
+}
+
+/// Apollo 11's rendezvous [SRC-08 §5.7, tables 5-VI and 5-VII; SRC-39 for the PAD and the
+/// calls]. The orbits' phasing and the CSM's perilune were chosen so that the nominal sequence
+/// falls on the flown times (research R1).
+pub const APOLLO11_RENDEZVOUS: Rendezvous = Rendezvous {
+    start: get(124, 51, 0),
+    insertion: get(124, 29, 17),
+    lm_orbit: (47.3, 9.5),
+    csm_orbit: (62.4, 56.6),
+    csm_perilune: 240.0,
+    lead: 9.232,
+    tcsi: get_ms(125, 19, 34_700),
+    ttpi: get(126, 57, 0),
+    mass: 5_928.6,
+    ascent_propellant: 402.0,
+    rcs: 251.0,
+    deadline: get(128, 15, 0),
+    station_range: 200.0,
+    station_rate: 1.0,
+    burns: [
+        FlownBurn {
+            name: "CSI",
+            tig: get_ms(125, 19, 35_480),
+            components: [51.5, 0.0, 0.0],
+            total: 51.5,
+        },
+        FlownBurn {
+            name: "CDH",
+            tig: get_ms(126, 17, 46_360),
+            components: [-8.1, -1.8, -18.2],
+            total: 19.9,
+        },
+        FlownBurn {
+            name: "TPI",
+            tig: get_ms(127, 3, 31_600),
+            components: [22.7, -1.5, -10.6],
+            total: 25.1,
+        },
+        FlownBurn {
+            name: "MCC1",
+            tig: get_ms(127, 18, 30_800),
+            components: [0.0, 0.4, 0.9],
+            total: 1.0,
+        },
+        FlownBurn {
+            name: "MCC2",
+            tig: get_ms(127, 33, 30_800),
+            components: [0.1, 1.2, 0.5],
+            total: 1.3,
+        },
+    ],
+    station_keeping: get(127, 52, 5),
+    profile: debrief::APOLLO11_RENDEZVOUS,
+};
+
+/// GET from hours, minutes and milliseconds.
+const fn get_ms(h: u64, m: u64, ms: u64) -> Duration {
+    Duration::from_millis((h * 3600 + m * 60) * 1000 + ms)
+}
+
 /// GET from hours, minutes and seconds.
 const fn get(h: u64, m: u64, s: u64) -> Duration {
     Duration::from_secs(h * 3600 + m * 60 + s)
@@ -676,18 +820,37 @@ mod tests {
                 .map(|p| p.name)
                 .collect()
         };
-        assert_eq!(names(&PHASES), ["Powered descent", "Ascent to orbit"]);
+        assert_eq!(
+            names(&PHASES),
+            ["Powered descent", "Ascent to orbit", "Rendezvous & docking"]
+        );
         assert_eq!(PHASES.iter().position(Phase::flyable), Some(FIRST));
         assert_eq!(PHASES[ASCENT].number, "07");
+        assert_eq!(PHASES[RENDEZVOUS].number, "08");
         for phases in [&PHASES_12, &PHASES_14] {
             assert_eq!(names(phases), ["Powered descent"]);
             assert_eq!(phases[ASCENT].name, "Ascent to orbit");
+            assert_eq!(phases[RENDEZVOUS].name, "Rendezvous & docking");
         }
+        assert!(PHASES[RENDEZVOUS].briefing.contains("125:19:34.70"));
+        assert!(Mission::Apollo11.rendezvous().is_some());
+        assert!(Mission::Apollo12.rendezvous().is_none());
         assert!(
             PHASES[ASCENT]
                 .briefing
                 .contains("V25N76E +55349E +00322E +00017E")
         );
+    }
+
+    #[test]
+    fn apollo_11_s_burns_add_up() {
+        let r = &APOLLO11_RENDEZVOUS;
+        for b in r.burns {
+            let n = b.components.iter().map(|c| c * c).sum::<f64>().sqrt();
+            assert!((n - b.total).abs() < 0.15, "{}: {n}", b.name);
+        }
+        assert!(r.burns.windows(2).all(|w| w[0].tig < w[1].tig));
+        assert!(r.start < r.tcsi && r.station_keeping < r.deadline);
     }
 
     #[test]

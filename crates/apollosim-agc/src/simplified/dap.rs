@@ -42,7 +42,8 @@ use std::time::Duration;
 
 use super::navigation::Matrix;
 use crate::io::{
-    Deflection, Jets, ModeControl, NEEDLE_COUNT, NEEDLE_LIMIT, Sensors, Trim, TrimDrive,
+    Deflection, Jets, ModeControl, NEEDLE_COUNT, NEEDLE_LIMIT, Sensors, Translation, Trim,
+    TrimDrive,
 };
 use crate::trig::{atan2, cos, sin};
 
@@ -92,6 +93,34 @@ pub const JETS_MINUS_U: Jets = jets([6, 13]);
 pub const JETS_PLUS_V: Jets = jets([1, 10]);
 /// −V: jets 2 and 9.
 pub const JETS_MINUS_V: Jets = jets([2, 9]);
+
+/// The jets that translate along +X (up): the four down-firing jets, 2, 6, 10 and 14
+/// [SRC-01 `Q_R-AXIS_RCS_AUTOPILOT.agc` SENSEGET; the simulation's jet table].
+pub const TRANSLATE_PLUS_X: Jets = Jets(1 << 1 | 1 << 5 | 1 << 9 | 1 << 13);
+/// The jets that translate along −X: the four up-firing jets, 1, 5, 9 and 13.
+pub const TRANSLATE_MINUS_X: Jets = Jets(1 | 1 << 4 | 1 << 8 | 1 << 12);
+/// The jets that translate along +Y: the left-firing jets 12 and 16.
+pub const TRANSLATE_PLUS_Y: Jets = jets([12, 16]);
+/// The jets that translate along −Y: the right-firing jets 4 and 8.
+pub const TRANSLATE_MINUS_Y: Jets = jets([4, 8]);
+/// The jets that translate along +Z (forward): the aft-firing jets 7 and 11.
+pub const TRANSLATE_PLUS_Z: Jets = jets([7, 11]);
+/// The jets that translate along −Z: the forward-firing jets 3 and 15.
+pub const TRANSLATE_MINUS_Z: Jets = jets([3, 15]);
+
+/// The jets the thrust/translation controller's position `thc` fires (APS-103).
+pub fn translation_jets(thc: Translation) -> Jets {
+    let pick = |v: i8, plus: Jets, minus: Jets| match v.signum() {
+        1 => plus.0,
+        -1 => minus.0,
+        _ => 0,
+    };
+    Jets(
+        pick(thc.x, TRANSLATE_PLUS_X, TRANSLATE_MINUS_X)
+            | pick(thc.y, TRANSLATE_PLUS_Y, TRANSLATE_MINUS_Y)
+            | pick(thc.z, TRANSLATE_PLUS_Z, TRANSLATE_MINUS_Z),
+    )
+}
 
 /// The descent curve fits of the one-jet accelerations, P, Q and R: (A, B, C) of
 /// π/4·(A·2¹⁶ / (m + C·2¹⁶) + B) rad/s² [SRC-01 `AOSTASK_AND_AOSJOB.agc`, INERCONA/B/C].
@@ -420,7 +449,9 @@ impl Dap {
             self.run_cycle(mode, sensors.crew.rhc, attitude, mass, delta_v);
         }
         self.step = (self.step + 1) % STEPS_PER_CYCLE;
-        (self.fire(), self.drive())
+        // The translations the crew commands go out with the attitude jets (APS-103).
+        let jets = Jets(self.fire().0 | translation_jets(sensors.crew.thc).0);
+        (jets, self.drive())
     }
 
     /// The jets of this step, counting the burns down.
@@ -569,8 +600,20 @@ impl Dap {
             } else {
                 0.0
             };
-            let dw = wanted - relative - a.offset * t;
-            change[k] = if a.angle.abs() <= self.deadband && dw.abs() < RATE_DEADBAND {
+            // Coasting inside the deadband there is no engine torque to lead (APS-103: the
+            // offset estimate's noise kept the light ascent stage's jets chattering).
+            let lead = if delta_v == 0.0 && a.angle.abs() <= self.deadband {
+                0.0
+            } else {
+                a.offset * t
+            };
+            let dw = wanted - relative - lead;
+            // Coasting inside the deadband, a slow drift back toward the centre is left alone: the
+            // limit cycle between the deadband's edges (APS-103; nulling it at the edge chattered).
+            let inward = delta_v == 0.0
+                && relative * a.angle < 0.0
+                && relative.abs() <= RATE_DEADBAND.max(2.0 * authority[k] * STEP);
+            change[k] = if a.angle.abs() <= self.deadband && (dw.abs() < RATE_DEADBAND || inward) {
                 0.0
             } else {
                 dw
@@ -579,6 +622,21 @@ impl Dap {
         // Jet on-times: P couples, then U and V groups.
         let (tu, tv) = uv_times(change[1], change[2], alpha[1], alpha[2]);
         self.burns = [steps(change[0] / authority[0]), steps(tu), steps(tv)];
+        // A pulse that would leave the rate further off than it is is not fired: the light
+        // ascent stage's 20 ms pulse is more than the rate deadband (APS-103).
+        let p = authority[0] * f64::from(self.burns[0]) * STEP;
+        if (change[0] - p).abs() >= change[0].abs() {
+            self.burns[0] = 0;
+        }
+        let (nu, nv) = (f64::from(self.burns[1]), f64::from(self.burns[2]));
+        let (q, r) = (
+            authority[1] * (nu - nv) * STEP,
+            authority[2] * (nu + nv) * STEP,
+        );
+        if (change[1] - q).hypot(change[2] - r) >= change[1].hypot(change[2]) {
+            self.burns[1] = 0;
+            self.burns[2] = 0;
+        }
         let groups = [
             (self.burns[0], [authority[0], 0.0, 0.0]),
             (self.burns[1], [0.0, authority[1], authority[2]]),
@@ -669,6 +727,28 @@ mod tests {
         assert_eq!(numbers(JETS_MINUS_U), [6, 13]);
         assert_eq!(numbers(JETS_PLUS_V), [1, 10]);
         assert_eq!(numbers(JETS_MINUS_V), [2, 9]);
+    }
+
+    #[test]
+    fn the_thc_adds_its_translation_jets() {
+        let numbers = |j: Jets| (1..=16).filter(|n| j.fires(*n)).collect::<Vec<u8>>();
+        let t = |x, y, z| translation_jets(Translation { x, y, z });
+        assert_eq!(numbers(t(1, 0, 0)), [2, 6, 10, 14]);
+        assert_eq!(numbers(t(-1, 0, 0)), [1, 5, 9, 13]);
+        assert_eq!(numbers(t(0, 1, 0)), [12, 16]);
+        assert_eq!(numbers(t(0, -1, 0)), [4, 8]);
+        assert_eq!(numbers(t(0, 0, 1)), [7, 11]);
+        assert_eq!(numbers(t(0, 0, -1)), [3, 15]);
+        assert_eq!(t(0, 0, 0), Jets::NONE);
+        assert_eq!(numbers(t(1, 0, 1)), [2, 6, 7, 10, 11, 14]);
+        // In attitude hold the DAP fires them with its own jets; off, nothing fires.
+        let mut dap = Dap::default();
+        let mut s = sensors(ModeControl::AttitudeHold);
+        s.crew.thc.z = 1;
+        let (jets, _) = dap.step(&s, &IDENTITY, 2_700.0, 0.0);
+        assert!(jets.fires(7) && jets.fires(11), "{jets:?}");
+        s.crew.mode_control = ModeControl::Off;
+        assert_eq!(dap.step(&s, &IDENTITY, 2_700.0, 0.0).0, Jets::NONE);
     }
 
     #[test]

@@ -57,6 +57,30 @@ pub(crate) const PROGRAMS: &[Program] = &[
         name: "POWERED ASCENT GUIDANCE",
     },
     Program {
+        number: 20,
+        name: "RENDEZVOUS NAVIGATION",
+    },
+    Program {
+        number: 32,
+        name: "COELLIPTIC SEQUENCE INITIATION (CSI)",
+    },
+    Program {
+        number: 33,
+        name: "CONSTANT DELTA ALTITUDE (CDH)",
+    },
+    Program {
+        number: 34,
+        name: "TRANSFER PHASE INITIATION (TPI)",
+    },
+    Program {
+        number: 35,
+        name: "TRANSFER PHASE MIDCOURSE (TPM)",
+    },
+    Program {
+        number: 41,
+        name: "RCS THRUSTING",
+    },
+    Program {
         number: 63,
         name: "BRAKING PHASE",
     },
@@ -226,7 +250,11 @@ impl Lgc {
             // PRO during a load proceeds without data (as V33); otherwise nothing here.
             // PRO at V99 is the go-ahead for ignition.
             Key::Pro => {
-                if !self.burn_proceed() && !self.p68_proceed() && !self.p12_proceed() {
+                if !self.burn_proceed()
+                    && !self.p68_proceed()
+                    && !self.p12_proceed()
+                    && !self.rendezvous_proceed()
+                {
                     self.end_load();
                 }
             }
@@ -362,6 +390,9 @@ impl Lgc {
             Entry::Data(k) => self.enter_data(k),
             Entry::Program => self.enter_program(),
             Entry::None | Entry::Verb | Entry::Noun => {
+                if self.pinball.entry == Entry::None && self.rendezvous_enter() {
+                    return;
+                }
                 self.pinball.entry = Entry::None;
                 self.pinball.typed.clear();
                 match self.pinball.verb {
@@ -389,7 +420,7 @@ impl Lgc {
                 let octal = !matches!(verb, 6 | 16 | 21..=25);
                 if (21..=25).contains(&verb) {
                     // "ALL 3 WORDS MUST BE LOADED" for an hours, minutes, seconds noun.
-                    if !noun.loadable || (noun_number == 36 && verb != 25) {
+                    if !noun.loadable || (matches!(noun_number, 11 | 13 | 36 | 37) && verb != 25) {
                         return self.operator_error();
                     }
                     self.start_load(verb, noun_number);
@@ -501,6 +532,11 @@ impl Lgc {
         self.pinball.entry == Entry::None && self.pinball.load.is_none()
     }
 
+    /// Whether a monitor verb (V11–V16) is running.
+    pub(crate) fn monitoring(&self) -> bool {
+        self.pinball.monitor.is_some()
+    }
+
     /// Whether the crew is loading data.
     pub(crate) fn loading(&self) -> bool {
         self.pinball.load.is_some()
@@ -577,7 +613,9 @@ impl Lgc {
                     && !matches!(program, 64..=66)
                     && (program != 63 || self.start_p63())
                     && (program != 12 || self.start_p12())
-                    && (program != 68 || self.start_p68()) =>
+                    && (program != 68 || self.start_p68())
+                    && (!matches!(program, 20 | 32..=35 | 41)
+                        || self.start_rendezvous(program)) =>
             {
                 self.program = program;
                 self.display.prog = Pair::number(program).unwrap_or(Pair::BLANK);
@@ -597,6 +635,9 @@ impl Lgc {
                     // The program takes the DSKY for its first display.
                     self.pinball.crew = false;
                     self.request_display(6, 61);
+                } else if matches!(program, 20 | 41) {
+                    // R61 or P41's V50N18, or P20's V16N54.
+                    self.rendezvous_first_display();
                 } else if program == 68 {
                     // GOFLASH: "ASTRONAUT: NOW LOOK WHERE YOU ENDED UP".
                     self.pinball.crew = false;
@@ -1126,7 +1167,8 @@ pub(crate) mod tests {
         let reference = Lgc::new().reference();
         // P12 and P63 need a state vector and a mass (see their tests); P64 and P65 come only
         // from the guidance.
-        for program in (0..100u8).filter(|p| !matches!(p, 12 | 63..=66 | 68)) {
+        // The rendezvous programs need both state vectors (see theirs).
+        for program in (0..100u8).filter(|p| !matches!(p, 12 | 20 | 32..=35 | 41 | 63..=66 | 68)) {
             let listed = reference.programs.iter().any(|p| p.number == program);
             assert_eq!(
                 accepted(&format!("V37E{program:02}E")),

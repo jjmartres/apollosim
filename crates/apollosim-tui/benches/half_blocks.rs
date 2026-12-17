@@ -171,6 +171,7 @@ fn tape_meter(c: &mut Criterion) {
         altitude: Some(5_237.0),
         rate: Some(-97.5),
         source: ModeSelect::Pgncs,
+        rendezvous: false,
     };
     c.bench_function("tape_meter_30x20", |b| {
         b.iter(|| {

@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn it_lists_verbs_nouns_with_formats_and_programs() {
         let r = lgc();
-        let all = joined(&text(&r, "", 0, (50, 120)));
+        let all = joined(&text(&r, "", 0, (70, 400)));
         for part in [
             "Verbs · nouns · programs",
             "VERBS",
@@ -236,7 +236,12 @@ mod tests {
             assert!(all.contains(&format!("V{:02}  {}", v.number, v.name)));
         }
         for n in r.nouns {
-            assert!(all.contains(&format!("N{:02}  {}", n.number, n.name)));
+            assert!(
+                all.contains(&format!("N{:02}  {}", n.number, n.name)),
+                "N{:02}  {}",
+                n.number,
+                n.name
+            );
         }
     }
 

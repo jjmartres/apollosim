@@ -50,6 +50,10 @@ pub struct Situation {
     pub alarm: Option<u16>,
     /// The commanded thrust, fraction of rated thrust.
     pub thrust: f64,
+    /// In the rendezvous (APS-103): the command module's range, m, and closing speed, m/s.
+    pub range: Option<(f64, f64)>,
+    /// In the rendezvous: the burns flown so far (CSI, CDH, TPI, …).
+    pub burns: usize,
 }
 
 /// What CAPCOM says.
@@ -107,13 +111,55 @@ pub enum Callout {
     CopyInsertion,
     /// Apollo 11's ascent: trim the residuals.
     TrimResiduals,
+    /// Apollo 11's rendezvous (APS-103): Houston agrees with the CDH solution.
+    WarmFeeling,
+    /// Apollo 11's rendezvous: Houston agrees with the TPI solutions.
+    SolutionsLookGood,
+    /// Apollo 11's rendezvous: Collins, a minute before TPI.
+    OneMinuteToTig,
+    /// Apollo 11's rendezvous: after TPI, the next contact at 127:51.
+    AftOmni,
+    /// Apollo 11's rendezvous: Collins closing at a mile and a half, at the closing speed, ft/s
+    /// (adapted: the speed is the flight's).
+    MileAndAHalf(u16),
+    /// Apollo 11's rendezvous: Collins at 0.7 mile, the closing speed, ft/s (adapted).
+    PointSevenMile(u16),
+    /// Apollo 11's rendezvous: station-keeping seen on the ground.
+    StandingBy,
 }
 
 impl Callout {
+    /// Who says it: CAPCOM, or Columbia's pilot for Collins' calls.
+    pub fn speaker(&self) -> &'static str {
+        match self {
+            Self::OneMinuteToTig | Self::MileAndAHalf(_) | Self::PointSevenMile(_) => "Columbia",
+            _ => "CAPCOM",
+        }
+    }
+
     /// The words.
     pub fn text(&self) -> String {
         match self {
             Self::GoOnThatAlarm => "We're Go on that alarm.".to_owned(),
+            Self::WarmFeeling => "Eagle, Houston. For a warm feeling, we're - we are agreeing \
+                                  with your CDH."
+                .to_owned(),
+            Self::SolutionsLookGood => {
+                "Eagle and Columbia, Houston. All your solutions look good to us.".to_owned()
+            }
+            Self::OneMinuteToTig => {
+                "Coming up on 1 minute to TIG, Neil. How's it looking?".to_owned()
+            }
+            Self::AftOmni => "Eagle, Houston. Aft Omni, low-bit rate, and we'll see you at 127 \
+                              plus 51."
+                .to_owned(),
+            Self::MileAndAHalf(speed) => {
+                format!("I'm slowly closing at {speed} feet per second and a mile-and-a-half.")
+            }
+            Self::PointSevenMile(speed) => {
+                format!("I have 0.7 mile and I got you at {speed} feet per second.")
+            }
+            Self::StandingBy => "Eagle and Columbia, Houston. Standing by.".to_owned(),
             Self::AscentGo(1) => "Eagle, Houston. One minute and you're looking good.".to_owned(),
             Self::AscentGo(2) => {
                 "You're looking good at 2. PGNS, AGS, and MSFN all agree.".to_owned()
@@ -314,11 +360,26 @@ const APOLLO11_ASCENT: Script = Script {
     cutoff: &[(16, Callout::CopyInsertion), (33, Callout::TrimResiduals)],
 };
 
+/// Apollo 11's rendezvous: none of these; its calls follow the burns and the range
+/// (`Capcom::rendezvous_calls`).
+const APOLLO11_RENDEZVOUS: Script = Script {
+    start: &[],
+    ignition: &[],
+    throttle_down: false,
+    burn: &[],
+    p64: &[],
+    low_level: &[],
+    contact: &[],
+    shutdown: &[],
+    cutoff: &[],
+};
+
 /// Mission Control's voice loop.
 #[derive(Clone, Debug, Default)]
 pub struct Capcom {
     mission: Mission,
     ascent: bool,
+    rendezvous: bool,
     start: Option<Duration>,
     last: Situation,
     ignition: Option<Duration>,
@@ -345,7 +406,19 @@ impl Capcom {
         }
     }
 
+    /// Nothing said yet, `mission`'s rendezvous script (APS-103).
+    pub fn rendezvous(mission: Mission) -> Self {
+        Self {
+            mission,
+            rendezvous: true,
+            ..Self::default()
+        }
+    }
+
     fn script(&self) -> &'static Script {
+        if self.rendezvous {
+            return &APOLLO11_RENDEZVOUS;
+        }
         if self.ascent {
             return &APOLLO11_ASCENT;
         }
@@ -433,10 +506,44 @@ impl Capcom {
                 self.once(after(delay), callout);
             }
         }
+        if self.rendezvous {
+            self.rendezvous_calls(t, now);
+        }
         self.last = *now;
         self.pending.sort_by_key(|&(due, _)| due);
         let due = self.pending.partition_point(|&(d, _)| d <= t);
         self.pending.drain(..due).map(|(_, c)| c).collect()
+    }
+
+    /// Apollo 11's rendezvous calls [SRC-39], on the burns, the range and station-keeping: the
+    /// CDH agreed 2 min 40 s before its TIG (126:15:06 for 126:17:46), the TPI solutions 20 s
+    /// after the planned TIG, Collins a minute before it, the next contact 50 s after TPI, the
+    /// closing calls at 1.5 and 0.7 n.mi. ("Standing by" ends the flight: the scenario says it).
+    fn rendezvous_calls(&mut self, t: Duration, now: &Situation) {
+        const NM: f64 = 1852.0;
+        const FT: f64 = 0.3048;
+        let get = |h: u64, m: u64, s: u64| Duration::from_secs((h * 60 + m) * 60 + s);
+        if now.burns >= 1 && t >= get(126, 15, 6) {
+            self.once(t, Callout::WarmFeeling);
+        }
+        if now.burns >= 2 && t >= get(126, 56, 0) {
+            self.once(t, Callout::OneMinuteToTig);
+        }
+        if now.burns >= 2 && t >= get(126, 57, 20) {
+            self.once(t, Callout::SolutionsLookGood);
+        }
+        if now.burns >= 3 && self.last.burns < 3 {
+            self.once(t + Duration::from_secs(50), Callout::AftOmni);
+        }
+        if let (Some((range, closing)), Some((before, _))) = (now.range, self.last.range) {
+            let speed = (closing / FT).round().max(0.0) as u16;
+            if now.burns >= 3 && range <= 1.5 * NM && before > 1.5 * NM {
+                self.once(t, Callout::MileAndAHalf(speed));
+            }
+            if now.burns >= 3 && range <= 0.7 * NM && before > 0.7 * NM {
+                self.once(t, Callout::PointSevenMile(speed));
+            }
+        }
     }
 
     /// Schedules `callout` at `due` unless it was scheduled before.
@@ -455,6 +562,52 @@ mod tests {
     const PROG: usize = 9;
 
     #[test]
+    fn evans_and_collins_call_the_rendezvous() {
+        let get = |h: u64, m: u64, s: u64| Duration::from_secs((h * 60 + m) * 60 + s);
+        let mut capcom = Capcom::rendezvous(Mission::Apollo11);
+        let mut said = Vec::new();
+        // Each second from 124:51:00 to 127:50:00: CSI at 125:20, CDH at 126:18, TPI at
+        // 126:58; then closing at 30 ft/s from 3 n.mi.
+        let mut t = get(124, 51, 0);
+        while t < get(127, 50, 0) {
+            t += Duration::from_secs(1);
+            let burns = [get(125, 20, 0), get(126, 18, 0), get(126, 58, 0)]
+                .iter()
+                .filter(|&&b| t >= b)
+                .count();
+            let closing = 30.0 * 0.3048;
+            let range = 3.0 * 1852.0 - (t.saturating_sub(get(127, 30, 0))).as_secs_f64() * closing;
+            let now = Situation {
+                range: Some((range.max(0.0), closing)),
+                burns,
+                ..Situation::default()
+            };
+            for c in capcom.step(SimClock::at(t), &now) {
+                said.push((SimClock::at(t).to_string(), c));
+            }
+        }
+        let said: Vec<(&str, Callout)> = said.iter().map(|(t, c)| (t.as_str(), *c)).collect();
+        assert_eq!(
+            said,
+            [
+                ("126:15:06", Callout::WarmFeeling),
+                ("126:56:00", Callout::OneMinuteToTig),
+                ("126:57:20", Callout::SolutionsLookGood),
+                ("126:58:50", Callout::AftOmni),
+                ("127:35:04", Callout::MileAndAHalf(30)),
+                ("127:37:46", Callout::PointSevenMile(30)),
+            ]
+        );
+        assert_eq!(Callout::OneMinuteToTig.speaker(), "Columbia");
+        assert_eq!(Callout::AftOmni.speaker(), "CAPCOM");
+        assert!(
+            Callout::MileAndAHalf(32)
+                .text()
+                .contains("32 feet per second")
+        );
+    }
+
+    #[test]
     fn evans_calls_the_ascent_and_the_insertion() {
         let mut capcom = Capcom::ascent(Mission::Apollo11);
         let mut clock = SimClock::default();
@@ -470,6 +623,7 @@ mod tests {
                 },
                 alarm: None,
                 thrust: 0.0,
+                ..Situation::default()
             };
             for c in capcom.step(clock, &now) {
                 said.push((clock.elapsed().as_secs(), c));
@@ -505,6 +659,7 @@ mod tests {
                 },
                 alarm: None,
                 thrust: 0.0,
+                ..Situation::default()
             };
             said.extend(capcom.step(clock, &now));
         }
@@ -559,6 +714,7 @@ mod tests {
             },
             alarm: None,
             thrust: 0.925,
+            ..Situation::default()
         }
     }
 

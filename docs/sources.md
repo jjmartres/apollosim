@@ -181,7 +181,8 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   radially outward (§11.2.1); the ascent (APS-102): lift-off 124:22:00.8, the 435 s burn, the
   ascent engine's thrust and specific impulse (table 9.9-I), the ascent propellant (§9.13.2), the
   masses at lift-off and insertion (table A mass properties), the vertical rise and pitch-over
-  (§5.6) and the insertion targets and values (table 5-V).
+  (§5.6) and the insertion targets and values (table 5-V); the rendezvous (APS-103): the orbits after insertion and at 126 h (§5.6,
+  §6), the coelliptic sequence and its solutions (§5.7, tables 5-VI and 5-VII).
 - **Epics**: APS-30, APS-40, APS-50, APS-60, APS-70, APS-100.
 
 #### SRC-09 · Apollo 11 Final Flight Plan
@@ -301,6 +302,19 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: the ascent PAD (TIG 124:22:00, Noun 76 55349, 00322, plus 0017; 122:51:36), the
   lift-off sequence ("Abort Stage, Engine Arm, Ascent, Proceed", 124:21:54), Aldrin's altitude
   and velocity call-outs for the ascent debrief, Ron Evans' CAPCOM calls (APS-102).
+- **Epics**: APS-100.
+
+#### SRC-39 · Apollo Flight Journal — Apollo 11, Day 6: "Rendezvous and Docking"
+
+- **What**: the annotated transcript of Apollo 11's rendezvous, from the insertion to the docking,
+  with the crews' call-outs, their burn reports and the CAPCOM's calls.
+- **Author**: David Woods, Ken MacTaggart and Frank O'Brien (eds.).
+- **Link**: <https://apollojournals.org/afj/ap11fj/19day6-rendezvs-dock.html>.
+- **Rights**: free to read; quotes of NASA transcripts (U.S. government work).
+- **Usage**: the CSI PAD (TIG 125:19:34.70, TPI 126:57:00, read up at 122:54:52 on the ALSJ, SRC-38),
+  the radar lock-on (124:54:02), the burn reports (CSI 51.5 ft/s; CDH Noun 81 −8.1, −1.8, −18.2;
+  the midcourses), the braking call-outs of range and range rate (127:36:14 to 127:46:13), the
+  station-keeping (127:52:05), Evans' and Collins' calls (APS-103).
 - **Epics**: APS-100.
 
 ### Lunar Module hardware
@@ -544,7 +558,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
-| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Later phases need their own sources (CSM handbooks, Colossus GSOP). |
+| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-39, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 11 rendezvous (APS-103): orbits and burns from SRC-08; PAD, call-outs and calls from SRC-39; P20, P32–P35, P41 and the rendezvous radar interface from SRC-01 (`P20-P25.agc`, `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`, `LEM_GEOMETRY.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Later phases need their own sources (CSM handbooks, Colossus GSOP). |
 
 ## Gaps
 
