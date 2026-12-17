@@ -344,7 +344,7 @@ fn the_helpers_format_and_point() {
     assert_eq!((o, i, mid), (0.0, 0.0, 0.0));
     assert_eq!(pair_value(Pair::BLANK), None);
     assert_eq!(jets_for([0; 3]), Jets::NONE);
-    assert_eq!(REFERENCE.programs.len(), 5);
+    assert_eq!(REFERENCE.programs.len(), 12);
 }
 
 fn optics_step(cmc: &mut Cmc, optics: crate::io::Optics) -> Commands {
@@ -457,4 +457,237 @@ fn p52_aligns_on_two_marked_stars_from_the_keyboard() {
     assert_eq!(cmc.program, 0);
     assert!(cmc.p52.is_none());
     assert_eq!(taken.len(), 2);
+}
+
+// ---- Entry (APS-105) ------------------------------------------------------------------------
+
+/// Apollo 11's entry interface [SRC-08 table 7-VII] coasted back `before` seconds: the GET and
+/// the state in the reference frame (the REFSMMAT is the identity here).
+fn entry_state(before: f64) -> (f64, Vector, Vector) {
+    use crate::trig::{cos, sin};
+    let ei = 195.0 * 3_600.0 + 3.0 * 60.0 + 5.7;
+    let d = std::f64::consts::PI / 180.0;
+    let lat = entry::geocentric(-3.19 * d);
+    let angle = entry::gmst(ei) + 171.96 * d;
+    let up = [cos(lat) * cos(angle), cos(lat) * sin(angle), sin(lat)];
+    let east = [-sin(angle), cos(angle), 0.0];
+    let north = [-sin(lat) * cos(angle), -sin(lat) * sin(angle), cos(lat)];
+    let (g, h) = (-6.48 * d, 50.18 * d);
+    let horizontal = add(scale(north, cos(h)), scale(east, sin(h)));
+    let v = scale(
+        add(scale(up, sin(g)), scale(horizontal, cos(g))),
+        36_194.4 * FT,
+    );
+    let r = scale(up, entry::EARTH_EQUATOR + 400_000.0 * FT);
+    let back = conic::kepler_about(
+        Conic {
+            position: r,
+            velocity: v,
+        },
+        -before,
+        MU_EARTH,
+    );
+    (ei - before, back.position, back.velocity)
+}
+
+/// The sensors with the CDUs on the body-to-stable matrix `m` and `pipa` pulses.
+fn entry_sensors(m: &Matrix, pipa: [i32; 3]) -> Sensors {
+    let (outer, inner, middle) = gimbal_angles(m);
+    Sensors {
+        imu: crate::io::Imu {
+            cdu: crate::io::Cdu {
+                outer,
+                inner,
+                middle,
+            },
+            pipa,
+        },
+        ..Sensors::default()
+    }
+}
+
+/// The entry attitude at the computer's state with roll `rollc`.
+fn trim(cmc: &Cmc, rollc: f64) -> Matrix {
+    let n = cmc.nav.unwrap();
+    let relative = sub(n.velocity, entry::earth_wind(n.position, [0.0, 0.0, 1.0]));
+    entry::entry_attitude(n.position, relative, rollc, cmc.entry_pad.alfa)
+}
+
+/// The drag's PIPA pulses for a step at about 0.6 g, against the velocity.
+fn drag_pulses(cmc: &Cmc) -> [i32; 3] {
+    let u = unit(cmc.nav.unwrap().velocity);
+    [
+        (-2.0 * u[0]).round() as i32,
+        (-2.0 * u[1]).round() as i32,
+        (-2.0 * u[2]).round() as i32,
+    ]
+}
+
+/// Steps of 20 ms with the CDUs on the entry attitude at `rollc` and `pipa` pulses.
+fn entry_steps(cmc: &mut Cmc, steps: usize, rollc: f64, drag: bool) -> Commands {
+    let mut last = Commands::default();
+    for _ in 0..steps {
+        let m = trim(cmc, rollc);
+        let pipa = if drag { drag_pulses(cmc) } else { [0; 3] };
+        last = cmc.step(Duration::from_millis(20), &entry_sensors(&m, pipa));
+    }
+    last
+}
+
+/// P61 to P63 with the crew's PROs, the CM on its entry attitude.
+fn to_p63(cmc: &mut Cmc) {
+    let (get, position, velocity) = entry_state(120.0);
+    cmc.uplink(Duration::from_secs_f64(get), position, velocity);
+    keys(cmc, "V37E61EPPPP");
+    // The CM on its entry attitude when the crew proceeds to the turn: P63 at once.
+    entry_steps(cmc, 1, 0.0, false);
+    keys(cmc, "P");
+    entry_steps(cmc, 1, 0.0, false);
+}
+
+#[test]
+fn p61_shows_the_target_the_predictions_and_the_ems_data() {
+    let mut cmc = Cmc::new(5_500.0);
+    keys(&mut cmc, "V37E61E");
+    assert!(cmc.display().light(Light::OprErr), "no state vector");
+    keys(&mut cmc, "R");
+    let (get, position, velocity) = entry_state(1_200.0);
+    cmc.uplink(Duration::from_secs_f64(get), position, velocity);
+    keys(&mut cmc, "V37E61E");
+    still(&mut cmc, 1);
+    assert_eq!(cmc.display().prog.text(), "61");
+    assert_eq!(vn(&cmc), ("06".into(), "61".into(), true));
+    assert_eq!(
+        (r(&cmc, 0), r(&cmc, 1), r(&cmc, 2)),
+        ("+01332".into(), "-16915".into(), "-00001".into())
+    );
+    // The crew loads lift down, then lift up again.
+    keys(&mut cmc, "V25E+01332E-16915E+00001E");
+    assert_eq!(cmc.reentry.as_ref().unwrap().pad.headsup, 1);
+    keys(&mut cmc, "V25E+01332E-16915E-00001E");
+    assert_eq!(cmc.reentry.as_ref().unwrap().pad.headsup, -1);
+    keys(&mut cmc, "P");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("06".into(), "60".into(), true));
+    let vpred: i32 = r(&cmc, 1)[1..].parse().unwrap();
+    assert!((vpred - 36_194).abs() < 10, "{vpred}");
+    assert_eq!(r(&cmc, 2), "-00648");
+    keys(&mut cmc, "P");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("06".into(), "63".into(), true));
+    let rtgo: i32 = r(&cmc, 0)[1..].parse().unwrap();
+    assert!(rtgo > 12_000 && rtgo < 18_000, "{rtgo}");
+    assert!(r(&cmc, 2).starts_with("-20 "), "{}", r(&cmc, 2));
+    keys(&mut cmc, "P");
+    still(&mut cmc, 1);
+    assert_eq!(cmc.display().prog.text(), "62");
+}
+
+#[test]
+fn p62_asks_for_separation_then_turns_to_the_entry_attitude() {
+    let mut cmc = Cmc::new(5_500.0);
+    let (get, position, velocity) = entry_state(1_200.0);
+    cmc.uplink(Duration::from_secs_f64(get), position, velocity);
+    keys(&mut cmc, "V37E62E");
+    still(&mut cmc, 1);
+    assert_eq!(cmc.display().prog.text(), "62");
+    assert_eq!(
+        (vn(&cmc), r(&cmc, 0)),
+        (("50".into(), "25".into(), true), " 00041".into())
+    );
+    assert!(!cmc.reentry.as_ref().unwrap().dap_on);
+    // PRO: the entry DAP holds the attitude; V06N61 again.
+    keys(&mut cmc, "P");
+    let c = still(&mut cmc, 10);
+    assert!(cmc.reentry.as_ref().unwrap().dap_on);
+    assert_eq!(c[9].jets, Jets::NONE, "holding the attitude it has");
+    assert_eq!(vn(&cmc), ("06".into(), "61".into(), true));
+    // PRO: the turn, V06N22 the desired gimbal angles; far from it, the jets fire.
+    keys(&mut cmc, "P");
+    let c = still(&mut cmc, 10);
+    assert_eq!(vn(&cmc), ("06".into(), "22".into(), false));
+    let (o, i, m) = gimbal_angles(&trim(&cmc, 0.0));
+    assert_eq!(
+        (r(&cmc, 0), r(&cmc, 1), r(&cmc, 2)),
+        (
+            format!("+{:05}", (degrees360(o) * 100.0).round() as i32),
+            format!("+{:05}", (degrees360(i) * 100.0).round() as i32),
+            format!("+{:05}", (degrees360(m) * 100.0).round() as i32),
+        )
+    );
+    assert_ne!(c[9].jets, Jets::NONE);
+    assert_eq!(cmc.program, 62);
+    // On the entry attitude, within 45°: P63 after 21 s.
+    entry_steps(&mut cmc, 21 * 50 + 5, 0.0, false);
+    assert_eq!(cmc.display().prog.text(), "63");
+    assert_eq!(vn(&cmc), ("06".into(), "64".into(), false));
+}
+
+#[test]
+fn p63_waits_for_005_g_then_p64_steers() {
+    let mut cmc = Cmc::new(5_500.0);
+    to_p63(&mut cmc);
+    assert_eq!(cmc.display().prog.text(), "63");
+    assert_eq!(vn(&cmc), ("06".into(), "64".into(), false));
+    // On the entry attitude, no drag: no jets, still P63.
+    let c = entry_steps(&mut cmc, 150, 0.0, false);
+    assert_eq!(c.jets, Jets::NONE);
+    assert_eq!(cmc.program, 63);
+    // Two minutes before the entry interface: the 1,500 n.mi. of the entry and some 700 more.
+    let rtgo: i32 = r(&cmc, 2)[1..].parse().unwrap();
+    assert!(rtgo > 18_000 && rtgo < 27_000, "{rtgo}");
+    // Drag above 0.05 g for a guidance cycle: P64, V06N74.
+    entry_steps(&mut cmc, 120, 0.0, true);
+    assert_eq!(cmc.display().prog.text(), "64");
+    assert_eq!(vn(&cmc), ("06".into(), "74".into(), false));
+    let g: i32 = r(&cmc, 2)[1..].parse().unwrap();
+    assert!(g > 30 && g < 120, "{g}");
+}
+
+#[test]
+fn the_entry_dap_rolls_toward_rollc() {
+    let mut cmc = Cmc::new(5_500.0);
+    to_p63(&mut cmc);
+    entry_steps(&mut cmc, 120, 0.0, true);
+    assert_eq!(cmc.program, 64);
+    let rollc = cmc.reentry.as_ref().unwrap().rollc();
+    let d = std::f64::consts::PI / 180.0;
+    // Rolled 30° short of ROLLC: positive roll jets (3 and 11); past it: negative (4, 12).
+    let c = entry_steps(&mut cmc, 20, rollc - 30.0 * d, true);
+    assert!(c.jets.fires(3) && c.jets.fires(11), "{:?}", c.jets);
+    let c = entry_steps(&mut cmc, 20, rollc + 30.0 * d, true);
+    assert!(c.jets.fires(4) && c.jets.fires(12), "{:?}", c.jets);
+    // On it: no roll jet.
+    let c = entry_steps(&mut cmc, 20, rollc, true);
+    assert!(!(c.jets.fires(3) || c.jets.fires(4)), "{:?}", c.jets);
+}
+
+#[test]
+fn the_entry_ends_on_a_flashing_v16n67() {
+    let mut cmc = Cmc::new(5_500.0);
+    to_p63(&mut cmc);
+    entry_steps(&mut cmc, 120, 0.0, true);
+    let e = cmc.reentry.as_mut().unwrap();
+    e.program = 67;
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("06".into(), "66".into(), false));
+    let e = cmc.reentry.as_mut().unwrap();
+    e.program = 65;
+    e.n69 = true;
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("16".into(), "69".into(), true));
+    keys(&mut cmc, "P");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("06".into(), "74".into(), false));
+    cmc.reentry.as_mut().unwrap().stage = entry::Stage::Ended;
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("16".into(), "67".into(), true));
+    let (lat, lon) = cmc.latitude_longitude().unwrap();
+    assert_eq!(r(&cmc, 1), format!("{:+06}", (lat * 100.0).round() as i32));
+    assert_eq!(r(&cmc, 2), format!("{:+06}", (lon * 100.0).round() as i32));
+    keys(&mut cmc, "P");
+    let c = still(&mut cmc, 1);
+    assert_eq!(cmc.program, 0);
+    assert!(cmc.reentry.is_none());
+    assert_eq!(c[0].jets, Jets::NONE, "the entry DAP off");
 }

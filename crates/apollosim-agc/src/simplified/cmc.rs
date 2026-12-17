@@ -28,6 +28,21 @@
 //! - **P47**: V16N83 shows the ΔV gained in body axes since P47 started.
 //! - **P52** (APS-112): IMU realign, option 3, on two stars sighted with the sextant
 //!   ([`super::p52`]); octal nouns (N06, N25, N70, N71) are loaded without a sign.
+//! - **P61–P67** (APS-105): the entry ([`super::entry`]), with Comanche055's displays.
+//!   1. P61 (V37E61E): V06N61 flashes the splash target and HEADSUP (−00001 lift up, preloaded;
+//!      V25 loads them); PRO: V06N60 (GMAX, VPRED, GAMMAEI); PRO: V06N63 (RTGO, VIO, TTE);
+//!      PRO: P62.
+//!   2. P62: V50N25 flashes 00041, CM/SM separation; PRO turns the entry DAP on, holding the
+//!      attitude (the crew separates); V06N61 flashes again; PRO: V06N22 shows the desired
+//!      gimbal angles while the CM turns to the entry attitude (trim, lift per HEADSUP); P63
+//!      once within 45° of it (21 s after, if it was not already).
+//!   3. P63: V06N64 (G, VI, range to splash); the guidance runs every 2 s; at 0.05 g P64:
+//!      V06N74 (ROLLC, VI, G). An up-control solution flashes V16N69 (ROLLC, DL, VL) in P65;
+//!      P66 (V06N22) only if the Kepler phase is entered; P67 V06N66 (ROLLC, cross-range and
+//!      down-range errors); under 1,000 ft/s V16N67 flashes (range to go, latitude,
+//!      longitude); PRO ends the entry in P00.
+//!   4. The entry DAP fires the jets of [`jets_for`] every 0.1 s: the attitude held, then the
+//!      entry attitude, then the roll toward ROLLC with the pitch and yaw rates damped.
 //!
 //! Simplifications:
 //! - external ΔV guidance only (VG decreased by the ΔV sensed, gravity cancelling out over a
@@ -40,6 +55,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use super::conic::{self, Conic, Vector, add, cross, dot, norm, scale, sub, unit};
+use super::entry::{self, Reentry};
 use super::navigation::{Matrix, body_to_stable};
 use super::p52::{self, P52};
 use crate::Agc;
@@ -49,6 +65,21 @@ use crate::reference::{Base, Component, Format, Noun, Program, Reference, Verb};
 
 /// The Earth's gravitational parameter, m³/s² (WGS 84).
 pub const MU_EARTH: f64 = 3.986_004_418e14;
+
+/// The Earth's J2 and equatorial radius (WGS 84), for the entry's navigation.
+const J2: f64 = 1.082_63e-3;
+const J2_RADIUS: f64 = 6_378_137.0;
+
+/// J2's pull at `r` (m) about the unit `pole`, m/s².
+fn j2(r: Vector, pole: Vector) -> Vector {
+    let n = norm(r);
+    let z = dot(r, pole) / n;
+    let k = -1.5 * J2 * MU_EARTH * J2_RADIUS * J2_RADIUS / n.powi(4);
+    add(
+        scale(r, k * (1.0 - 5.0 * z * z) / n),
+        scale(pole, 2.0 * k * z),
+    )
+}
 /// The radius altitudes are counted from, m [SRC-01 `CONTROLLED_CONSTANTS` RSUBE].
 pub const EARTH_RADIUS: f64 = 6_378_166.0;
 /// One PIPA pulse of the CM's IMU, 5.85 cm/s, m/s [SRC-02 `SERVICER207.agc` KPIP1].
@@ -216,6 +247,10 @@ pub struct Cmc {
     pub p52: Option<P52>,
     /// Hold the attitude read at the next step.
     hold_next: bool,
+    /// The entry's pad loads (APS-105): LADPAD, LODPAD, ALFAPAD, EMSALT, LAT(SPL), LNG(SPL).
+    pub entry_pad: entry::Pad,
+    /// P61–P67, while they run (APS-105).
+    pub reentry: Option<Reentry>,
 }
 
 impl Default for Cmc {
@@ -244,6 +279,8 @@ impl Default for Cmc {
             refsmmat: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             p52: None,
             hold_next: false,
+            entry_pad: entry::Pad::apollo11(),
+            reentry: None,
         }
     }
 }
@@ -449,6 +486,104 @@ impl Cmc {
     /// The attitude the DAP holds or turns to.
     pub fn attitude_target(&self) -> Option<Matrix> {
         self.attitude
+    }
+
+    // ---- Entry (APS-105) --------------------------------------------------------------
+
+    /// What the entry programs read: the clock, the state vector, the CDUs' attitude and rates,
+    /// the REFSMMAT and the last step's ΔV.
+    fn entry_context(&self, dt: f64) -> entry::Context {
+        entry::Context {
+            get: self.clock.as_secs_f64(),
+            dt,
+            nav: self.nav.map(|n| (n.position, n.velocity)),
+            body: self.body,
+            rates: self.rates,
+            refsmmat: self.refsmmat,
+            dv: self.dv,
+        }
+    }
+
+    /// The entry programs end; with them the entry DAP, which leaves no attitude to hold.
+    fn end_entry(&mut self) {
+        if self.reentry.take().is_some_and(|e| e.dap_on) {
+            self.attitude = None;
+        }
+    }
+
+    /// The present position's geodetic latitude and longitude, degrees.
+    fn latitude_longitude(&self) -> Option<(f64, f64)> {
+        let n = self.nav?;
+        let position = apply_t(&self.refsmmat, n.position);
+        Some(entry::latitude_longitude(
+            position,
+            self.clock.as_secs_f64(),
+        ))
+    }
+
+    /// The registers of the entry nouns.
+    fn entry_noun(&self, noun: u8) -> Option<[Register; 3]> {
+        let e = self.reentry.as_ref()?;
+        let g = e.guidance.as_ref();
+        let rollc = register(degrees360(e.rollc()) * 100.0);
+        let nm = |rad: f64| register(rad * entry::NM_PER_RAD * 10.0);
+        Some(match noun {
+            22 => {
+                let (outer, inner, middle) = gimbal_angles(&e.entry_attitude?);
+                [
+                    register(degrees360(outer) * 100.0),
+                    register(degrees360(inner) * 100.0),
+                    register(degrees360(middle) * 100.0),
+                ]
+            }
+            60 => {
+                let p = e.predictions?;
+                [
+                    register(p.gmax * 100.0),
+                    register(p.vpred),
+                    register(p.gammaei * 100.0),
+                ]
+            }
+            61 => [
+                register(e.pad.target.latitude.to_degrees() * 100.0),
+                register(e.pad.target.longitude.to_degrees() * 100.0),
+                register(f64::from(e.pad.headsup)),
+            ],
+            63 => {
+                let p = e.predictions?;
+                [
+                    register(p.rtgo * 10.0),
+                    register(p.vio),
+                    minutes_seconds(self.clock.as_secs_f64() - p.ems_at),
+                ]
+            }
+            64 => {
+                let g = g?;
+                [register(g.g() * 100.0), register(g.v), nm(g.rtgon67)]
+            }
+            74 => {
+                let g = g?;
+                [rollc, register(g.v), register(g.g() * 100.0)]
+            }
+            69 => {
+                let g = g?;
+                [rollc, register(g.q7 / entry::G * 100.0), register(g.vl)]
+            }
+            66 => {
+                let g = g?;
+                [
+                    rollc,
+                    nm(crate::trig::asin(g.latang.clamp(-1.0, 1.0))),
+                    register(g.dnrngerr * 10.0),
+                ]
+            }
+            67 => {
+                let g = g?;
+                let (lat, lon) = self.latitude_longitude()?;
+                [nm(g.rtgon67), register(lat * 100.0), register(lon * 100.0)]
+            }
+            _ => return None,
+        })
     }
 
     // ---- Keyboard ----------------------------------------------------------------------
@@ -724,6 +859,19 @@ impl Cmc {
                     p.option = u8::try_from(value).unwrap_or(0);
                 }
             }
+            61 if self.reentry.is_some() => {
+                let pad = &mut self.entry_pad;
+                match k {
+                    0 => pad.target.latitude = (v / 100.0).to_radians(),
+                    1 => pad.target.longitude = (v / 100.0).to_radians(),
+                    _ => pad.headsup = if value < 0 { -1 } else { 1 },
+                }
+                let pad = *pad;
+                if let Some(e) = &mut self.reentry {
+                    e.pad.target = pad.target;
+                    e.pad.headsup = pad.headsup;
+                }
+            }
             70 | 71 if k == 0 && self.p52.is_some() => {
                 if let Some(p) = &mut self.p52 {
                     p.load_code(u8::try_from(value).unwrap_or(0));
@@ -739,8 +887,26 @@ impl Cmc {
         self.display.flashing = false;
         self.request = None;
         self.shown = None;
+        if self.reentry.is_some() {
+            self.end_entry();
+        }
         match program {
             0 => self.p00(),
+            61 => {
+                if self.nav.is_none() {
+                    self.error();
+                    return;
+                }
+                self.p00();
+                self.program = 61;
+                let ctx = self.entry_context(0.0);
+                self.reentry = Some(Reentry::p61(&self.entry_pad, &ctx));
+            }
+            62 => {
+                self.p00();
+                self.program = 62;
+                self.reentry = Some(Reentry::p62(&self.entry_pad));
+            }
             30 => {
                 self.program = 30;
                 self.request(6, 33);
@@ -787,6 +953,9 @@ impl Cmc {
     fn p00(&mut self) {
         self.program = 0;
         self.p52 = None;
+        if self.reentry.is_some() {
+            self.end_entry();
+        }
         self.request = None;
         if self.burn.is_some_and(|b| b.phase != Phase::Burning) {
             self.burn = None;
@@ -808,6 +977,23 @@ impl Cmc {
     }
 
     fn proceed(&mut self) {
+        if self.reentry.is_some() {
+            if self.shown.is_some() {
+                self.error();
+                return;
+            }
+            let ctx = self.entry_context(0.0);
+            if let Some(e) = &mut self.reentry
+                && e.proceed(&ctx) == entry::Outcome::Ended
+            {
+                self.p00();
+            }
+            if let Some(e) = &self.reentry {
+                self.program = e.program;
+                self.display.prog = Pair::number(self.program).unwrap_or(Pair::BLANK);
+            }
+            return;
+        }
         if let Some(p) = &mut self.p52 {
             if self.shown.is_some() {
                 self.error();
@@ -973,6 +1159,14 @@ impl Cmc {
                 let p = self.p52?;
                 [octal(1), octal(u32::from(p.option)), Register::BLANK]
             }
+            25 if self.reentry.is_some() => [
+                octal(entry::SEPARATION_CHECKLIST),
+                Register::BLANK,
+                Register::BLANK,
+            ],
+            22 | 60 | 61 | 63 | 64 | 66 | 67 | 69 | 74 if self.reentry.is_some() => {
+                self.entry_noun(noun)?
+            }
             25 if self.p52.is_some() => {
                 let p = self.p52?;
                 [octal(p.checklist()), Register::BLANK, Register::BLANK]
@@ -1016,7 +1210,10 @@ impl Cmc {
         if !matches!(self.entry, Entry::Idle) {
             return;
         }
-        let own = self.p52.map(|p| p.request());
+        let own = self
+            .p52
+            .map(|p| p.request())
+            .or_else(|| self.reentry.as_ref().map(Reentry::request));
         let (verb, noun, flashing) = match (self.shown, self.request, own) {
             (Some((v, n)), _, _) => (v, n, false),
             (None, _, Some(r)) => r,
@@ -1050,8 +1247,23 @@ impl Cmc {
             f64::from(pipa[2]) * PULSE,
         ];
         self.dv = dv;
+        // The entry's average-G carries J2, as Comanche055's does (CALCGRAV); the pole is the
+        // stable member's image of the reference Z.
+        let pole = self.reentry.is_some().then(|| {
+            [
+                self.refsmmat[0][2],
+                self.refsmmat[1][2],
+                self.refsmmat[2][2],
+            ]
+        });
         if let Some(nav) = &mut self.nav {
-            let g = |r: Vector| scale(r, -MU_EARTH / norm(r).powi(3));
+            let g = |r: Vector| {
+                let point = scale(r, -MU_EARTH / norm(r).powi(3));
+                match pole {
+                    Some(p) => add(point, j2(r, p)),
+                    None => point,
+                }
+            };
             let g0 = g(nav.position);
             let half = scale(add(dv, scale(g0, dt)), 0.5);
             let position = add(nav.position, scale(add(nav.velocity, half), dt));
@@ -1236,7 +1448,21 @@ impl Agc for Cmc {
         self.navigate(h, sensors);
         let (engine, tvc) = self.guide();
         let burning = engine == Engine::On;
-        let jets = self.rcs(burning);
+        let entry_jets = if self.reentry.is_some() {
+            let ctx = self.entry_context(h);
+            let jets = self.reentry.as_mut().and_then(|e| e.step(&ctx));
+            if let Some(e) = &self.reentry {
+                self.program = e.program;
+                self.display.prog = Pair::number(self.program).unwrap_or(Pair::BLANK);
+            }
+            jets
+        } else {
+            None
+        };
+        let jets = match entry_jets {
+            Some(rotation) => jets_for(rotation),
+            None => self.rcs(burning),
+        };
         let (body, refsmmat) = (self.body, self.refsmmat);
         let (optics, gyro) = self.p52.as_mut().map_or(([0.0; 2], [0.0; 3]), |p| {
             p.step(h, &sensors.optics, &body, &refsmmat)
@@ -1383,6 +1609,26 @@ pub const REFERENCE: Reference = Reference {
             loadable: false,
         },
         Noun {
+            number: 22,
+            name: "NEW ICDU ANGLES",
+            components: [
+                Component {
+                    name: "OGA",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "IGA",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "MGA",
+                    format: Format::Degrees,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
             number: 25,
             name: "CHECKLIST",
             components: [
@@ -1483,6 +1729,46 @@ pub const REFERENCE: Reference = Reference {
             loadable: true,
         },
         Noun {
+            number: 60,
+            name: "GMAX, VPRED, GAMMA EI",
+            components: [
+                Component {
+                    name: "GMAX, G",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "VPRED",
+                    format: Format::Vel2,
+                },
+                Component {
+                    name: "GAMMA EI",
+                    format: Format::Degrees,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 61,
+            name: "IMPACT LAT, LONG, HEADS UP/DN",
+            components: [
+                Component {
+                    name: "LATITUDE",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "LONGITUDE",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "HEADS UP/DN",
+                    format: Format::CompAlt,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: true,
+        },
+        Noun {
             number: 62,
             name: "VI, HDOT, H",
             components: [
@@ -1497,6 +1783,106 @@ pub const REFERENCE: Reference = Reference {
                 Component {
                     name: "ALTITUDE",
                     format: Format::Pos7,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 63,
+            name: "RTGO EMS, VIO, TFE",
+            components: [
+                Component {
+                    name: "RANGE TO GO",
+                    format: Format::Pos7,
+                },
+                Component {
+                    name: "VIO",
+                    format: Format::Vel2,
+                },
+                Component {
+                    name: "TIME FROM EMS",
+                    format: Format::MinSec,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 64,
+            name: "DRAG, VI, RANGE TO SPLASH",
+            components: [
+                Component {
+                    name: "DRAG, G",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "INERTIAL VELOCITY",
+                    format: Format::Vel2,
+                },
+                Component {
+                    name: "RANGE TO SPLASH",
+                    format: Format::Pos7,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 66,
+            name: "ROLLC, CROSS RANGE, DOWN RANGE",
+            components: [
+                Component {
+                    name: "ROLL COMMAND",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "CROSS RANGE ERROR",
+                    format: Format::Pos7,
+                },
+                Component {
+                    name: "DOWN RANGE ERROR",
+                    format: Format::Pos7,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 67,
+            name: "RTGO, LAT, LONG",
+            components: [
+                Component {
+                    name: "RANGE TO TARGET",
+                    format: Format::Pos7,
+                },
+                Component {
+                    name: "LATITUDE",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "LONGITUDE",
+                    format: Format::Degrees,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 69,
+            name: "ROLLC, Q7, VL",
+            components: [
+                Component {
+                    name: "ROLL COMMAND",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "DL (Q7), G",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "VL",
+                    format: Format::Vel2,
                 },
             ],
             base: Base::Decimal,
@@ -1541,6 +1927,26 @@ pub const REFERENCE: Reference = Reference {
             ],
             base: Base::Octal,
             loadable: true,
+        },
+        Noun {
+            number: 74,
+            name: "ROLLC, VI, DRAG",
+            components: [
+                Component {
+                    name: "ROLL COMMAND",
+                    format: Format::Degrees,
+                },
+                Component {
+                    name: "INERTIAL VELOCITY",
+                    format: Format::Vel2,
+                },
+                Component {
+                    name: "DRAG, G",
+                    format: Format::Degrees,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
         },
         Noun {
             number: 81,
@@ -1663,6 +2069,34 @@ pub const REFERENCE: Reference = Reference {
         Program {
             number: 52,
             name: "IMU REALIGN",
+        },
+        Program {
+            number: 61,
+            name: "ENTRY - PREPARATION",
+        },
+        Program {
+            number: 62,
+            name: "ENTRY - CM/SM SEPARATION AND PREENTRY MANEUVER",
+        },
+        Program {
+            number: 63,
+            name: "ENTRY - INITIALIZATION",
+        },
+        Program {
+            number: 64,
+            name: "ENTRY - POST 0.05 G",
+        },
+        Program {
+            number: 65,
+            name: "ENTRY - UP CONTROL",
+        },
+        Program {
+            number: 66,
+            name: "ENTRY - BALLISTIC",
+        },
+        Program {
+            number: 67,
+            name: "ENTRY - FINAL PHASE",
         },
     ],
 };
