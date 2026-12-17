@@ -83,7 +83,7 @@ use std::f64::consts::TAU;
 use super::cpu::{Cpu, Interrupt, Sequence};
 use crate::io::{
     AltitudeMeter, Commands, CrossPointerDrive, Engine, Jets, ModeControl, NEEDLE_LIMIT,
-    RadarPosition, Sensors, Trim, TrimDrive, VELOCITY_LIMIT,
+    OpticsMode, RadarPosition, Sensors, Trim, TrimDrive, VELOCITY_LIMIT,
 };
 
 /// Memory cycles a second: 1.024 MHz / 12.
@@ -162,6 +162,14 @@ pub const CSM_JETS: [[u8; 8]; 2] = [
 /// One TVC actuator count, rad: 85.41 arc seconds [SRC-02].
 pub const TVC_COUNT: f64 = 85.41 / 3600.0 * std::f64::consts::PI / 180.0;
 
+/// GYROCMD, the gyro torquing pulses to send (APS-112).
+const GYROCMD: u16 = 0o47;
+/// One gyro torquing pulse every this many memory cycles: 3,200 a second [SRC-02 IMUPULSE].
+const GYRO_CYCLES: u64 = 27;
+/// One gyro torquing pulse, rad: 2⁻²¹ revolution [SRC-02].
+pub const GYRO_PULSE: f64 = TAU / 2_097_152.0;
+pub use crate::simplified::p52::{SHAFT_COUNT, TRUNNION_COUNT};
+
 /// TVCYAW, the yaw actuator's output counter (the optics CDU's on the LM).
 const TVCYAW: u16 = 0o53;
 /// TVCPITCH, the pitch actuator's output counter.
@@ -210,12 +218,27 @@ pub struct Spacecraft {
     rr_pending: [i32; 2],
     /// The antenna rate commands, counts, T and S.
     rr_rate: [i32; 2],
+    /// The gyro torquing pulses sent since the last step, X, Y and Z (APS-112).
+    gyro: [i32; 3],
+    /// The last gyro pulse slot.
+    gyro_slot: u64,
 }
 
 impl Spacecraft {
     /// The command module's wiring instead of the LM's (APS-104).
     pub fn csm(&mut self) {
         self.csm = true;
+    }
+
+    /// Sets the IMU CDU counters to `cdu` at once, as if they had always read it: for a
+    /// spacecraft turned outside the simulation (APS-112).
+    pub fn set_imu_cdus(&mut self, cpu: &mut Cpu, cdu: crate::io::Cdu) {
+        for (axis, angle) in [cdu.outer, cdu.inner, cdu.middle].into_iter().enumerate() {
+            let counts = ((angle / TAU * 32768.0).round() as i64).rem_euclid(32768) as i32;
+            self.cdu[axis] = counts;
+            self.cdu_pending[axis] = 0;
+            cpu.set_erasable(0, usize::from(CDUX + axis as u16), counts as u16);
+        }
     }
 
     /// Makes the rendezvous radar CDUs steal cycles, as their unsynchronised power supplies did on
@@ -364,7 +387,48 @@ impl Spacecraft {
             }
         }
         cpu.set_channel(0o31, ch31);
+        self.optics(cpu, &sensors.optics);
         self.imu(cpu, sensors);
+    }
+
+    /// The command module's optics (APS-112): the mode switch on channel 33 bits 4 and 5
+    /// (active low: bit 5 at CMC, bit 4 at ZERO), MARK and MARK REJECT on channel 16 bits 6 and
+    /// 7 with KEYRUPT2, and the optics CDUs: CDUT counts the trunnion at 90° over 2^15, CDUS
+    /// the shaft at a turn over 2^15, both zeroed while channel 12 bit 1 is set. The radar's
+    /// CDU fields of the LM carry them.
+    fn optics(&mut self, cpu: &mut Cpu, optics: &crate::io::Optics) {
+        let mut ch33 = cpu.channel(0o33) | 0o30;
+        match optics.mode {
+            OpticsMode::Zero => ch33 &= !0o10,
+            OpticsMode::Cmc => ch33 &= !0o20,
+            OpticsMode::Manual => {}
+        }
+        cpu.set_channel(0o33, ch33);
+        if optics.mark {
+            self.rod.push_back(0o40);
+        }
+        if optics.reject {
+            self.rod.push_back(0o100);
+        }
+        let targets = [
+            (optics.trunnion / TRUNNION_COUNT).round() as i64,
+            (optics.shaft / SHAFT_COUNT).round() as i64,
+        ];
+        if cpu.channel(0o12) & 0o1 != 0 {
+            // Zeroing: the CDUs send no counts, the software writes the counters (ZEROPCDU:
+            // CDUS 0, CDUT −19.775°), and they count the optics' moves from here.
+            for (axis, target) in targets.into_iter().enumerate() {
+                self.rr_cdu[axis] = target.rem_euclid(32768) as i32;
+                self.rr_pending[axis] = 0;
+            }
+            return;
+        }
+        for (axis, target) in targets.into_iter().enumerate() {
+            let delta = (target - i64::from(self.rr_cdu[axis])).rem_euclid(32768);
+            let delta = if delta >= 16384 { delta - 32768 } else { delta } as i32;
+            self.rr_pending[axis] += delta;
+            self.rr_cdu[axis] = (self.rr_cdu[axis] + delta).rem_euclid(32768);
+        }
     }
 
     /// The IMU: CDU pulses toward the gimbal angles, PIPA pulses.
@@ -467,6 +531,18 @@ impl Spacecraft {
                     cpu.count(CDUX + axis as u16, sequence);
                     *pending -= pending.signum();
                 }
+            }
+        }
+        if self.csm && now / GYRO_CYCLES != self.gyro_slot {
+            self.gyro_slot = now / GYRO_CYCLES;
+            let ch14 = cpu.channel(0o14);
+            let axis = (ch14 >> 6) & 0o3;
+            let word = cpu.erasable(0, usize::from(GYROCMD));
+            // With the power on and the activity bit set, one pulse from GYROCMD to the gyro
+            // selected (channel 14 bits 7 and 8), negative with bit 9.
+            if ch14 & 0o1040 == 0o1040 && axis != 0 && word & 0o37777 != 0 && word & 0o40000 == 0 {
+                cpu.set_erasable(0, usize::from(GYROCMD), word - 1);
+                self.gyro[usize::from(axis) - 1] += if ch14 & 0o400 != 0 { -1 } else { 1 };
             }
         }
         let ch13 = cpu.channel(0o13);
@@ -637,6 +713,7 @@ impl Spacecraft {
             }),
             rendezvous_radar: self.radar_drive(ch12),
             tvc: [0.0; 2],
+            ..Commands::default()
         }
     }
 }
@@ -661,6 +738,7 @@ impl Spacecraft {
                 }
             }
         }
+        let mut optics = [0.0; 2];
         if ch12 & 0o200 != 0 {
             let mut released = 0;
             for (axis, counter, drive) in [(0, TVCPITCH, 0o2000), (1, TVCYAW, 0o4000)] {
@@ -672,7 +750,23 @@ impl Spacecraft {
             cpu.set_channel(0o14, ch14 & !released);
         } else {
             self.tvc = [0; 2];
+            if ch12 & 0o2 != 0 {
+                // The optics error counters (APS-112): CDUSCMD while bit 11, CDUTCMD while
+                // bit 12, one CDU count of turn a pulse.
+                let mut released = 0;
+                for (k, counter, drive, count) in [
+                    (0, CDUTCMD + 1, 0o2000, SHAFT_COUNT),
+                    (1, CDUTCMD, 0o4000, TRUNNION_COUNT),
+                ] {
+                    if ch14 & drive != 0 {
+                        optics[k] = f64::from(take(cpu, counter)) * count;
+                        released |= drive;
+                    }
+                }
+                cpu.set_channel(0o14, ch14 & !released);
+            }
         }
+        let gyro = std::mem::take(&mut self.gyro).map(|p| f64::from(p) * GYRO_PULSE);
         if ch12 & 0o40 != 0 && ch12 & 0o10 == 0 {
             let limit = i32::from(NEEDLE_LIMIT);
             for (axis, needle) in self.needles.iter_mut().enumerate() {
@@ -688,6 +782,8 @@ impl Spacecraft {
             jets,
             needles: self.needles.map(|n| n as i16),
             tvc: self.tvc.map(|c| f64::from(c) * TVC_COUNT),
+            optics,
+            gyro,
             ..Commands::default()
         }
     }

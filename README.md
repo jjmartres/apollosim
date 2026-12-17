@@ -170,6 +170,19 @@ of lunar orbit insertion: on course when the pericynthion is between 50 and 75 n
 (`c` on the mission select screen) the DSKY asks what the real one asked: also PRO V16N45 in
 P30; at V50N18 PRO, then ENTR once turned, PRO V50N25 (the gimbal test option).
 
+The platform drifts on the way, half a degree by 24:16 as Apollo 11's did; at 24:02:00 (a `j`
+target) Houston stops the passive thermal control roll and the spacecraft is placed for P52, the
+alignment from two stars. `e` turns the window to the telescope, then the sextant: the stars are
+labelled with their DSKY codes (octal: Vega is 36, Nunki 37). Key P52 (`V37E52E`); at V04N06 load
+option 3 if R2 does not show it (`V22E3E`) and PRO; at V50N25 00015 ENTR (your own stars); at
+V01N70 load the star code (`V21E36E`) and PRO. With the optics switch at CMC (`y`) the computer
+drives the sextant to the star (V06N92); switch to MANUAL, centre the star in the reticle with
+`B`/`N` (shaft) and `G`/`T` (trunnion), `F` for the fast rate, and MARK (`M`; `R` rejects); PRO
+V50N25 00016 and V01N71. After the second star PRO the star angle difference (V06N05) and the
+torquing angles (V06N93): the gyros turn the platform back, and ENTR at V50N25 00014 ends P52.
+Comanche055 asks for a program afterwards (flashing V37). MCC-2 flown on a platform left
+unaligned misses its attitude by half a degree.
+
 Phase 08 of Apollo 11, the rendezvous, starts in lunar orbit at GET 124:51:00: Eagle on its
 47.3 by 9.5 n.mi. orbit, Columbia 160 n.mi. ahead on its 62.4 by 56.6, both coasting, the
 computer in P00. Key P20 (`V37E20E`): the computer turns the LM's +Z axis toward Columbia (at

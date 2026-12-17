@@ -154,13 +154,20 @@ pub enum Callout {
     },
     /// The cruise: the residuals copied after an SPS burn, 026:46:50.
     CopiedResiduals,
+    /// The cruise (APS-112): Collins stopping the PTC for the P52, 024:02:10 [SRC-41].
+    P52Attitude,
+    /// The cruise (APS-112): the state vector to come after P52, 024:16:58 [SRC-41].
+    UplinkAfterP52,
 }
 
 impl Callout {
     /// Who says it: CAPCOM, or Columbia's pilot for Collins' calls.
     pub fn speaker(&self) -> &'static str {
         match self {
-            Self::OneMinuteToTig | Self::MileAndAHalf(_) | Self::PointSevenMile(_) => "Columbia",
+            Self::OneMinuteToTig
+            | Self::MileAndAHalf(_)
+            | Self::PointSevenMile(_)
+            | Self::P52Attitude => "Columbia",
             _ => "CAPCOM",
         }
     }
@@ -240,6 +247,12 @@ impl Callout {
                 }
             }
             Self::CopiedResiduals => "And we've copied your residuals, 11.".to_owned(),
+            Self::P52Attitude => "We're stopping PTC now and maneuvering to our P52 and optics \
+                                  cal attitude."
+                .to_owned(),
+            Self::UplinkAfterP52 => "After you've completed P52, we'd like to uplink you a new \
+                                     state vector."
+                .to_owned(),
             Self::AscentGo(1) => "Eagle, Houston. One minute and you're looking good.".to_owned(),
             Self::AscentGo(2) => {
                 "You're looking good at 2. PGNS, AGS, and MSFN all agree.".to_owned()

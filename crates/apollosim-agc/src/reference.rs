@@ -112,6 +112,8 @@ pub enum Format {
     Degrees,
     /// Whole feet per second: XXXXX. (VELOCITY2, Comanche055's N62 inertial velocity).
     Vel2,
+    /// Degrees to the thousandth: XX.XXX (the optics' trunnion and the torquing angles).
+    FineDegrees,
 }
 
 impl Format {
@@ -125,6 +127,7 @@ impl Format {
             Format::Centiseconds => "0XX.XX",
             Format::Vel3 | Format::Pos7 => "XXXX.X",
             Format::Degrees => "XXX.XX",
+            Format::FineDegrees => "XX.XXX",
             Format::MinSec | Format::TwoInt => "XX XX",
         }
     }
@@ -141,7 +144,7 @@ impl Format {
             Format::Pos7 => "nmi",
             Format::MinSec => "min s",
             Format::TwoInt => "pair",
-            Format::Degrees => "deg",
+            Format::Degrees | Format::FineDegrees => "deg",
             Format::Vel2 => "ft/s",
         }
     }

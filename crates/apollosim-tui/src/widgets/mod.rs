@@ -20,6 +20,7 @@
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`TapeMeter`] | The ALT and ALT RATE indicators: moving tapes, MODE SEL source, read-outs |
 //! | [`CruiseMap`] | The translunar trajectory: the Earth, the Moon, the path flown, into a [`Pixels`] raster |
+//! | [`OpticsView`] | The CM telescope or sextant: stars with their codes, the Earth, the Moon, the Sun, the reticle, the optics angles |
 //! | [`CruisePanel`] | The SPS and SM RCS propellant, the engine, the EMS ΔV counter, the distances |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
 //! | [`ReferencePanel`] | The verb/noun cheat sheet of a computer, filtered |
@@ -67,6 +68,7 @@ mod help;
 mod hints;
 mod light;
 mod mission_select;
+mod optics_view;
 mod panel;
 mod pill;
 mod propulsion;
@@ -94,6 +96,7 @@ pub use light::StatusLight;
 pub use mission_select::{
     ART_FROM, ART_WIDTH, ArtCache, COMING_SOON, Choice, MissionSelect, TALL_FROM,
 };
+pub use optics_view::{OpticsScene, OpticsView};
 pub use panel::Panel;
 pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use propulsion::{

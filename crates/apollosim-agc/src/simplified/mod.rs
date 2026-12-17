@@ -23,6 +23,7 @@ mod landing;
 mod navigation;
 mod nouns;
 mod p12;
+pub mod p52;
 mod pinball;
 mod r10;
 pub mod rendezvous;
@@ -325,6 +326,8 @@ impl Agc for Lgc {
             cross_pointer: displays.cross_pointer,
             rendezvous_radar: self.rendezvous.drive,
             tvc: [0.0; 2],
+            optics: [0.0; 2],
+            gyro: [0.0; 3],
         }
     }
 

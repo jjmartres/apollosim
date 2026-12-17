@@ -1845,6 +1845,14 @@ align the platform as Collins did.
 - The gyro torquing is wired for the fine alignment.
 - The catalogue: the 37 stars of `STAR_TABLES.agc`, over a bright-star background.
 
+**Delivered** (specs/112-sextant): as noted. P52 option 3 on both computers, on Vega and Nunki
+(codes 36 and 37, octal) at a P52 event at 24:02:00 where the spacecraft is placed (the
+manoeuvre is not flown); the platform drift is a placeholder fitted to Apollo 11's noun 93
+[SRC-41]. The attitude is computed from the two stars on the simulation's REFSMMAT rather than
+Apollo 11's roll 330.5, pitch 86.3, which was on its PTC REFSMMAT. The optics rates are
+placeholders; the shaft is driven with `B`/`N` (`L` is the THC's). Out of scope as planned:
+P23, the optics calibration, options 1, 2 and 4, P51, the landmark line of sight.
+
 ### APS-104 · [Story] Translunar injection and midcourse corrections
 
 | Field | Value |

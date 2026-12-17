@@ -152,11 +152,27 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Version**: exact (the flight's transcript).
 - **Link**: <https://apollojournals.org/afj/ap11fj/02earth-orbit-tli.html>,
   <https://apollojournals.org/afj/ap11fj/03tde.html>,
+  <https://apollojournals.org/afj/ap11fj/04nav-housekeep.html> (the P52s at about 5:35 and
+  9:22, the P23 sightings),
   <https://apollojournals.org/afj/ap11fj/05day2-mcc.html> (link checked 2026-12-17).
 - **Rights**: NASA transcripts in the public domain; the commentary is the journal's, quoted
   briefly.
 - **Usage**: the PADs, calls and crew actions of the translunar cruise (APS-104); cite as
   `[SRC-41 GET 003:59:24]`.
+- **Epics**: APS-100.
+
+#### SRC-42 · Yale Bright Star Catalogue, 5th revised edition
+
+- **What**: the 9,110 stars brighter than about magnitude 6.5, with their J2000 positions and
+  visual magnitudes (Hoffleit and Warren 1991, CDS catalogue V/50).
+- **Author**: Dorrit Hoffleit and Wayne H. Warren Jr. (Yale University Observatory, NASA
+  Astronomical Data Center).
+- **Version**: exact (the 1991 revision).
+- **Link**: <http://tdc-www.harvard.edu/catalogs/bsc5.html> (`ybsc5.gz`; link checked
+  2026-12-17).
+- **Rights**: public domain (a NASA ADC catalogue).
+- **Usage**: the background of the CM optics views (APS-112): the 287 stars to V = 3.5,
+  precessed to July 1969 by `scripts/bright-stars.py` into `stars_table.rs`.
 - **Epics**: APS-100.
 
 #### SRC-31 · yaAGC emulator engine (Virtual AGC)
@@ -596,7 +612,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-70 Powered descent scenario | SRC-06, SRC-07, SRC-08, SRC-09, SRC-21, SRC-22, SRC-18, SRC-19, SRC-24, SRC-13, SRC-01, SRC-23 | Initial conditions at PDI from SRC-08 tables 5-III, 7-II, 5-IV, 7-V; masses from tables B-1, 9-XIII to 9-XV (APS-72). |
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
-| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-39, SRC-40, SRC-41, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 11 rendezvous (APS-103): orbits and burns from SRC-08; PAD, call-outs and calls from SRC-39; P20, P32–P35, P41 and the rendezvous radar interface from SRC-01 (`P20-P25.agc`, `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`, `LEM_GEOMETRY.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Command module (APS-114): the rope SRC-40 and its source map; the CSM wiring from SRC-02 (ADR 0003). Translunar cruise (APS-104): trajectory, burns and masses from SRC-08 tables 7-II, 7-III and B-1; PADs, calls and crew actions from SRC-41; P30, P40 (the SPS mechanical bias PBIAS and YBIAS, impulsive burns unsteered), the CSM channels and the ephemeris padload from SRC-02. Later phases need their own sources (see Gaps). |
+| APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-39, SRC-40, SRC-41, SRC-42, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 11 rendezvous (APS-103): orbits and burns from SRC-08; PAD, call-outs and calls from SRC-39; P20, P32–P35, P41 and the rendezvous radar interface from SRC-01 (`P20-P25.agc`, `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`, `LEM_GEOMETRY.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Command module (APS-114): the rope SRC-40 and its source map; the CSM wiring from SRC-02 (ADR 0003). Translunar cruise (APS-104): trajectory, burns and masses from SRC-08 tables 7-II, 7-III and B-1; PADs, calls and crew actions from SRC-41; P30, P40 (the SPS mechanical bias PBIAS and YBIAS, impulsive burns unsteered), the CSM channels and the ephemeris padload from SRC-02. CM navigation (APS-112): the P52s, stars and torquing angles from SRC-41; P51-P53, R52–R55, the optics geometry (SXTNB, NB1NB2), OPTDRIVE, MARKRUPT and the gyro torquing from SRC-02; the background stars from SRC-42. Later phases need their own sources (see Gaps). |
 
 ## Gaps
 

@@ -16,16 +16,74 @@ use crate::{
     csm,
     earth::{self, NM},
     events::{EventKind, EventLog, Observation},
+    imu,
     math::{Quat, Vec3},
-    scenario::{Act, ComputerChoice, Options, Recording},
+    scenario::{Act, ComputerChoice, OpticsControls, Options, Recording},
     state::State,
     time::{STEP, SimClock},
 };
 
 use super::{
     ground::{self, PLANS, Pad, Plan},
-    world::{END, START, TLI_IGNITION, World, gravity},
+    world::{END, START, TLI_IGNITION, World, drift, gravity},
 };
+
+/// Houston's P52 before MCC-2 (APS-112): the spacecraft at its P52 and optics calibration
+/// attitude, 24:02:00 GET [SRC-41 GET 024:02:10].
+pub const P52_EVENT: Duration = Duration::from_secs(24 * 3600 + 2 * 60);
+/// Houston's call for the state vector after P52, 24:16:58 GET [SRC-41].
+const P52_UPLINK_CALL: Duration = Duration::from_secs(24 * 3600 + 16 * 60 + 58);
+/// The two stars of Apollo 11's P52 at 24:16: Vega (code 36, star 30) and Nunki (37, 31)
+/// [SRC-41].
+pub const P52_STARS: [u8; 2] = [30, 31];
+
+/// A P52 flown in the cruise, as the DSKY showed it, and the platform's misalignment after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Alignment {
+    /// The two star codes marked, as the crew read them (octal digits: 36 for Vega).
+    pub stars: [Option<u16>; 2],
+    /// The star angle difference, degrees (N05).
+    pub difference: Option<f64>,
+    /// The gyro torquing angles, degrees (N93), X, Y and Z.
+    pub torquing: Option<[f64; 3]>,
+    /// The stable member's misalignment from the REFSMMAT once the P52 ended, degrees.
+    pub residual: Option<f64>,
+    /// The misalignment before it, degrees.
+    pub before: Option<f64>,
+}
+
+/// The attitude for Apollo 11's P52 on the simulation's REFSMMAT: the sextant's shaft axis on the
+/// middle of the two stars, both then within 33° of it (the auto optics' 50° trunnion limit),
+/// turned about that axis to keep the middle gimbal angle smallest. Apollo 11's own attitude
+/// (roll 330.5, pitch 86.3, yaw 0, read up at 22:55:09 [SRC-41]) was on its PTC REFSMMAT, which
+/// the simulation does not fly.
+pub fn p52_attitude(platform: Quat) -> Quat {
+    let star = |n: u8| {
+        let [x, y, z] = apollosim_agc::simplified::p52::CATALOGUE[usize::from(n) - 1];
+        Vec3::new(x, y, z)
+    };
+    let (a, b) = (star(P52_STARS[0]), star(P52_STARS[1]));
+    let m = a + b;
+    let m = m * (1.0 / m.norm());
+    let n0 = a.cross(b);
+    let n0 = n0 * (1.0 / n0.norm());
+    let (c, s) = apollosim_agc::simplified::p52::NB1NB2;
+    let mut best = (f64::MAX, Quat::IDENTITY);
+    for k in 0..72 {
+        let roll = f64::from(k) * 5.0_f64.to_radians();
+        // The normal turned about m by `roll`.
+        let n = n0 * apollosim_agc::trig::cos(roll) + m.cross(n0) * apollosim_agc::trig::sin(roll);
+        let p = n.cross(m);
+        let x = p * c + m * s;
+        let z = m * c - p * s;
+        let q = csm::from_axes(x, n, z);
+        let cdu = imu::gimbal_angles(platform.conjugate() * q);
+        if cdu.middle.abs() < best.0 {
+            best = (cdu.middle.abs(), q);
+        }
+    }
+    best.1
+}
 
 /// How close to an event a jump stops, and within which no jump is allowed: 15 minutes.
 pub const JUMP_LEAD: Duration = Duration::from_secs(15 * 60);
@@ -68,8 +126,10 @@ impl CmComputer {
         let v3 = |v: Vec3| [v.x, v.y, v.z];
         match self {
             CmComputer::Simplified(c) => {
-                let s = world.on_platform(&world.state);
-                c.uplink(get, v3(s.position), v3(s.velocity));
+                // In the stable member the computer believes in: the REFSMMAT's.
+                let r = world.refsmmat.conjugate();
+                let s = &world.state;
+                c.uplink(get, v3(r.rotate(s.position)), v3(r.rotate(s.velocity)));
             }
             CmComputer::Comanche(c) => {
                 let _ = jumped;
@@ -78,6 +138,18 @@ impl CmComputer {
                     v3(world.state.position),
                     v3(world.state.velocity),
                 );
+            }
+        }
+    }
+}
+
+impl CmComputer {
+    /// The spacecraft turned outside the simulation: the computer holds its new attitude.
+    fn place(&mut self, world: &World) {
+        match self {
+            CmComputer::Simplified(c) => c.hold_new_attitude(),
+            CmComputer::Comanche(c) => {
+                c.place(imu::gimbal_angles(world.on_platform(&world.state).attitude));
             }
         }
     }
@@ -183,22 +255,38 @@ pub struct Cruise {
     /// The burn under way: its ignition and the ΔV so far.
     burning: Option<(SimClock, f64)>,
     outcome: Option<Outcome>,
-    said: u16,
+    said: u32,
     residuals_at: Option<SimClock>,
     last_crew: Crew,
     cutoff_at: Option<SimClock>,
     /// When the ground uplinks the state vector once more after a jump.
     reuplink_at: Option<Duration>,
+    /// The optics controls last recorded.
+    last_optics: OpticsControls,
+    /// The P52 flown, once its stars are marked.
+    alignment: Alignment,
+    /// The star N71 shows, 0 or 1, while it shows it.
+    sighting: Option<usize>,
+    /// The ticks at which the optics hand controller lets go, shaft and trunnion (0: held
+    /// by no press).
+    hand_release: [u64; 2],
 }
+
+/// One press of the optics hand controller holds it this many steps: half a second.
+const HAND_PRESS: u64 = 25;
 
 impl Cruise {
     /// The cruise with `options`, at 2:34:00 in the parking orbit.
     pub fn new(options: Options) -> Self {
         let mut world = World::new(Quat::IDENTITY);
         world.platform = platform(&world.state);
+        world.refsmmat = world.platform;
+        world.drift = drift();
         let computer = match options.computer {
             ComputerChoice::Simplified => {
-                CmComputer::Simplified(Box::new(Cmc::new(csm::sivb_masses().total())))
+                let mut cmc = Cmc::new(csm::sivb_masses().total());
+                cmc.refsmmat = comanche_setup(&world).refsmmat;
+                CmComputer::Simplified(Box::new(cmc))
             }
             ComputerChoice::Luminary099 => CmComputer::Comanche(Box::new(
                 apollosim_agc::emulator::comanche::Comanche::apollo11(&comanche_setup(&world)),
@@ -228,7 +316,12 @@ impl Cruise {
             last_crew: world_crew,
             cutoff_at: None,
             reuplink_at: None,
+            last_optics: OpticsControls::default(),
+            alignment: Alignment::default(),
+            sighting: None,
+            hand_release: [0; 2],
         };
+        cruise.last_optics = cruise.optics_controls();
         cruise.uplink(Duration::ZERO);
         cruise.sample();
         cruise
@@ -350,12 +443,60 @@ impl Cruise {
 
     /// The score once it has ended ([`score`]).
     pub fn score(&self) -> Option<u8> {
-        self.outcome.map(|o| score(o, &self.burns, &self.pads))
+        self.outcome
+            .map(|o| score(o, &self.burns, &self.pads, &self.alignment))
     }
 
     /// The crew's controls.
     pub fn crew_mut(&mut self) -> &mut Crew {
         &mut self.world.crew
+    }
+
+    /// The optics' controls: the mode switch and the hand controller.
+    pub fn optics_controls(&self) -> OpticsControls {
+        let o = &self.world.optics;
+        OpticsControls {
+            mode: o.mode,
+            fast: o.fast,
+            hand: o.hand,
+        }
+    }
+
+    /// Sets the optics' controls, recorded with the next step.
+    pub fn set_optics(&mut self, c: OpticsControls) {
+        if self.script.is_some() {
+            return;
+        }
+        let o = &mut self.world.optics;
+        (o.mode, o.fast, o.hand) = (c.mode, c.fast, c.hand);
+    }
+
+    /// One press of the optics hand controller on `axis` (0 shaft, 1 trunnion) toward
+    /// `direction` (−1 or +1): held half a second, recorded.
+    pub fn press_hand(&mut self, axis: usize, direction: i8) {
+        if self.script.is_some() || axis > 1 {
+            return;
+        }
+        self.world.optics.hand[axis] = direction.signum();
+        self.hand_release[axis] = self.ticks + HAND_PRESS;
+    }
+
+    /// MARK, or MARK REJECT, recorded.
+    pub fn mark(&mut self, reject: bool) {
+        if self.script.is_some() {
+            return;
+        }
+        self.press_mark(reject);
+    }
+
+    fn press_mark(&mut self, reject: bool) {
+        self.recording.acts.push((self.ticks, Act::Mark { reject }));
+        self.world.press_mark(reject);
+    }
+
+    /// The P52 flown so far.
+    pub fn alignment(&self) -> Alignment {
+        self.alignment
     }
 
     /// A DSKY key, recorded.
@@ -372,27 +513,34 @@ impl Cruise {
         self.computer.agc_mut().key(input);
     }
 
-    /// The events the next jump would stop before: the S-IVB's ignition, the two burns' TIGs
-    /// and the end.
-    fn events_ahead(&self) -> impl Iterator<Item = Duration> {
-        [TLI_IGNITION]
+    /// The events the next jump would stop before, with how far before: the S-IVB's ignition
+    /// and the two burns' TIGs ([`JUMP_LEAD`]), the P52 and the end (at them).
+    fn events_ahead(&self) -> impl Iterator<Item = (Duration, Duration)> {
+        [(TLI_IGNITION, JUMP_LEAD)]
             .into_iter()
-            .chain(PLANS.iter().map(|p| p.tig))
-            .chain([END])
+            .chain(PLANS.iter().map(|p| (p.tig, JUMP_LEAD)))
+            .chain([(P52_EVENT, Duration::ZERO), (END, Duration::ZERO)])
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    /// Whether P52 runs: shown on PROG, and not ended (Comanche ends it on a flashing V37).
+    fn in_p52(&self) -> bool {
+        let d = self.display();
+        self.program() == 52 && !(d.verb.text() == "37" && d.flashing)
     }
 
     /// Where a jump would go now, or `None` when it is refused: during a burn, before the
-    /// S-IVB's cutoff, within [`JUMP_LEAD`] of an event, after the end.
+    /// S-IVB's cutoff, within [`JUMP_LEAD`] of a burn, during P52, after the end.
     pub fn jump_target(&self) -> Option<Duration> {
         let now = self.world.met.elapsed();
-        if self.outcome.is_some() || self.world.burning() || !self.world.docked() {
+        if self.outcome.is_some() || self.world.burning() || !self.world.docked() || self.in_p52() {
             return None;
         }
-        let next = self.events_ahead().find(|&t| t > now)?;
-        if next == END {
-            return Some(END);
-        }
-        let target = next - JUMP_LEAD;
+        let mut events: Vec<_> = self.events_ahead().filter(|&(t, _)| t > now).collect();
+        events.sort();
+        let &(next, lead) = events.first()?;
+        let target = next - lead;
         (target > now).then_some(target)
     }
 
@@ -432,7 +580,7 @@ impl Cruise {
         });
     }
 
-    fn call(&mut self, bit: u16, callout: Callout) {
+    fn call(&mut self, bit: u32, callout: Callout) {
         if self.said & (1 << bit) == 0 {
             self.said |= 1 << bit;
             self.events
@@ -455,6 +603,17 @@ impl Cruise {
                 .acts
                 .push((self.ticks, Act::Crew(self.world.crew)));
             self.last_crew = self.world.crew;
+        }
+        for (k, release) in self.hand_release.iter_mut().enumerate() {
+            if *release != 0 && self.ticks >= *release {
+                *release = 0;
+                self.world.optics.hand[k] = 0;
+            }
+        }
+        let optics = self.optics_controls();
+        if optics != self.last_optics {
+            self.recording.acts.push((self.ticks, Act::Optics(optics)));
+            self.last_optics = optics;
         }
         let was_docked = self.world.docked();
         let before = self.world.state;
@@ -479,6 +638,7 @@ impl Cruise {
         if get.as_secs_f64() - last >= TRACE_EVERY.as_secs_f64() {
             self.sample();
         }
+        self.watch_p52();
         let d = self.display();
         let observation = Observation::new(d, self.world.burning(), false, false);
         self.events.observe(self.world.met, &observation);
@@ -498,10 +658,66 @@ impl Cruise {
                 Act::Jump => {
                     self.do_jump();
                 }
+                Act::Optics(c) => {
+                    let o = &mut self.world.optics;
+                    (o.mode, o.fast, o.hand) = (c.mode, c.fast, c.hand);
+                }
+                Act::Mark { reject } => self.press_mark(reject),
             }
             next += 1;
         }
         self.script = Some((recording, next));
+    }
+
+    /// The P52 as the DSKY shows it: the star codes on N71, the star angle difference on N05,
+    /// the torquing angles on N93, the misalignment before and after.
+    fn watch_p52(&mut self) {
+        let d = *self.display();
+        let (verb, noun) = (d.verb.text(), d.noun.text());
+        // A register is read once its five digits show: the display fills in over a few
+        // steps, and the last full reading stands.
+        let value = |k: usize| {
+            let text = d.r[k].text();
+            let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+            if digits.len() != 5 {
+                return None;
+            }
+            let v: f64 = digits.parse().ok()?;
+            Some(if text.starts_with('-') { -v } else { v })
+        };
+        let misalignment = || self.world.misalignment().norm().to_degrees();
+        let shown = (verb.as_str(), noun.as_str(), d.flashing);
+        if shown != ("01", "71", true) {
+            self.sighting = None;
+        }
+        match shown {
+            ("01", "70", true) if self.alignment.before.is_none() => {
+                self.alignment.before = Some(misalignment());
+            }
+            ("01", "71", true) => {
+                let stars = &mut self.alignment.stars;
+                let k = *self
+                    .sighting
+                    .get_or_insert_with(|| usize::from(stars[0].is_some()));
+                if let Some(code) = value(0) {
+                    stars[k] = Some(code as u16);
+                }
+            }
+            ("06", "05", true) => {
+                if let Some(v) = value(0) {
+                    self.alignment.difference = Some(v / 100.0);
+                }
+            }
+            ("06", "93", true) => {
+                if let (Some(x), Some(y), Some(z)) = (value(0), value(1), value(2)) {
+                    self.alignment.torquing = Some([x / 1000.0, y / 1000.0, z / 1000.0]);
+                }
+            }
+            ("50", "25", true) if self.alignment.torquing.is_some() && value(0) == Some(14.0) => {
+                self.alignment.residual = Some(misalignment());
+            }
+            _ => {}
+        }
     }
 
     /// The ΔV of the step, burns opened and closed on the engine's state.
@@ -574,7 +790,7 @@ impl Cruise {
             self.call(7, Callout::TliCutoff);
         }
         for (k, plan) in PLANS.iter().enumerate() {
-            let bit = 8 + k as u16;
+            let bit = 8 + k as u32;
             if get >= plan.read_up
                 && get < plan.tig
                 && self.world.docked()
@@ -594,11 +810,23 @@ impl Cruise {
                 self.pads.push(pad);
             }
         }
+        if get >= P52_EVENT && self.said & (1 << 16) == 0 && self.world.docked() {
+            // The PTC stopped and the spacecraft turned to the P52 attitude (not flown).
+            self.world.state.attitude = p52_attitude(self.world.platform);
+            self.world.state.rates = Vec3::ZERO;
+            self.world.model.csm.jets = apollosim_agc::io::Jets::NONE;
+            self.world.commands.jets = apollosim_agc::io::Jets::NONE;
+            self.computer.place(&self.world);
+            self.call(16, Callout::P52Attitude);
+        }
+        if get >= P52_UPLINK_CALL && self.said & (1 << 16) != 0 {
+            self.call(17, Callout::UplinkAfterP52);
+        }
         if let Some(t) = self.residuals_at
             && self.world.met.elapsed() >= t.elapsed() + Duration::from_secs(60)
         {
             self.residuals_at = None;
-            let bit = 10 + self.burns.len().min(5) as u16;
+            let bit = 10 + self.burns.len().min(5) as u32;
             self.call(bit, Callout::CopiedResiduals);
         }
     }
@@ -661,10 +889,14 @@ impl Cruise {
 pub const APOLLO_11_PERICYNTHION: (f64, Duration) =
     (61.5, Duration::from_secs((75 * 60 + 53) * 60 + 35));
 
+/// The star angle difference a P52 must reach to score, degrees.
+pub const GOOD_ALIGNMENT: f64 = 0.05;
+
 /// The cruise's score, out of 100: a game rule. Nothing for an impact; 20 off course; on
-/// course 50, plus up to 30 for the pericynthion (30 at Apollo 11's 61.5 n.mi., nothing 13.5
-/// n.mi. off, the edge of [`ON_COURSE`]), plus 10 for each burn flown within 2 ft/s of its PAD.
-pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad]) -> u8 {
+/// course 50, plus up to 25 for the pericynthion (25 at Apollo 11's 61.5 n.mi., nothing 13.5
+/// n.mi. off, the edge of [`ON_COURSE`]), plus 10 for each burn flown within 2 ft/s of its PAD,
+/// plus 5 for a P52 torqued with a star angle difference within [`GOOD_ALIGNMENT`] (APS-112).
+pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad], alignment: &Alignment) -> u8 {
     let pericynthion = match outcome {
         Outcome::Impact => return 0,
         Outcome::OffCourse { .. } => return 20,
@@ -681,7 +913,11 @@ pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad]) -> u8 {
         .count()
         .min(2);
     let closeness = (1.0 - (pericynthion - APOLLO_11_PERICYNTHION.0).abs() / 13.5).clamp(0.0, 1.0);
-    (50.0 + 30.0 * closeness + 10.0 * within as f64).round() as u8
+    let aligned = alignment.residual.is_some()
+        && alignment
+            .difference
+            .is_some_and(|d| d.abs() <= GOOD_ALIGNMENT);
+    (50.0 + 25.0 * closeness + 10.0 * within as f64 + if aligned { 5.0 } else { 0.0 }).round() as u8
 }
 
 /// What Comanche055 is loaded with at the start: the state vector, the REFSMMAT, the weights

@@ -34,14 +34,14 @@ use apollosim_tui::{
     widgets::{
         ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, CruiseDebriefView, CruiseMap,
         CruisePanel, CruiseReading, CruiseScene, DebriefView, DebuggerPanel, Dsky, Entry, Fdai,
-        FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect, Panel, Pill, Pixels,
-        PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
-        ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on, key_at,
-        log_lines,
+        FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect, OpticsScene,
+        OpticsView, Panel, Pill, Pixels, PointerScale, PropulsionPanel, PropulsionReading,
+        QuantityMonitor, RateScale, ReferencePanel, TapeMeter, TapeReading, Timeline,
+        ascent_log_lines, blink_on, key_at, log_lines,
     },
 };
 
-use crate::keys::{self, Action, Control};
+use crate::keys::{self, Action, Control, OpticsKey};
 use crate::settings::{self, Screen};
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
@@ -277,6 +277,31 @@ struct App {
     pressed: Option<(Key, Duration)>,
     /// The area of the last frame, to find what a click hits.
     area: Rect,
+    /// What the cruise's window shows (APS-112).
+    window: CruiseWindow,
+}
+
+/// What the translunar cruise's window shows (APS-112).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CruiseWindow {
+    /// The map of the trajectory.
+    #[default]
+    Map,
+    /// The scanning telescope's wide field.
+    Telescope,
+    /// The sextant's narrow field.
+    Sextant,
+}
+
+impl CruiseWindow {
+    /// The next view, round the three.
+    fn next(self) -> Self {
+        match self {
+            Self::Map => Self::Telescope,
+            Self::Telescope => Self::Sextant,
+            Self::Sextant => Self::Map,
+        }
+    }
 }
 
 /// The instrument switches the crew sets: the sources and scales of what the instruments show.
@@ -373,6 +398,7 @@ impl App {
             Some(Action::Debrief) => {}
             Some(Action::Save) => self.save_flight(),
             Some(Action::Jump) => self.jump(),
+            Some(Action::Optics(key)) => self.optics(key),
             Some(Action::DskyDigit) | None => {}
         }
         Flow::Continue
@@ -428,6 +454,28 @@ impl App {
             Control::Abort => flight.crew_mut().abort = true,
             Control::AbortStage => flight.crew_mut().abort_stage = true,
             Control::ModeSelect | Control::PointerScale | Control::Monitor => {}
+        }
+    }
+
+    /// Works the command module's optics (APS-112): the cruise only.
+    fn optics(&mut self, key: OpticsKey) {
+        let Some(cruise) = &mut self.cruise else {
+            return;
+        };
+        let mut c = cruise.optics_controls();
+        match key {
+            OpticsKey::View => self.window = self.window.next(),
+            OpticsKey::Mode => {
+                c.mode = c.mode.next();
+                cruise.set_optics(c);
+            }
+            OpticsKey::Rate => {
+                c.fast = !c.fast;
+                cruise.set_optics(c);
+            }
+            OpticsKey::Hand(axis, direction) => cruise.press_hand(usize::from(axis), direction),
+            OpticsKey::Mark => cruise.mark(false),
+            OpticsKey::Reject => cruise.mark(true),
         }
     }
 
@@ -837,7 +885,16 @@ fn draw(frame: &mut Frame, app: &App) {
             .render(layout::side(area), buf);
     }
     if app.help {
-        let sections = keys::sections();
+        // The optics keys in the cruise, the crew's (the LM's) elsewhere.
+        let hidden = if app.cruise.is_some() {
+            "Crew"
+        } else {
+            "Optics"
+        };
+        let sections: Vec<_> = keys::sections()
+            .into_iter()
+            .filter(|s| s.heading != hidden)
+            .collect();
         HelpOverlay::new(&t, "Help", &sections).render(area, buf);
     }
     reduce(buf, look.depth);
@@ -1184,7 +1241,30 @@ fn cruise_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, cruis
     let world = &cruise.world;
     let get = world.get();
     let mut pixels = app.pixels.borrow_mut();
-    if let Some(window) = c.window {
+    if let Some(window) = c.window
+        && app.window != CruiseWindow::Map
+    {
+        use apollosim_sim::optics::{self, SEXTANT_FIELD, TELESCOPE_FIELD};
+        let (title, field) = match app.window {
+            CruiseWindow::Sextant => ("SEXTANT · 1.8° · 28×", SEXTANT_FIELD),
+            _ => ("TELESCOPE · 60° · 1×", TELESCOPE_FIELD),
+        };
+        let panel = Panel::new(t, title)
+            .accent(t.green)
+            .focused(app.view == View::Window);
+        let inner = panel.block().inner(window);
+        panel.render(window, buf);
+        let o = world.optics;
+        let seen = optics::view(&o, world.state.attitude, world.state.position, get, field);
+        let scene = OpticsScene {
+            field,
+            seen: &seen,
+            shaft: o.shaft,
+            trunnion: o.trunnion,
+            mode: o.mode,
+        };
+        OpticsView::new(t, scene).render(inner, buf, &mut pixels);
+    } else if let Some(window) = c.window {
         let panel = Panel::new(t, "TRAJECTORY · Earth–Moon plane")
             .accent(t.blue)
             .focused(app.view == View::Window);
@@ -1320,6 +1400,7 @@ fn cruise_debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, cruise: &C
         cruise.score(),
     )
     .replay(cruise.is_replay())
+    .alignment(cruise.alignment())
     .render(main, buf);
     let hints = if app.help {
         keys::footer(true, app.view)
@@ -2234,11 +2315,50 @@ mod tests {
     }
 
     #[test]
+    fn the_cruise_window_turns_to_the_telescope_and_the_sextant() {
+        let mut app = App {
+            cruise: Some(Box::new(Cruise::new(Options {
+                phase: FlightPhase::Translunar,
+                ..Options::default()
+            }))),
+            ..App::cockpit()
+        };
+        let key = |app: &mut App, c: char| {
+            app.handle(&Event::Key(KeyEvent::new(
+                KeyCode::Char(c),
+                KeyModifiers::NONE,
+            )));
+        };
+        assert!(screen(&drawn(&app, (160, 48))).contains("TRAJECTORY"));
+        key(&mut app, 'e');
+        let content = screen(&drawn(&app, (160, 48)));
+        assert!(
+            content.contains("TELESCOPE") && content.contains("SFT"),
+            "{content}"
+        );
+        assert!(content.contains("CMC"));
+        key(&mut app, 'y');
+        key(&mut app, 'e');
+        let content = screen(&drawn(&app, (160, 48)));
+        assert!(
+            content.contains("SEXTANT") && content.contains("MANUAL"),
+            "{content}"
+        );
+        key(&mut app, 'e');
+        assert!(screen(&drawn(&app, (160, 48))).contains("TRAJECTORY"));
+        // The help lists the optics keys in the cruise, not the LM crew's.
+        key(&mut app, '?');
+        let content = screen(&drawn(&app, (160, 48)));
+        assert!(content.contains("MARK REJECT") && !content.contains("ABORT STAGE"));
+    }
+
+    #[test]
     fn every_binding_does_something() {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
-                let mut app = if binding.action == Action::Jump {
-                    // The jump acts on the cruise: refused at its start, it says why.
+                let mut app = if binding.action == Action::Jump || binding.context == "Optics" {
+                    // The jump and the optics act on the cruise: the jump refused at its
+                    // start says why.
                     App {
                         cruise: Some(Box::new(Cruise::new(Options {
                             phase: FlightPhase::Translunar,

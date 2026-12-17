@@ -37,6 +37,25 @@ pub enum Action {
     Debug,
     /// Jumps the translunar cruise to its next event (APS-104).
     Jump,
+    /// Works the command module's optics (APS-112).
+    Optics(OpticsKey),
+}
+
+/// An optics control of the translunar cruise (APS-112).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpticsKey {
+    /// The window's view: trajectory map, telescope, sextant.
+    View,
+    /// The optics mode switch: ZERO, CMC, MANUAL.
+    Mode,
+    /// One hand-controller press: the axis (0 shaft, 1 trunnion) and the direction.
+    Hand(u8, i8),
+    /// The hand controller's rate: slow or fast.
+    Rate,
+    /// MARK.
+    Mark,
+    /// MARK REJECT.
+    Reject,
 }
 
 /// A crew control: a switch or a hand-controller click, acting on the flight.
@@ -467,6 +486,87 @@ pub const BINDINGS: &[Binding] = &[
         Action::Crew(Control::AbortStage),
     ),
     bind(
+        "Optics",
+        "e",
+        "Cruise window: map, telescope or sextant",
+        None,
+        Any,
+        &[Char('e')],
+        Action::Optics(OpticsKey::View),
+    ),
+    bind(
+        "Optics",
+        "y or F",
+        "Optics mode (ZERO, CMC, MANUAL) or hand rate",
+        None,
+        Any,
+        &[Char('y')],
+        Action::Optics(OpticsKey::Mode),
+    ),
+    bind(
+        "Optics",
+        "F",
+        "",
+        None,
+        Any,
+        &[Char('F')],
+        Action::Optics(OpticsKey::Rate),
+    ),
+    bind(
+        "Optics",
+        "B or N",
+        "Optics shaft left or right (MANUAL)",
+        None,
+        Any,
+        &[Char('B')],
+        Action::Optics(OpticsKey::Hand(0, -1)),
+    ),
+    bind(
+        "Optics",
+        "N",
+        "",
+        None,
+        Any,
+        &[Char('N')],
+        Action::Optics(OpticsKey::Hand(0, 1)),
+    ),
+    bind(
+        "Optics",
+        "G or T",
+        "Optics trunnion down or up (MANUAL)",
+        None,
+        Any,
+        &[Char('G')],
+        Action::Optics(OpticsKey::Hand(1, -1)),
+    ),
+    bind(
+        "Optics",
+        "T",
+        "",
+        None,
+        Any,
+        &[Char('T')],
+        Action::Optics(OpticsKey::Hand(1, 1)),
+    ),
+    bind(
+        "Optics",
+        "M or R",
+        "MARK or MARK REJECT (P52)",
+        None,
+        Any,
+        &[Char('M')],
+        Action::Optics(OpticsKey::Mark),
+    ),
+    bind(
+        "Optics",
+        "R",
+        "",
+        None,
+        Any,
+        &[Char('R')],
+        Action::Optics(OpticsKey::Reject),
+    ),
+    bind(
         "View",
         "tab",
         "Window or DSKY: shown (compact layout) or focused (full)",
@@ -860,6 +960,7 @@ mod tests {
                 "Mission",
                 "DSKY",
                 "Crew",
+                "Optics",
                 "View",
                 "General"
             ]
