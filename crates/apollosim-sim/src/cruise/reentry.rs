@@ -52,9 +52,10 @@ pub const EMS_SPEED: f64 = 36_275.0;
 pub const EMS_START: f64 = 0.05;
 /// The plasma's top: Apollo 8 lost its signal at 329,000 ft [research R7].
 pub const BLACKOUT_ALTITUDE: f64 = 329_000.0 * FT;
-/// The relative speed below which the plasma clears, m/s: placeholder fitted to the PAD's end
-/// of blackout, entry interface plus 3:51 [SRC-43; research R7].
-pub const BLACKOUT_SPEED: f64 = 22_000.0 * FT;
+/// The relative speed below which the plasma clears, m/s: a game rule fitted so that the
+/// guided entry leaves the blackout at the PAD's entry interface plus 3:51 [SRC-43; research
+/// R7].
+pub const BLACKOUT_SPEED: f64 = 19_050.0 * FT;
 
 /// The CSM's state at [`START`]: table 7-VII's entry interface coasted back on the Earth alone,
 /// heat shield forward, trimmed for lift up on the coming wind.
@@ -88,6 +89,17 @@ pub fn start_state() -> State {
 /// `P61-P67.agc`). Comanche gives only its scaling; 297,431 ft is the CMC data's nominal, kept
 /// as an assumption (unverified for Apollo 11).
 pub const EMS_ALTITUDE: f64 = 297_431.0 * FT;
+
+/// Comanche055's Earth rate, WEARTH: 7.29211494e-5 rad/s [SRC-02 `PLANETARY_INERTIAL_ORIENTATION.agc`].
+pub const WEARTH: f64 = 7.292_114_94e-5;
+
+/// AZO for Comanche055 (revolutions): its Earth angle is AZO + WEARTH·(GET + TEPHEM)
+/// [SRC-02 `PLANETARY_INERTIAL_ORIENTATION.agc` NEWANGLE], fitted to the simulation's sidereal
+/// time at the entry interface; `tephem` in seconds.
+pub fn azo(tephem: f64) -> f64 {
+    let t = ENTRY_INTERFACE.as_secs_f64();
+    ((earth::gmst(t) - WEARTH * (t + tephem)) / std::f64::consts::TAU).rem_euclid(1.0)
+}
 
 /// The Entry PAD's gimbal angles at 0.05 g, outer (roll), inner (pitch) and middle (yaw),
 /// degrees [SRC-43 GET 191:43:57: "roll 000, 152, 001"].
@@ -298,6 +310,18 @@ mod tests {
         e.update(LANDING, &s, 1.0, 0.1);
         assert_eq!(e.splash.map(|p| p.at), Some(LANDING));
     }
+    #[test]
+    fn azo_matches_the_sidereal_time_through_the_entry() {
+        let t = ENTRY_INTERFACE.as_secs_f64();
+        let tephem = 1.0e7;
+        for dt in [-3600.0, 0.0, 3600.0] {
+            let comanche = (azo(tephem) * std::f64::consts::TAU + WEARTH * (t + dt + tephem))
+                .rem_euclid(std::f64::consts::TAU);
+            let d = (comanche - earth::gmst(t + dt)).abs();
+            assert!(d.min(std::f64::consts::TAU - d) < 1e-6, "{d}");
+        }
+    }
+
     #[test]
     fn the_entry_platform_reads_the_pad_s_gimbal_angles() {
         for (o, i, m) in [

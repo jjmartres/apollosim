@@ -1128,6 +1128,7 @@ pub fn comanche_entry_setup(world: &World) -> apollosim_agc::emulator::comanche:
             alpha: crate::entry::aero::TRIM_ALPHA - 180.0,
             ems_altitude: reentry::EMS_ALTITUDE,
             target: reentry::TARGET,
+            azo: reentry::azo(super::padload::ephemeris().tephem),
         }),
         ..comanche_setup(world)
     }

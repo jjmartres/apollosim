@@ -52,6 +52,17 @@ const LODPAD: u16 = 6 << 8 | 0o10;
 const ALFAPAD: u16 = 6 << 8 | 0o11;
 /// LAT(SPL), E7,1400, then LNG(SPL), E7,1402: the splash target / 360°, double precision.
 const LAT_SPL: u16 = 7 << 8 | 0o0;
+/// AZO, E3,1711: the Earth's angle at GET 0, revolutions B0 (the entry's lat/long).
+const AZO: u16 = 3 << 8 | 0o311;
+/// UNITW, E3,1713: the Earth's polar axis, full unit vector B0.
+const UNITW: u16 = 3 << 8 | 0o313;
+/// RN, VN, PIPTIME, GDT/2, unswitched 1170: average-G's state (m B29, m/cs B7, cs B28,
+/// m/cs B7).
+const RN: u16 = 2 << 8 | 0o170;
+/// RN1, VN1, PIPTIME1, unswitched 1231: average-G's next state.
+const RN1: u16 = 2 << 8 | 0o231;
+/// The Earth's gravitational parameter, m³/s².
+const MU_EARTH: f64 = 3.986_004_418e14;
 /// TIME2, then TIME1.
 const TIME2: u16 = 0o24;
 /// RRECTCSM, E3,1554: the CSM's permanent state vector, then the conic and Encke variables.
@@ -126,6 +137,9 @@ pub struct EntryPad {
     pub ems_altitude: f64,
     /// LAT(SPL) and LNG(SPL): the splash target, degrees, east positive.
     pub target: (f64, f64),
+    /// AZO: the Earth's angle from the reference X axis at GET 0, revolutions, such that
+    /// AZO + WEARTH·GET is Greenwich's.
+    pub azo: f64,
 }
 
 /// Comanche055 on the emulator, loaded for the cruise.
@@ -283,6 +297,9 @@ impl Comanche {
             self.write_dp(EMSALT, pad.ems_altitude / 2f64.powi(29));
             self.write_dp(LAT_SPL, pad.target.0 / 360.0);
             self.write_dp(LAT_SPL + 2, pad.target.1 / 360.0);
+            self.write_dp(AZO, pad.azo.rem_euclid(1.0));
+            // The polar axis: the reference frame's Z, held just below one.
+            self.write_vector(UNITW, [0.0, 0.0, 1.0 - 2f64.powi(-28)]);
         }
     }
 
@@ -290,7 +307,22 @@ impl Comanche {
     /// (reference frame) written, rectified at `get`.
     pub fn uplink(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3]) {
         self.write_states(get, position, velocity);
+        self.write_average_g(get, position, velocity);
         self.write_clock(get);
+    }
+
+    /// Average-G's state, now and next (RN, VN, PIPTIME and RN1, VN1, PIPTIME1), and its
+    /// gravity term GDT/2 for a 2 s cycle: the entry's jumps land while it runs (APS-105).
+    fn write_average_g(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3]) {
+        let r = position.iter().map(|c| c * c).sum::<f64>().sqrt();
+        for base in [RN, RN1] {
+            self.write_vector(base, position.map(|c| c / 2f64.powi(29)));
+            self.write_vector(base + 6, velocity.map(|c| c / 100.0 / 2f64.powi(7)));
+            self.write_dp(base + 12, get * 100.0 / 2f64.powi(28));
+        }
+        // g·Δt/2 with Δt = 2 s, m/cs.
+        let gdt = position.map(|c| -MU_EARTH * c / (r * r * r) / 100.0 / 2f64.powi(7));
+        self.write_vector(RN + 14, gdt);
     }
 
     /// The CSM's and the LM's state vectors, Earth-centred: positions B29 m, velocities B7
@@ -476,6 +508,7 @@ mod tests {
             alpha: -19.94,
             ems_altitude: 88_400.0,
             target: (13.32, -169.15),
+            azo: 1.25,
         };
         let comanche = Comanche::apollo11(&Setup {
             entry: Some(pad),
@@ -496,6 +529,14 @@ mod tests {
         assert!((comanche.read_dp(EMSALT) * 2f64.powi(29) - 88_400.0).abs() < 1.0);
         assert!((comanche.read_dp(LAT_SPL) * 360.0 - 13.32).abs() < 1e-6);
         assert!((comanche.read_dp(LAT_SPL + 2) * 360.0 + 169.15).abs() < 1e-6);
+        assert!((comanche.read_dp(AZO) - 0.25).abs() < 1e-8);
+        assert!(comanche.read_dp(UNITW + 4) > 0.999_999);
+        let mut comanche = comanche;
+        comanche.uplink(700_000.0, [6.5e6, 0.0, 0.0], [0.0, 11_000.0, 0.0]);
+        assert!((comanche.read_dp(RN) * 2f64.powi(29) - 6.5e6).abs() < 1.0);
+        assert!((comanche.read_dp(RN1 + 8) * 2f64.powi(7) * 100.0 - 11_000.0).abs() < 0.01);
+        let g = -comanche.read_dp(RN + 14) * 2f64.powi(7) * 100.0;
+        assert!((g - 9.43).abs() < 0.01, "{g}");
         // The CSM alone: R1 11102.
         assert_eq!(comanche.read(DAPDATR1), 0o11102);
     }
