@@ -74,9 +74,11 @@
 
 ## R6 · Optics rates and fields (placeholders unless noted)
 
-- Servo: up to 20°/s on the shaft and 10°/s on the trunnion (placeholder); hand controller
-  slow 0.1°/s and fast 2°/s per key press held half a second (placeholder; the real controller
-  was proportional).
+- Servo: up to 20°/s on the shaft and 10°/s on the trunnion (placeholder), nulling the optics
+  error counters the computer's drive fills (Comanche's OPTDRIVE: a quarter of the error every
+  480 ms, at most 165 counts); hand controller slow 0.05°/s and fast 2°/s per key press held
+  half a second (placeholder, slowed from 0.1°/s while implementing so a star can be centred to
+  0.005°; the real controller was proportional).
 - Fields: sextant 1.8° at 28×, telescope 60° at 1× (CSM optics as commonly described; no SRC
   found yet, named placeholders in the source gaps table).
 - Sun glare: stars within 15° of the Sun hidden (placeholder; Comanche's own constraint in
@@ -87,8 +89,11 @@
 - Event at 24:02:00: a jump target before MCC-2's PAD read-up (25:49:20); CAPCOM McCandless'
   call; the spacecraft placed at roll 330.5, pitch 086.3, yaw 000.0 [SRC-41 GET 022:55:09],
   taken as the IMU gimbal angles (outer, inner, middle) on the drifted platform, rates zero.
-  Vega and Nunki are codes 36 and 37 octal (catalogue stars 30 and 31; the AFJ quotes the DSKY codes) and must be in the sextant's reach from there; if they are
-  not with these angles, the closest reachable pair is used in the test and noted.
+  Vega and Nunki are codes 36 and 37 octal (catalogue stars 30 and 31; the AFJ quotes the DSKY
+  codes) and must be in the sextant's reach from there. Implemented: Apollo 11's angles were on
+  its PTC REFSMMAT, not the simulation's, so the attitude is computed instead: the shaft axis on
+  the middle of the two stars (both then within 33°, inside the auto optics' 50° trunnion limit),
+  rolled about it in 5° steps to keep the middle gimbal smallest.
 - Calls: 24:02 Houston "ready for your P52"(adaptation), 24:16:58 "After you've completed P52,
   we'd like to uplink you a new state vector." [SRC-41].
 
@@ -96,5 +101,6 @@
 
 - `e` cycles the view: map → telescope → sextant → map.
 - `y` cycles the optics mode switch: ZERO → CMC → MANUAL.
-- Optics hand controller (MANUAL): `H`/`L` shaft −/+, `G`/`T` trunnion −/+, `F` slow/fast.
-- `M` MARK, `R` MARK REJECT. All currently free.
+- Optics hand controller (MANUAL): `B`/`N` shaft −/+ (`L` is the THC's, so `H`/`L` were not
+  free), `G`/`T` trunnion −/+, `F` slow/fast.
+- `M` MARK, `R` MARK REJECT.

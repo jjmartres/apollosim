@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `e` | View: trajectory map → telescope → sextant → map | no (display only) |
 | `y` | Optics mode switch: ZERO → CMC → MANUAL | yes |
-| `H` / `L` | Shaft − / + (MANUAL), half a second a press | yes |
+| `B` / `N` | Shaft − / + (MANUAL), half a second a press | yes |
 | `G` / `T` | Trunnion − / + (MANUAL) | yes |
 | `F` | Hand controller rate slow ↔ fast | yes |
 | `M` | MARK | yes |

@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CM navigation, the sextant and P52 (APS-112): in the translunar cruise Columbia's optics can
+  be used. `e` turns the cruise window to the scanning telescope (60°) or the sextant (1.8°): the
+  37 navigation stars of the flight software's catalogue labelled with their DSKY codes (octal:
+  Vega is 36), 287 bright stars of the Yale Bright Star Catalogue to magnitude 3.5 (SRC-42), the
+  Earth, the Moon and the Sun, the Sun's glare hiding the stars within 15°, the reticle and the
+  shaft and trunnion angles. `y` sets the optics mode switch (ZERO, CMC, MANUAL), `B`/`N` and
+  `G`/`T` drive the shaft and the trunnion by hand (`F` slow or fast), `M` marks and `R`
+  rejects. The IMU platform now drifts from the start, fitted so that at 24:16 it is off by
+  Apollo 11's noun 93 (−0.493, −0.191, −0.024°). A P52 event at 24:02:00 places the spacecraft
+  at an attitude where Vega and Nunki are in the auto optics' reach, with CAPCOM's calls; P52
+  option 3 then aligns the platform from two marked stars: V04N06, V50N25 00015, V01N70, the
+  auto optics on V06N92, V51 to mark, V50N25 00016, V01N71, the star angle difference on V06N05,
+  the torquing angles on V06N93 and the gyros torqued, V50N25 00014. Both computers fly it: the
+  simplified CMC gains P52 and Comanche055 runs its own on new wiring (the optics CDUs CDUT and
+  CDUS, the optics drive on CDUTCMD/CDUSCMD under channel 12 bit 2, the mode switch on channel
+  33, MARK and MARK REJECT on channel 16 with KEYRUPT2, gyro torquing from GYROCMD at 3,200
+  pulses a second), its set-up zeroing the optics. With the scripted crew both find a star angle
+  difference of 0.00 to 0.01° and torquing angles within 0.03° of Apollo 11's, the platform then
+  within 0.011° of the REFSMMAT, and MCC-2 within 0.21° of its PAD. The debrief lists the P52
+  beside Apollo 11's noun 93; a P52 within 0.05° adds 5 to the score. The help shows the optics
+  keys in the cruise and the LM crew's elsewhere, in up to three columns.
+
 - Translunar injection and the midcourse corrections (APS-104): phase 02 of Apollo 11 can be
   flown, the first command module phase. It starts at GET 2:34:00 in the parking orbit, Columbia
   and Eagle on the S-IVB, the Earth, the Moon and the Sun in an Earth-centred frame (Meeus

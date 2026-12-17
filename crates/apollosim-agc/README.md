@@ -38,7 +38,13 @@ AGC emulator (`emulator`, APS-80, in progress):
   `comanche::Comanche::apollo11(&Setup)` boots it, keys the DAP data (V48: CSM and LM docked,
   the weights; V46) and writes the state vectors, REFSMMAT, the lunar and solar ephemerides
   (VECOEM, RESO, VESO) and the clock; `uplink` writes a new state after a jump, `csm_state`
-  reads it back.
+  reads it back. APS-112 adds the optics and the gyros to the wiring: the optics CDUs CDUT
+  (trunnion, 90° over 2^15) and CDUS (shaft), not counting while channel 12 bit 1 zeroes them;
+  the optics drive from CDUTCMD and CDUSCMD under channel 12 bit 2, released by channel 14 bits
+  12 and 11; the optics mode switch on channel 33 bits 4 and 5; MARK and MARK REJECT on channel
+  16 bits 6 and 7 with KEYRUPT2; gyro torquing from GYROCMD on channel 14 bits 6 to 10, 3,200
+  pulses a second of 2^-21 revolution. The set-up zeroes the optics (ZERO 16 s, then CMC), and
+  `place` turns the IMU CDUs and THETAD to an attitude set outside the simulation.
 - `luminary::Luminary` (APS-87): Luminary099 from `apollosim-rope`, started, its DAP data loaded
   (V48), then LM-5's prelaunch erasable load (SRC-26, IMU compensation left out), the LM and CSM
   state vectors, the landing REFSMMAT, mass, TLAND and clock written from a `Descent`. The
@@ -98,6 +104,15 @@ I/O types (`io`):
 - `Commands`: descent engine on/off, thrust, gimbal trim, RCS jets, landing radar position 2,
   FDAI error needle drive, altitude meter drive, X-pointer drive.
 - Each field cites its Luminary099 channel and bit.
+- The command module's (APS-104, APS-112): `Sensors.optics` (shaft and trunnion, the optics
+  mode switch, MARK and MARK REJECT), `Commands.optics` (the optics drive) and
+  `Commands.gyro` (the gyro torquing).
+
+Simplified command module computer (`simplified::cmc`, APS-104): P00, P30, P40 and P47 for the
+translunar cruise, and P52 option 3 (`simplified::p52`, APS-112) on the same DSKY flow as
+Comanche055's: the star codes keyed (octal), the auto optics driving the sextant every 480 ms
+as OPTDRIVE does, the marks, the star angle difference (N05), the torquing angles (N93) found
+from the two stars (TRIAD) and the gyros torqued at 3,200 pulses a second.
 
 Stand-in computer (`mock`):
 - `MockAgc` shows the display and returns the commands a test sets, and records every key and
