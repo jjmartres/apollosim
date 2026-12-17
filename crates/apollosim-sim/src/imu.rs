@@ -63,14 +63,38 @@ pub fn gimbal_angles(attitude: Quat) -> Cdu {
     }
 }
 
-/// The IMU: the pulse fractions it carries between steps.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// One PIPA pulse of the command module's IMU, 5.85 cm/s, in m/s [SRC-02 `SERVICER207.agc`
+/// KPIP1: "1 PULSE = 5.85 CM/SEC"] (APS-104).
+pub const CM_PULSE: f64 = 0.0585;
+
+/// The IMU: its pulse size and the pulse fractions it carries between steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Imu {
+    /// One pulse, m/s.
+    pulse: f64,
     /// Per stable-member axis, the part of a pulse not yet sent, in [−0.5, 0.5).
     fraction: [f64; 3],
 }
 
+impl Default for Imu {
+    /// The LM's IMU: pulses of [`PULSE`].
+    fn default() -> Self {
+        Imu {
+            pulse: PULSE,
+            fraction: [0.0; 3],
+        }
+    }
+}
+
 impl Imu {
+    /// The command module's IMU: pulses of [`CM_PULSE`].
+    pub fn cm() -> Self {
+        Imu {
+            pulse: CM_PULSE,
+            ..Imu::default()
+        }
+    }
+
     /// The reading over a step of `dt` from `before` to `after`, with the gravity the force model
     /// applied at both ends: the gimbal angles at the end, and the whole pulses of the
     /// non-gravitational velocity change (gravity integrated by the trapezoidal rule).
@@ -85,7 +109,7 @@ impl Imu {
         let sensed = (after.velocity - before.velocity) - (gravity.0 + gravity.1) * (0.5 * h);
         let mut pipa = [0; 3];
         for (axis, dv) in [sensed.x, sensed.y, sensed.z].into_iter().enumerate() {
-            let total = self.fraction[axis] + dv / PULSE;
+            let total = self.fraction[axis] + dv / self.pulse;
             let pulses = (total + 0.5).floor();
             self.fraction[axis] = total - pulses;
             pipa[axis] = pulses as i32;

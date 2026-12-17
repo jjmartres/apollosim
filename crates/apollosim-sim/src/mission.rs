@@ -106,14 +106,22 @@ pub const PHASES: [Phase; 9] = [
         "Ride the Saturn V to a parking orbit while the command module computer monitors the \
          boost, then check out the spacecraft.",
     ),
-    soon(
-        "02",
-        "Translunar injection",
-        "CM · P15",
-        "Translunar injection — leaving Earth orbit",
-        "The S-IVB stage relights over the Pacific and sends Columbia and Eagle on their way \
-         to the Moon.",
-    ),
+    Phase {
+        number: "02",
+        name: "Translunar injection",
+        programs: "CM · P30 P40 P47",
+        heading: "Translunar injection — leaving Earth orbit",
+        briefing: "The S-IVB relights at 2:44:16 and flies TLI by itself: watch it with V16N62E \
+                   and the EMS. Then j jumps to each burn: load the PAD in P30 (V37E30E), fly \
+                   it in P40 (V37E40E, PRO at V50N18, PRO at V99) and reach the Moon with a \
+                   pericynthion of 50 to 75 n.mi.",
+        flight: Some(Flight {
+            difficulty: 3,
+            // 2:34:00 to lunar orbit insertion at 75:49:50.4 [SRC-08 table 7-II].
+            minutes: 4_396,
+            alarms: &[],
+        }),
+    },
     soon(
         "03",
         "Lunar orbit insertion",
@@ -193,8 +201,21 @@ pub const PHASES: [Phase; 9] = [
     ),
 ];
 
-/// The index of the phase chosen first: the first that can be flown.
+/// The index of the phase chosen first: the powered descent, flown on every mission.
 pub const FIRST: usize = 4;
+
+/// The index of the translunar injection (APS-104), flown on Apollo 11 only.
+pub const TRANSLUNAR: usize = 1;
+
+/// The translunar injection as a phase still to come, for the missions that do not fly it yet.
+const TRANSLUNAR_SOON: Phase = soon(
+    "02",
+    "Translunar injection",
+    "CM · P30 P40",
+    "Translunar injection — leaving Earth orbit",
+    "The S-IVB stage relights over the Pacific and sends the spacecraft on its way to the \
+     Moon.",
+);
 
 /// The index of the ascent to orbit (APS-102), flown on Apollo 11 only.
 pub const ASCENT: usize = 6;
@@ -237,6 +258,7 @@ pub const PHASES_12: [Phase; 9] = {
             alarms: &[],
         }),
     };
+    phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases
@@ -259,6 +281,7 @@ pub const PHASES_14: [Phase; 9] = {
             alarms: &[],
         }),
     };
+    phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases
@@ -786,7 +809,7 @@ mod tests {
         for m in Mission::ALL {
             assert_eq!(Mission::from_word(m.word()), Some(m));
             assert_eq!(m.next().next().next(), m);
-            assert_eq!(m.phases().iter().position(Phase::flyable), Some(FIRST));
+            assert!(m.phases()[FIRST].flyable());
             let d = m.descent();
             assert_eq!(d.start() + Duration::from_secs(600), d.pdi);
             if let Some(u) = d.update {
@@ -822,9 +845,15 @@ mod tests {
         };
         assert_eq!(
             names(&PHASES),
-            ["Powered descent", "Ascent to orbit", "Rendezvous & docking"]
+            [
+                "Translunar injection",
+                "Powered descent",
+                "Ascent to orbit",
+                "Rendezvous & docking"
+            ]
         );
-        assert_eq!(PHASES.iter().position(Phase::flyable), Some(FIRST));
+        assert_eq!(PHASES.iter().position(Phase::flyable), Some(TRANSLUNAR));
+        assert_eq!(PHASES[TRANSLUNAR].number, "02");
         assert_eq!(PHASES[ASCENT].number, "07");
         assert_eq!(PHASES[RENDEZVOUS].number, "08");
         for phases in [&PHASES_12, &PHASES_14] {

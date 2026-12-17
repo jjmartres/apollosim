@@ -1,0 +1,348 @@
+use super::*;
+
+/// Keys a sequence: V, N, E, P (PRO), R (RSET), K (KEY REL), + and − and digits.
+pub(crate) fn keys(cmc: &mut Cmc, sequence: &str) {
+    for c in sequence.chars() {
+        let input = match c {
+            'V' => Input::Keycode(0o21),
+            'N' => Input::Keycode(0o37),
+            'E' => Input::Keycode(0o34),
+            'R' => Input::Keycode(0o22),
+            'K' => Input::Keycode(0o31),
+            '+' => Input::Keycode(0o32),
+            '-' => Input::Keycode(0o33),
+            'P' => Input::Pro,
+            '0' => Input::Keycode(0o20),
+            d => Input::Keycode(d.to_digit(10).unwrap() as u8),
+        };
+        cmc.key(input);
+    }
+}
+
+fn r(cmc: &Cmc, k: usize) -> String {
+    cmc.display().r[k].text()
+}
+
+fn vn(cmc: &Cmc) -> (String, String, bool) {
+    let d = cmc.display();
+    (d.verb.text(), d.noun.text(), d.flashing)
+}
+
+/// An Earth orbit: 6,700 km, circular, in the X-Y plane.
+fn orbit(cmc: &mut Cmc) {
+    let r = 6_700_000.0;
+    let v = (MU_EARTH / r).sqrt();
+    cmc.uplink(Duration::from_secs(1000), [r, 0.0, 0.0], [0.0, v, 0.0]);
+}
+
+fn still(cmc: &mut Cmc, steps: usize) -> Vec<Commands> {
+    let sensors = Sensors::default();
+    (0..steps)
+        .map(|_| cmc.step(Duration::from_millis(20), &sensors))
+        .collect()
+}
+
+#[test]
+fn it_idles_in_p00_and_monitors_n62() {
+    let mut cmc = Cmc::new(43_000.0);
+    assert_eq!(cmc.display().prog.text(), "00");
+    orbit(&mut cmc);
+    keys(&mut cmc, "V16N62E");
+    still(&mut cmc, 1);
+    let v = (MU_EARTH / 6_700_000.0).sqrt() / FT;
+    assert_eq!(vn(&cmc), ("16".into(), "62".into(), false));
+    assert_eq!(r(&cmc, 0), format!("+{:05}", v.round() as i32));
+    assert_eq!(r(&cmc, 1), "+00000");
+    let h = ((6_700_000.0 - EARTH_RADIUS) / NM * 10.0).round() as i32;
+    assert_eq!(r(&cmc, 2), format!("+{h:05}"));
+}
+
+#[test]
+fn p30_takes_the_tig_and_the_dv_and_shows_the_apsides() {
+    let mut cmc = Cmc::new(43_000.0);
+    orbit(&mut cmc);
+    keys(&mut cmc, "V37E30E");
+    assert_eq!(cmc.program, 30);
+    assert_eq!(vn(&cmc), ("06".into(), "33".into(), true));
+    keys(&mut cmc, "V25E+00000E+00020E+03000E");
+    assert_eq!(vn(&cmc), ("06".into(), "33".into(), true));
+    assert_eq!(r(&cmc, 1), "+00020");
+    assert_eq!(r(&cmc, 2), "+03000");
+    keys(&mut cmc, "P");
+    assert_eq!(vn(&cmc), ("06".into(), "81".into(), true));
+    keys(&mut cmc, "V25E+01000E+00000E-00050E");
+    assert_eq!(r(&cmc, 0), "+01000");
+    assert_eq!(r(&cmc, 2), "-00050");
+    keys(&mut cmc, "P");
+    assert_eq!(vn(&cmc), ("06".into(), "42".into(), true));
+    // 100 ft/s prograde raises the apogee, keeps the perigee near the orbit.
+    let apo: i32 = r(&cmc, 0)[1..].parse().unwrap();
+    let peri: i32 = r(&cmc, 1)[1..].parse().unwrap();
+    assert!(apo > peri && peri > 1_700 && peri < 1_800, "{apo} {peri}");
+    assert_eq!(r(&cmc, 2), "+01001");
+    keys(&mut cmc, "P");
+    assert_eq!(cmc.program, 0);
+    let t = cmc.target.unwrap();
+    assert_eq!(t.tig, Duration::from_secs(20 * 60 + 30));
+    assert!((t.dv[0] - 100.0 * FT).abs() < 1e-9 && (t.dv[2] + 5.0 * FT).abs() < 1e-9);
+}
+
+#[test]
+fn bad_keys_light_opr_err_and_rset_clears_it() {
+    let mut cmc = Cmc::new(43_000.0);
+    keys(&mut cmc, "V99E");
+    assert!(cmc.display().light(Light::OprErr));
+    keys(&mut cmc, "R");
+    assert!(!cmc.display().light(Light::OprErr));
+    keys(&mut cmc, "V37E40E");
+    assert!(cmc.display().light(Light::OprErr), "no target");
+    keys(&mut cmc, "RV06N77E");
+    assert!(!cmc.display().light(Light::OprErr));
+    keys(&mut cmc, "V25N33E00");
+    assert_eq!(vn(&cmc).0, "25");
+    keys(&mut cmc, "E");
+    assert!(cmc.display().light(Light::OprErr), "no sign");
+    keys(&mut cmc, "V34E");
+    assert_eq!(cmc.program, 0);
+}
+
+#[test]
+fn key_rel_hands_the_dsky_back_to_the_request() {
+    let mut cmc = Cmc::new(43_000.0);
+    orbit(&mut cmc);
+    keys(&mut cmc, "V37E30E");
+    keys(&mut cmc, "V16N62E");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("16".into(), "62".into(), false));
+    assert!(cmc.display().light(Light::KeyRel));
+    keys(&mut cmc, "P");
+    assert!(cmc.display().light(Light::OprErr));
+    keys(&mut cmc, "RK");
+    still(&mut cmc, 1);
+    assert_eq!(vn(&cmc), ("06".into(), "33".into(), true));
+}
+
+#[test]
+fn p47_counts_the_dv_in_body_axes() {
+    let mut cmc = Cmc::new(43_000.0);
+    keys(&mut cmc, "V37E47E");
+    let sensors = Sensors {
+        imu: crate::io::Imu {
+            pipa: [10, 0, -5],
+            ..Default::default()
+        },
+        ..Sensors::default()
+    };
+    for _ in 0..10 {
+        cmc.step(Duration::from_millis(20), &sensors);
+    }
+    assert_eq!(vn(&cmc), ("16".into(), "83".into(), false));
+    assert_eq!(
+        r(&cmc, 0),
+        format!("+{:05}", (100.0 * PULSE / FT * 10.0).round() as i32)
+    );
+    assert_eq!(
+        r(&cmc, 2),
+        format!("-{:05}", (50.0 * PULSE / FT * 10.0).round() as i32)
+    );
+}
+
+/// A rigid docked spacecraft on its own: the jets and the SPS of the simulation's table, the
+/// IMU aligned to the inertial axes, for the computer's closed loop.
+struct Craft {
+    q: [f64; 4],
+    w: Vector,
+    gimbal: [f64; 2],
+    on: bool,
+    pipa_fraction: Vector,
+}
+
+impl Craft {
+    fn new() -> Self {
+        Craft {
+            q: [1.0, 0.0, 0.0, 0.0],
+            w: [0.0; 3],
+            gimbal: [0.0; 2],
+            on: false,
+            pipa_fraction: [0.0; 3],
+        }
+    }
+
+    fn matrix(&self) -> Matrix {
+        let [w, x, y, z] = self.q;
+        [
+            [
+                1.0 - 2.0 * (y * y + z * z),
+                2.0 * (x * y - w * z),
+                2.0 * (x * z + w * y),
+            ],
+            [
+                2.0 * (x * y + w * z),
+                1.0 - 2.0 * (x * x + z * z),
+                2.0 * (y * z - w * x),
+            ],
+            [
+                2.0 * (x * z - w * y),
+                2.0 * (y * z + w * x),
+                1.0 - 2.0 * (x * x + y * y),
+            ],
+        ]
+    }
+
+    fn sensors(&self, dv: Vector) -> Sensors {
+        let m = self.matrix();
+        let (outer, inner, middle) = gimbal_angles(&m);
+        Sensors {
+            imu: crate::io::Imu {
+                cdu: crate::io::Cdu {
+                    outer,
+                    inner,
+                    middle,
+                },
+                pipa: [
+                    (dv[0] / PULSE).round() as i32,
+                    (dv[1] / PULSE).round() as i32,
+                    (dv[2] / PULSE).round() as i32,
+                ],
+            },
+            ..Sensors::default()
+        }
+    }
+
+    /// One step with `c`; returns the sensed ΔV, inertial.
+    fn step(&mut self, c: &Commands, dt: f64) -> Vector {
+        match c.engine {
+            Engine::On => self.on = true,
+            Engine::Off => self.on = false,
+            Engine::NoCommand => {}
+        }
+        self.gimbal = c.tvc;
+        let i = DOCKED_INERTIA;
+        let mut torque = [0.0; 3];
+        let mut force = [0.0; 3];
+        if self.on {
+            // The thrust along the biased nozzle; the gimbal alone turns the craft.
+            let line = |p: f64, y: f64| [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()];
+            let (p, y) = (self.gimbal[0], self.gimbal[1]);
+            let f = scale(line(p + SPS_BIAS[0], y + SPS_BIAS[1]), SPS_THRUST);
+            torque = add(
+                torque,
+                cross([-GIMBAL_ARM, 0.0, 0.0], scale(line(p, y), SPS_THRUST)),
+            );
+            force = add(force, f);
+        }
+        let thrust = 100.0 * 4.448_221_615_260_5;
+        for n in 1..=16u8 {
+            if c.jets.fires(n) {
+                let quad = usize::from((n - 1) / 4);
+                let radial = [
+                    [0.0, 0.0, 1.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, -1.0],
+                    [0.0, -1.0, 0.0],
+                ][quad];
+                let at = add([-2.0, 0.0, 0.0], scale(radial, 2.0));
+                let roll = cross([1.0, 0.0, 0.0], radial);
+                let d = match (n - 1) % 4 {
+                    0 => [1.0, 0.0, 0.0],
+                    1 => [-1.0, 0.0, 0.0],
+                    2 => roll,
+                    _ => scale(roll, -1.0),
+                };
+                torque = add(torque, cross(at, scale(d, thrust)));
+            }
+        }
+        for k in 0..3 {
+            self.w[k] += torque[k] / i[k] * dt;
+        }
+        let [w0, x, y, z] = self.q;
+        let [p, q, r] = self.w;
+        let dq = [
+            0.5 * (-x * p - y * q - z * r),
+            0.5 * (w0 * p + y * r - z * q),
+            0.5 * (w0 * q + z * p - x * r),
+            0.5 * (w0 * r + x * q - y * p),
+        ];
+        for k in 0..4 {
+            self.q[k] += dq[k] * dt;
+        }
+        let n = self.q.iter().map(|v| v * v).sum::<f64>().sqrt();
+        self.q = self.q.map(|v| v / n);
+        let dv = apply(&self.matrix(), scale(force, dt / DOCKED_MASS));
+        let total = add(dv, self.pipa_fraction);
+        let counted = total.map(|v| (v / PULSE).round() * PULSE);
+        self.pipa_fraction = sub(total, counted);
+        counted
+    }
+}
+
+#[test]
+fn p40_turns_to_the_burn_attitude_burns_and_cuts_off_on_vg() {
+    let mut cmc = Cmc::new(DOCKED_MASS);
+    // Radial position along X, velocity along Y: forward is +Y, down is −X.
+    orbit(&mut cmc);
+    cmc.target = Some(Target {
+        tig: Duration::from_secs(1000 + 600),
+        dv: [20.0 * FT, 0.0, 0.0],
+    });
+    let mut craft = Craft::new();
+    keys(&mut cmc, "V37E40E");
+    assert_eq!(vn(&cmc), ("50".into(), "18".into(), true));
+    keys(&mut cmc, "P");
+    let mut dv = [0.0; 3];
+    let mut enabled = false;
+    let mut ignition = None;
+    let mut fired = 0.0;
+    for k in 0..40_000 {
+        let c = cmc.step(Duration::from_millis(20), &craft.sensors(dv));
+        dv = craft.step(&c, 0.02);
+        if craft.on {
+            fired += 0.02;
+            ignition.get_or_insert(k);
+        }
+        let d = cmc.display();
+        if d.flashing && d.verb.text() == "99" && !enabled {
+            enabled = true;
+            keys(&mut cmc, "P");
+        }
+        if cmc.burn.is_some_and(|b| b.phase == Phase::Done) {
+            break;
+        }
+    }
+    let burn = cmc.burn.expect("burn");
+    assert_eq!(burn.phase, Phase::Done);
+    assert!(enabled);
+    // Turned onto the ΔV (the forward axis, +Y here) before TIG.
+    let x = column(&cmc.body(), 0);
+    let along = dot(unit(burn.target.dv), [1.0, 0.0, 0.0]);
+    assert!(along > 0.99);
+    // The direction in stable-member axes is roughly +Y (forward after 600 s on the orbit).
+    assert!(x[1].abs() > 0.5 || x[0].abs() > 0.5, "{x:?}");
+    let accumulated = burn.accumulated / FT;
+    assert!((accumulated - 20.0).abs() < 0.5, "{accumulated}");
+    // Apollo 11's residuals: "0.0 and 0.2" [SRC-41]; this short burn leaves as little.
+    assert!(norm(burn.vg) / FT < 0.5, "{}", norm(burn.vg) / FT);
+    assert!(fired > 2.5 && fired < 3.5, "{fired}");
+    assert_eq!(vn(&cmc), ("16".into(), "40".into(), true));
+    keys(&mut cmc, "P");
+    assert_eq!(vn(&cmc), ("16".into(), "85".into(), true));
+    keys(&mut cmc, "P");
+    assert_eq!(cmc.program, 0);
+    assert!(cmc.last_burn.is_some());
+    // The ignition came at TIG: 600 s after the start.
+    let at = ignition.unwrap() as f64 * 0.02;
+    assert!((at - 600.0).abs() < 0.1, "{at}");
+}
+
+#[test]
+fn the_helpers_format_and_point() {
+    assert_eq!(minutes_seconds(-75.0).text(), "-01 15");
+    assert_eq!(minutes_seconds(99_999.0).text(), "+59 59");
+    let m = pointing([0.0, 0.0, -1.0], [0.0, 0.0, -1.0]);
+    assert!((column(&m, 0)[2] + 1.0).abs() < 1e-12);
+    let (o, i, mid) = gimbal_angles(&[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    assert_eq!((o, i, mid), (0.0, 0.0, 0.0));
+    assert_eq!(pair_value(Pair::BLANK), None);
+    assert_eq!(jets_for([0; 3]), Jets::NONE);
+    assert_eq!(REFERENCE.programs.len(), 4);
+}

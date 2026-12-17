@@ -15,10 +15,11 @@ use apollosim_agc::{
     reference::Reference,
 };
 use apollosim_sim::{
+    cruise::Cruise,
     debrief::{Debrief, fuel_profile_of},
     dps::RATED_THRUST,
     math::Vec3,
-    mission::{ASCENT, FIRST, RENDEZVOUS},
+    mission::{ASCENT, FIRST, RENDEZVOUS, TRANSLUNAR},
     moon::sun,
     rcs,
     scenario::{Flight, FlightPhase, Options, Recording},
@@ -31,11 +32,12 @@ use apollosim_tui::{
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{Flavor, Theme},
     widgets::{
-        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, DebriefView, DebuggerPanel,
-        Dsky, Entry, Fdai, FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect,
-        Panel, Pill, Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor,
-        RateScale, ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on,
-        key_at, log_lines,
+        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, CruiseDebriefView, CruiseMap,
+        CruisePanel, CruiseReading, CruiseScene, DebriefView, DebuggerPanel, Dsky, Entry, Fdai,
+        FdaiReading, HelpOverlay, Hint, KeyHints, MissionSelect, ModeSelect, Panel, Pill, Pixels,
+        PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
+        ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on, key_at,
+        log_lines,
     },
 };
 
@@ -151,23 +153,28 @@ where
             // A flight steps its world and its own computer; the cockpit opened directly and the
             // sandbox step `agc`. Nothing flies on the mission select screen.
             // The debrief holds the flight still.
-            match (&mut app.flight, app.screen) {
-                (_, Screen::Missions) => continue,
-                (Some(_), _) if app.debrief => continue,
-                (Some(flight), _) => flight.step(),
-                (None, _) => app.sim.step(agc),
+            match (&mut app.flight, &mut app.cruise, app.screen) {
+                (_, _, Screen::Missions) => continue,
+                (Some(_), _, _) | (_, Some(_), _) if app.debrief => continue,
+                (Some(flight), _, _) => flight.step(),
+                (None, Some(cruise), _) => cruise.step(),
+                (None, None, _) => app.sim.step(agc),
             }
             app.steps += 1;
         }
         app.watch();
         last = t;
         app.elapsed = t;
-        match &app.flight {
-            Some(flight) => {
+        match (&app.flight, &app.cruise) {
+            (Some(flight), _) => {
                 app.dsky = *flight.display();
                 app.tables = flight.agc().reference();
             }
-            None => {
+            (None, Some(cruise)) => {
+                app.dsky = *cruise.display();
+                app.tables = cruise.agc().reference();
+            }
+            (None, None) => {
                 app.dsky = *agc.display();
                 app.tables = agc.reference();
             }
@@ -192,9 +199,10 @@ where
                     });
                 }
                 Flow::Themed => save(app.look.flavor),
-                Flow::Keypad(input) => match &mut app.flight {
-                    Some(flight) => flight.key(input),
-                    None => agc.key(input),
+                Flow::Keypad(input) => match (&mut app.flight, &mut app.cruise) {
+                    (Some(flight), _) => flight.key(input),
+                    (None, Some(cruise)) => cruise.key(input),
+                    (None, None) => agc.key(input),
                 },
                 Flow::Continue => {}
             }
@@ -230,6 +238,9 @@ struct App {
     options: Options,
     /// The flight launched from the mission select screen, if any (APS-72).
     flight: Option<Box<Flight>>,
+    /// The translunar cruise launched from the mission select screen, if any (APS-104): a
+    /// flight of its own kind, the command module's.
+    cruise: Option<Box<Cruise>>,
     /// The instrument switches.
     switches: Switches,
     /// Simulation steps taken.
@@ -322,7 +333,7 @@ impl App {
         if self.screen == Screen::Missions {
             return self.select_key(code);
         }
-        if self.debrief && self.flight.is_some() {
+        if self.debrief && self.in_flight() {
             return self.debrief_key(code);
         }
         if !self.help && self.search.is_some() {
@@ -336,8 +347,9 @@ impl App {
         match keys::action(code, self.view) {
             // Esc closes the help first, then leaves a flight; q always quits.
             Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
-            Some(Action::Quit) if self.flight.is_some() && code == KeyCode::Esc => {
+            Some(Action::Quit) if self.in_flight() && code == KeyCode::Esc => {
                 self.flight = None;
+                self.cruise = None;
                 self.screen = Screen::Missions;
             }
             Some(Action::Quit) => return Flow::Quit,
@@ -357,9 +369,10 @@ impl App {
             Some(Action::View) => {}
             Some(Action::Dsky(key)) => return self.press(key),
             Some(Action::Crew(control)) => self.control(control),
-            Some(Action::Debrief) if self.flight.is_some() => self.debrief = true,
+            Some(Action::Debrief) if self.in_flight() => self.debrief = true,
             Some(Action::Debrief) => {}
             Some(Action::Save) => self.save_flight(),
+            Some(Action::Jump) => self.jump(),
             Some(Action::DskyDigit) | None => {}
         }
         Flow::Continue
@@ -418,12 +431,39 @@ impl App {
         }
     }
 
-    /// Saves the flight in its one slot (APS-74), saying so in the header.
-    fn save_flight(&mut self) {
-        let Some(flight) = &self.flight else {
+    /// Whether a flight or a cruise is open.
+    fn in_flight(&self) -> bool {
+        self.flight.is_some() || self.cruise.is_some()
+    }
+
+    /// Jumps the cruise to its next event (APS-104), or says why it cannot.
+    fn jump(&mut self) {
+        let Some(cruise) = &mut self.cruise else {
             return;
         };
-        let recording = flight.recording();
+        if cruise.is_replay() {
+            self.notice = Some("a replay cannot jump".into());
+            return;
+        }
+        self.notice = Some(if cruise.jump() {
+            format!(
+                "jumped to GET {}; Houston uplinked the state vector",
+                cruise.get()
+            )
+        } else {
+            "no jump now: during a burn, before the S-IVB's cutoff or within 15 min of an \
+             event"
+                .into()
+        });
+    }
+
+    /// Saves the flight in its one slot (APS-74), saying so in the header.
+    fn save_flight(&mut self) {
+        let recording = match (&self.flight, &self.cruise) {
+            (Some(flight), _) => flight.recording(),
+            (None, Some(cruise)) => cruise.recording(),
+            (None, None) => return,
+        };
         let Some(path) = &self.flight_file else {
             self.notice = Some(
                 "could not save the flight: no configuration folder (HOME or APPDATA is not set)"
@@ -453,6 +493,18 @@ impl App {
             }
             Some(Ok(recording)) => recording,
         };
+        if recording.options.phase == FlightPhase::Translunar {
+            let cruise = Cruise::resume(recording);
+            self.options = cruise.options();
+            self.debrief = false;
+            self.debriefed = cruise.outcome().is_some();
+            self.notice = Some(format!("flight resumed at GET {}", cruise.get()));
+            self.cruise = Some(Box::new(cruise));
+            self.flight = None;
+            self.screen = Screen::Cockpit;
+            self.view = View::default();
+            return;
+        }
         let flight = Flight::resume(recording);
         self.switches = Switches {
             mode: if flight.sim.crew().mode_select_pgncs {
@@ -467,6 +519,7 @@ impl App {
         self.debriefed = flight.at_rest().is_some_and(|rest| rest >= DEBRIEF_AFTER);
         self.notice = Some(format!("flight resumed at GET {}", flight.get()));
         self.flight = Some(Box::new(flight));
+        self.cruise = None;
         self.screen = Screen::Cockpit;
         self.view = View::default();
     }
@@ -494,6 +547,13 @@ impl App {
             self.debrief = true;
             self.debriefed = true;
         }
+        if let Some(cruise) = &self.cruise
+            && !self.debriefed
+            && cruise.outcome().is_some()
+        {
+            self.debrief = true;
+            self.debriefed = true;
+        }
     }
 
     /// A key on the debrief: `r` replays the flight, Esc goes back to it; theme, help and quit
@@ -503,6 +563,11 @@ impl App {
             KeyCode::Char('r') if !self.help => {
                 if let Some(flight) = &self.flight {
                     self.flight = Some(Box::new(Flight::replaying(flight.recording())));
+                    self.debrief = false;
+                    self.debriefed = false;
+                }
+                if let Some(cruise) = &self.cruise {
+                    self.cruise = Some(Box::new(Cruise::replaying(cruise.recording())));
                     self.debrief = false;
                     self.debriefed = false;
                 }
@@ -535,7 +600,17 @@ impl App {
                 self.chosen = (self.chosen + 1).min(last);
             }
             KeyCode::Enter if !self.help => {
-                if phases[self.chosen].flyable() {
+                if phases[self.chosen].flyable() && self.chosen == TRANSLUNAR {
+                    self.cruise = Some(Box::new(Cruise::new(Options {
+                        phase: FlightPhase::Translunar,
+                        ..self.options
+                    })));
+                    self.flight = None;
+                    self.debrief = false;
+                    self.debriefed = false;
+                    self.screen = Screen::Cockpit;
+                    self.view = View::default();
+                } else if phases[self.chosen].flyable() {
                     let phase = match self.chosen {
                         ASCENT => FlightPhase::Ascent,
                         RENDEZVOUS => FlightPhase::Rendezvous,
@@ -547,6 +622,7 @@ impl App {
                     });
                     flight.crew_mut().mode_select_pgncs = self.switches.mode == ModeSelect::Pgncs;
                     self.flight = Some(Box::new(flight));
+                    self.cruise = None;
                     self.debrief = false;
                     self.debriefed = false;
                     self.screen = Screen::Cockpit;
@@ -737,8 +813,9 @@ fn draw(frame: &mut Frame, app: &App) {
     match app.screen {
         Screen::Missions => missions(buf, &t, area, app),
         Screen::Dsky => sandbox(buf, &t, area, app),
-        Screen::Cockpit => match &app.flight {
-            Some(flight) if app.debrief => debrief(buf, &t, area, app, flight),
+        Screen::Cockpit => match (&app.flight, &app.cruise) {
+            (Some(flight), _) if app.debrief => debrief(buf, &t, area, app, flight),
+            (None, Some(cruise)) if app.debrief => cruise_debrief(buf, &t, area, app, cruise),
             _ => cockpit(buf, &t, area, app),
         },
     }
@@ -943,6 +1020,7 @@ fn phase_name(flight: &Flight) -> &'static str {
         FlightPhase::Ascent => "ascent to orbit",
         FlightPhase::Rendezvous => "rendezvous",
         FlightPhase::Descent => "powered descent",
+        FlightPhase::Translunar => "translunar injection",
     }
 }
 
@@ -956,6 +1034,10 @@ fn cockpit(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
             KeyHints::new(t, &hints).render(c.footer, buf);
             if let Some(flight) = &app.flight {
                 instruments(buf, t, &c, app, flight);
+                return;
+            }
+            if let Some(cruise) = &app.cruise {
+                cruise_instruments(buf, t, &c, app, cruise);
                 return;
             }
             if let Some(window) = c.window {
@@ -1095,6 +1177,158 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
     Timeline::new(t, &entries).render(log, buf);
 }
 
+/// The cockpit in the translunar cruise (APS-104): the map of the trajectory in the window, the
+/// command module's DSKY, the FDAI, the PAD, the SPS and EMS panel and the mission log.
+fn cruise_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, cruise: &Cruise) {
+    use apollosim_sim::{csm, earth::NM, ephemeris};
+    let world = &cruise.world;
+    let get = world.get();
+    let mut pixels = app.pixels.borrow_mut();
+    if let Some(window) = c.window {
+        let panel = Panel::new(t, "TRAJECTORY · Earth–Moon plane")
+            .accent(t.blue)
+            .focused(app.view == View::Window);
+        let inner = panel.block().inner(window);
+        panel.render(window, buf);
+        // The plane of the Moon's orbit at the end, seen from its north: x towards the Moon.
+        let end = apollosim_sim::cruise::world::END.as_secs_f64();
+        let aim = ephemeris::moon(end);
+        let normal = aim.cross(ephemeris::moon_velocity(end));
+        let x = aim * (1.0 / aim.norm());
+        let n = normal * (1.0 / normal.norm());
+        let y = n.cross(x);
+        let flat = |p: Vec3| [p.dot(x), p.dot(y)];
+        let trail: Vec<[f64; 2]> = cruise.trace().iter().map(|s| flat(s.position)).collect();
+        let scene = CruiseScene {
+            trail: &trail,
+            craft: flat(world.state.position),
+            moon: flat(ephemeris::moon(get)),
+            moon_at_end: flat(aim),
+        };
+        CruiseMap::new(t, scene).render(inner, buf, &mut pixels);
+    }
+    if let Some(dsky) = c.dsky {
+        dsky_panel(buf, t, dsky, "DSKY · CMC", app.view == View::Dsky, app);
+    }
+    let fdai = instrument(buf, t, c.fdai, "FDAI", t.lavender);
+    let r = world.state.rates;
+    Fdai::new(
+        t,
+        FdaiReading {
+            cdu: world.sensors.imu.cdu,
+            rates: [r.x, r.y, r.z],
+            needles: world.commands.needles,
+            scale: RateScale::Fine,
+        },
+    )
+    .render(fdai, buf, &mut pixels);
+    let pad = instrument(buf, t, c.tapes, "MANEUVER PAD", t.sapphire);
+    let lines: Vec<Line> = match cruise.current_pad() {
+        Some(p) => {
+            let tig = apollosim_sim::time::SimClock::at(p.plan.tig);
+            let dv = p.dv_ft();
+            vec![
+                Line::from(format!("{} · SPS/G&N", p.plan.name)).fg(t.sapphire),
+                Line::from(format!("GETI {tig}")),
+                Line::from(format!(
+                    "N81 {:+07.1} {:+07.1} {:+07.1}",
+                    dv[0], dv[1], dv[2]
+                )),
+                Line::from(format!("ΔVT {:.1} ft/s · {:.1} s", p.dvt(), p.burn_time)),
+                Line::from(format!("HP {:.1} n.mi.", p.pericynthion.0 / NM)).fg(t.subtext0),
+            ]
+        }
+        None => vec![
+            Line::from("No PAD").fg(t.subtext0),
+            Line::from(match cruise.jump_target() {
+                Some(_) => "j jumps to the next event",
+                None => "no jump now",
+            })
+            .fg(t.subtext0),
+        ],
+    };
+    Paragraph::new(lines).render(pad, buf);
+    let propulsion = instrument(buf, t, c.propulsion, "SPS · EMS", t.peach);
+    let (earth, moon) = world.distances();
+    let docked = world.docked();
+    let reading = CruiseReading {
+        sps: if docked {
+            world.state.masses.descent / csm::SPS_LOADED * 100.0
+        } else {
+            100.0
+        },
+        rcs: if docked {
+            (world.state.masses.rcs[0] + world.state.masses.rcs[1]) / csm::RCS_LOADED * 100.0
+        } else {
+            100.0
+        },
+        engine: world.burning(),
+        sivb: !docked,
+        ems: cruise.ems(),
+        earth: earth / NM,
+        moon: moon / NM,
+        speed: world.state.velocity.norm() / 0.3048,
+    };
+    CruisePanel::new(t, reading).render(propulsion, buf);
+    let log = instrument(buf, t, c.log, "MISSION LOG", t.mauve);
+    let lines = log_lines(cruise.events.events());
+    let shown = usize::from(log.height).div_ceil(2);
+    let entries: Vec<Entry> = lines[lines.len().saturating_sub(shown)..]
+        .iter()
+        .map(|l| l.entry())
+        .collect();
+    Timeline::new(t, &entries).render(log, buf);
+}
+
+/// The debrief of the translunar cruise: header, the distances, the burns, the pericynthion.
+fn cruise_debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, cruise: &Cruise) {
+    if Mode::of(area.as_size()) == Mode::TooSmall {
+        TooSmall::new(t).render(area, buf);
+        return;
+    }
+    let [header, main, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let name = Pill::new(t, "APOLLOSIM")
+        .fg(t.crust)
+        .bg(t.mauve)
+        .outside(t.crust);
+    let x = header.x + 1;
+    let width = name.width();
+    name.render(Rect { x, ..header }.intersection(header), buf);
+    let stage = format!(
+        "{} · translunar injection · debrief · GET {}",
+        cruise.options().mission.name(),
+        cruise.get()
+    );
+    put(
+        buf,
+        header,
+        x + width + 1,
+        &stage,
+        Style::new().fg(t.subtext1),
+    );
+    CruiseDebriefView::new(
+        t,
+        cruise.trace(),
+        cruise.burns(),
+        cruise.pads(),
+        cruise.outcome(),
+        cruise.score(),
+    )
+    .replay(cruise.is_replay())
+    .render(main, buf);
+    let hints = if app.help {
+        keys::footer(true, app.view)
+    } else {
+        keys::DEBRIEF_FOOTER.to_vec()
+    };
+    KeyHints::new(t, &hints).render(footer, buf);
+}
+
 /// An instrument's panel; returns its inside.
 fn instrument(buf: &mut Buffer, t: &Theme, area: Rect, title: &str, accent: Color) -> Rect {
     let panel = Panel::new(t, title).accent(accent);
@@ -1138,7 +1372,20 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
             },
             if flight.is_replay() { " · REPLAY" } else { "" }
         ),
-        None => format!("pre-flight · v{}", env!("CARGO_PKG_VERSION")),
+        None => match &app.cruise {
+            Some(cruise) => format!(
+                "{} · translunar injection · P{:02}{}{}",
+                cruise.options().mission.name(),
+                cruise.program(),
+                if cruise.comanche().is_some() {
+                    " · Comanche055"
+                } else {
+                    ""
+                },
+                if cruise.is_replay() { " · REPLAY" } else { "" }
+            ),
+            None => format!("pre-flight · v{}", env!("CARGO_PKG_VERSION")),
+        },
     };
     if c.mode == Mode::Compact {
         stage = format!("{stage} › {}", app.view.name());
@@ -1155,9 +1402,10 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     }
 
     // Right side, from right to left.
-    let clock = match &app.flight {
-        Some(flight) => format!("GET {}", flight.get()),
-        None => format!("MET {}", app.sim.met()),
+    let clock = match (&app.flight, &app.cruise) {
+        (Some(flight), _) => format!("GET {}", flight.get()),
+        (None, Some(cruise)) => format!("GET {}", cruise.get()),
+        (None, None) => format!("MET {}", app.sim.met()),
     };
     let met = Pill::new(t, clock).fg(t.crust).bg(t.green).outside(t.crust);
     let warp = Pill::new(t, app.time.warp().to_string()).outside(t.crust);
@@ -1275,7 +1523,7 @@ mod tests {
     use apollosim_agc::io::Sensors;
     use apollosim_agc::mock::{MockAgc, Step};
     use apollosim_agc::simplified::Lgc;
-    use apollosim_sim::scenario::{ComputerChoice, FuelMargin};
+    use apollosim_sim::scenario::{Act, ComputerChoice, FuelMargin};
     use apollosim_sim::time::{MAX_CATCH_UP, STEP};
     use apollosim_tui::theme::Flavor;
     use crossterm::event::{KeyEvent, KeyModifiers};
@@ -1989,7 +2237,16 @@ mod tests {
     fn every_binding_does_something() {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
-                let mut app = if binding.context == "Crew"
+                let mut app = if binding.action == Action::Jump {
+                    // The jump acts on the cruise: refused at its start, it says why.
+                    App {
+                        cruise: Some(Box::new(Cruise::new(Options {
+                            phase: FlightPhase::Translunar,
+                            ..Options::default()
+                        }))),
+                        ..App::cockpit()
+                    }
+                } else if binding.context == "Crew"
                     || matches!(binding.action, Action::Debrief | Action::Save)
                 {
                     App::flying(Options::default())
@@ -2725,6 +2982,83 @@ mod tests {
         app.select_key(KeyCode::Char('m'));
         app.select_key(KeyCode::Enter);
         assert!(app.flight.is_none());
+    }
+
+    #[test]
+    fn apollo_11_s_translunar_cruise_is_launched_from_phase_02() {
+        let mut app = App {
+            chosen: TRANSLUNAR,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        assert!(app.flight.is_none());
+        let cruise = app.cruise.as_ref().unwrap();
+        assert_eq!(cruise.get().to_string(), "002:34:00");
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        for part in [
+            "Apollo 11 · translunar injection · P00",
+            "TRAJECTORY",
+            "DSKY · CMC",
+            "SPS · EMS",
+            "S-IVB  ARMED",
+            "MANEUVER PAD",
+            "GET 002:34:00",
+        ] {
+            assert!(content.contains(part), "{part}\n{content}");
+        }
+        // No jump before the S-IVB's cutoff: the header says why.
+        app.key(KeyCode::Char('j'));
+        assert!(app.notice.as_deref().unwrap().starts_with("no jump now"));
+        // Through TLI, then a jump to the evasive burn.
+        let cruise = app.cruise.as_mut().unwrap();
+        while !cruise.world.docked() {
+            cruise.step();
+        }
+        app.key(KeyCode::Char('j'));
+        assert!(
+            app.notice
+                .as_deref()
+                .unwrap()
+                .starts_with("jumped to GET 004:25:01")
+        );
+        // Saved and resumed: the jump is in the recording.
+        let recording = app.cruise.as_ref().unwrap().recording().clone();
+        assert!(recording.acts.iter().any(|(_, a)| *a == Act::Jump));
+        let mut app = App {
+            saved: Some(Ok(recording)),
+            ..App::default()
+        };
+        app.select_key(KeyCode::Char('l'));
+        assert_eq!(app.cruise.as_ref().unwrap().get().to_string(), "004:25:01");
+        // Its debrief, and a replay from it.
+        app.key(KeyCode::Char('d'));
+        assert!(app.debrief);
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        for part in [
+            "translunar injection · debrief",
+            "ABOVE THE MOON",
+            "SRC-41",
+            "TLI",
+        ] {
+            assert!(content.contains(part), "{part}\n{content}");
+        }
+        app.key(KeyCode::Char('r'));
+        assert!(!app.debrief && app.cruise.as_ref().unwrap().is_replay());
+        // Esc leaves it.
+        app.key(KeyCode::Esc);
+        assert!(app.cruise.is_none() && app.screen == Screen::Missions);
+        // Apollo 12 does not fly it.
+        let mut app = App {
+            chosen: TRANSLUNAR,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Char('m'));
+        app.select_key(KeyCode::Enter);
+        assert!(app.cruise.is_none());
     }
 
     #[test]

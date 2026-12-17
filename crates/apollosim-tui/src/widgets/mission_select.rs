@@ -663,8 +663,9 @@ mod tests {
         let buf = draw(160, 46, FIRST);
         let soon = text(&buf).matches(COMING_SOON).count();
         assert_eq!(
-            soon, 6,
-            "one per phase but the descent, the ascent and the rendezvous"
+            soon, 5,
+            "one per phase but the translunar injection, the descent, the ascent and the \
+             rendezvous"
         );
         assert!(find(&buf, "CM · P11").is_none());
     }
@@ -679,8 +680,8 @@ mod tests {
                 && !screen.contains("min ")
                 && !screen.contains("alarms")
         );
-        // Six rows plus the briefing's pill.
-        assert_eq!(screen.matches(COMING_SOON).count(), 7);
+        // Five rows plus the briefing's pill.
+        assert_eq!(screen.matches(COMING_SOON).count(), 6);
     }
 
     #[test]

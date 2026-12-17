@@ -54,6 +54,25 @@
 //! the antenna's rate commands, about 0.026°/s a count up to ±384; channel 12 bit 14 enables the
 //! lock-on and track. Out of LGC mode they drive the X-pointer, as in the descent.
 //!
+//! **The command and service modules** (APS-104), the wiring Comanche055 sees
+//! ([`Spacecraft::csm`]):
+//!
+//! - channel 30, inverted: liftoff (bit 5), guidance release (bit 6), SPS ready (bit 3), ISS
+//!   operate (bit 9), G&N control (bit 10) and the IMU temperature in limits (bit 15) present;
+//!   channel 31: bit 15 low when the autopilot is fully enabled (the SC CONT switch at CMC),
+//!   bit 13 low for HOLD, bit 14 for FREE, AUTO with neither [SRC-02
+//!   `RCS-CSM_DIGITAL_AUTOPILOT.agc` RCSATT]; the hand controllers as on the LM; channel 33
+//!   untouched;
+//! - the SPS on channel 11 bit 13, on while it is set (Comanche has no engine-off bit);
+//! - the SM RCS jets: channel 5 bits 1–8 the pitch and yaw jets, channel 6 bits 1–8 the roll
+//!   jets, as Comanche's tables PYTABLE and RTABLE select them [SRC-02
+//!   `JET_SELECTION_LOGIC.agc`], each mapped to the simulation's jet that turns the same way
+//!   ([`CSM_JETS`]);
+//! - the TVC: with TVC enable (channel 12 bit 8), TVCPITCH (054) and TVCYAW (053) are taken
+//!   while channel 14 bits 11 and 12 release them, and summed into the actuators' commands,
+//!   85.41 arc seconds a count ("1 ASCREV", [SRC-02 `TVCINITIALIZE.agc`]); the release bits
+//!   drop once taken, as the counters run out; without TVC enable the commands are zero.
+//!
 //! Simplifications: output counters are emptied at once instead of being counted down pulse by
 //! pulse; IMU coarse alignment, gyro torquing and the IMU CDU zeroing are not wired. The rendezvous radar CDUs can be made to steal cycles as on Apollo 11
 //! ([`Spacecraft::jitter`]): 6,400 pulses a second on each of CDUT and CDUS [SRC-31].
@@ -130,9 +149,31 @@ struct Hold {
     until: u64,
 }
 
+/// Comanche055's jet bits, channel 5 then channel 6, as the simulation's jet numbers
+/// (the simulation's `csm::jet` table): the jet that turns the spacecraft the way Comanche's
+/// tables say the bit does (APS-104).
+pub const CSM_JETS: [[u8; 8]; 2] = [
+    // +X+pitch (A), −X−pitch (A), −X+pitch (C), +X−pitch (C), +X+yaw, −X−yaw, −X+yaw, +X−yaw.
+    [1, 2, 10, 9, 13, 14, 6, 5],
+    // +roll, −roll on B and D, then on A and C.
+    [7, 8, 15, 16, 3, 4, 11, 12],
+];
+
+/// One TVC actuator count, rad: 85.41 arc seconds [SRC-02].
+pub const TVC_COUNT: f64 = 85.41 / 3600.0 * std::f64::consts::PI / 180.0;
+
+/// TVCYAW, the yaw actuator's output counter (the optics CDU's on the LM).
+const TVCYAW: u16 = 0o53;
+/// TVCPITCH, the pitch actuator's output counter.
+const TVCPITCH: u16 = 0o54;
+
 /// What the spacecraft side of the wiring keeps between steps.
 #[derive(Debug, Clone, Default)]
 pub struct Spacecraft {
+    /// Whether this is the command module's wiring (APS-104).
+    csm: bool,
+    /// The TVC actuators' commands, counts, pitch and yaw.
+    tvc: [i32; 2],
     /// The CDU counts the gimbal angles call for, X, Y, Z.
     cdu: [i32; 3],
     /// The CDU pulses still to send, X, Y, Z.
@@ -172,6 +213,11 @@ pub struct Spacecraft {
 }
 
 impl Spacecraft {
+    /// The command module's wiring instead of the LM's (APS-104).
+    pub fn csm(&mut self) {
+        self.csm = true;
+    }
+
     /// Makes the rendezvous radar CDUs steal cycles, as their unsynchronised power supplies did on
     /// Apollo 11, or stops them.
     pub fn jitter(&mut self, on: bool, cpu: &Cpu) {
@@ -186,6 +232,10 @@ impl Spacecraft {
 
     /// Applies one step's sensor data.
     pub fn sense(&mut self, cpu: &mut Cpu, sensors: &Sensors) {
+        if self.csm {
+            self.sense_csm(cpu, sensors);
+            return;
+        }
         let crew = &sensors.crew;
         // Channel 30, inverted: a bit is 0 when its signal is present.
         let mut ch30 = cpu.channel(0o30);
@@ -285,7 +335,40 @@ impl Spacecraft {
                 self.rr_cdu[axis] = (self.rr_cdu[axis] + delta).rem_euclid(32768);
             }
         }
-        // The IMU: CDU pulses toward the gimbal angles, PIPA pulses.
+        self.imu(cpu, sensors);
+    }
+
+    /// The command module's switches, hand controllers and IMU.
+    fn sense_csm(&mut self, cpu: &mut Cpu, sensors: &Sensors) {
+        let crew = &sensors.crew;
+        // Channel 30, inverted: SPS ready, liftoff, guidance release, ISS operate, G&N control
+        // and the temperature in limits present; everything else absent.
+        let present = 0o4 | 0o20 | 0o40 | 0o400 | 0o1000 | 0o40000;
+        cpu.set_channel(0o30, 0o77777 & !present);
+        let mut ch31 = 0o77777;
+        match crew.mode_control {
+            ModeControl::Off => {}
+            ModeControl::AttitudeHold => ch31 &= !(0o40000 | 0o10000),
+            ModeControl::Auto => ch31 &= !0o40000,
+        }
+        let thc = crew.thc;
+        for (axis, plus, minus) in [
+            (thc.x, 0o100, 0o200),
+            (thc.y, 0o400, 0o1000),
+            (thc.z, 0o2000, 0o4000),
+        ] {
+            if axis > 0 {
+                ch31 &= !plus;
+            } else if axis < 0 {
+                ch31 &= !minus;
+            }
+        }
+        cpu.set_channel(0o31, ch31);
+        self.imu(cpu, sensors);
+    }
+
+    /// The IMU: CDU pulses toward the gimbal angles, PIPA pulses.
+    fn imu(&mut self, cpu: &mut Cpu, sensors: &Sensors) {
         let cdu = sensors.imu.cdu;
         for (axis, angle) in [cdu.outer, cdu.inner, cdu.middle].into_iter().enumerate() {
             let target = (angle / TAU * 32768.0).round() as i64;
@@ -459,6 +542,9 @@ impl Spacecraft {
 
     /// The commands on the output channels and counters after a step.
     pub fn command(&mut self, cpu: &mut Cpu) -> Commands {
+        if self.csm {
+            return self.command_csm(cpu);
+        }
         let ch11 = cpu.channel(0o11);
         let ch12 = cpu.channel(0o12);
         let ch14 = cpu.channel(0o14);
@@ -550,11 +636,62 @@ impl Spacecraft {
                 lateral: lateral as i16,
             }),
             rendezvous_radar: self.radar_drive(ch12),
+            tvc: [0.0; 2],
         }
     }
 }
 
 impl Spacecraft {
+    /// The command module's commands: the SPS, the SM RCS jets, the TVC and the FDAI needles.
+    fn command_csm(&mut self, cpu: &mut Cpu) -> Commands {
+        let ch11 = cpu.channel(0o11);
+        let ch12 = cpu.channel(0o12);
+        let ch14 = cpu.channel(0o14);
+        let engine = if ch11 & 0o10000 != 0 {
+            Engine::On
+        } else {
+            Engine::Off
+        };
+        let mut jets = Jets::NONE;
+        for (channel, numbers) in [(0o5, CSM_JETS[0]), (0o6, CSM_JETS[1])] {
+            let word = cpu.channel(channel);
+            for (bit, number) in numbers.into_iter().enumerate() {
+                if word & 1 << bit != 0 {
+                    jets = jets.with(number);
+                }
+            }
+        }
+        if ch12 & 0o200 != 0 {
+            let mut released = 0;
+            for (axis, counter, drive) in [(0, TVCPITCH, 0o2000), (1, TVCYAW, 0o4000)] {
+                if ch14 & drive != 0 {
+                    self.tvc[axis] += take(cpu, counter);
+                    released |= drive;
+                }
+            }
+            cpu.set_channel(0o14, ch14 & !released);
+        } else {
+            self.tvc = [0; 2];
+        }
+        if ch12 & 0o40 != 0 && ch12 & 0o10 == 0 {
+            let limit = i32::from(NEEDLE_LIMIT);
+            for (axis, needle) in self.needles.iter_mut().enumerate() {
+                if ch14 & (0o40000 >> axis) != 0 {
+                    *needle = (*needle + take(cpu, CDUXCMD + axis as u16)).clamp(-limit, limit);
+                }
+            }
+        } else if ch12 & 0o40 == 0 {
+            self.needles = [0; 3];
+        }
+        Commands {
+            engine,
+            jets,
+            needles: self.needles.map(|n| n as i16),
+            tvc: self.tvc.map(|c| f64::from(c) * TVC_COUNT),
+            ..Commands::default()
+        }
+    }
+
     /// The rendezvous radar drive: the error counters' rates, and track enabled (channel 12
     /// bit 14). Nothing out of LGC mode.
     fn radar_drive(&self, ch12: u16) -> crate::io::RadarDrive {

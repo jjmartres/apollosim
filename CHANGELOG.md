@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Translunar injection and the midcourse corrections (APS-104): phase 02 of Apollo 11 can be
+  flown, the first command module phase. It starts at GET 2:34:00 in the parking orbit, Columbia
+  and Eagle on the S-IVB, the Earth, the Moon and the Sun in an Earth-centred frame (Meeus
+  ephemerides). The S-IVB's Instrument Unit flies TLI at 2:44:16 while the crew watches V16N62
+  (cutoff at 173 n.mi., 6.9°, 35,570 ft/s against table 7-II's 173.3, 6.91°, 35,567); then the
+  docked CSM and LM coast, `j` jumping to the next event with the ground uplinking the state
+  vector. CAPCOM (Bruce McCandless) reads up the evasive burn's and MCC-2's PADs, solved so the
+  pericynthion matches table 7-III's; the crew loads them in P30 and flies them in P40 with the
+  SPS. The flight ends at LOI time on course (pericynthion 50 to 75 n.mi.), off course, or on
+  the Moon. Both computers fly it: a new simplified CMC (P00, P30, P40, P47) and Comanche055 on
+  the emulator, wired to the CSM (SPS, TVC, SM RCS jets, IMU with 5.85 cm/s pulses) and set up
+  with the state vector, REFSMMAT, lunar and solar ephemerides, masses and DAP data. The SPS
+  thrust line carries its mechanical bias (−2.15° pitch, +0.95° yaw) and both computers aim the
+  nozzle, as P40 does. With the scripted crew both arrive within 50–75 n.mi., their burns within
+  2 ft/s of the PADs. The cockpit shows the trajectory between the Earth and the Moon, the DSKY,
+  the FDAI, the PAD and the SPS and EMS panel; the debrief charts the distances from the Earth
+  and the Moon and lists the burns beside Apollo 11's. Comanche055 has no P15: the TLI is
+  watched in P00, as on Apollo 11 (a deviation from the roadmap's wording).
+
 - Comanche055 (APS-114): the rope flown in Columbia, Colossus 2A revision 055, joins the rope
   crate with its source map (`Rope::comanche055`, `SourceMap::comanche055`), both checked word
   for word. It runs on the same AGC emulator: it cold starts, selects P00, counts the clock and

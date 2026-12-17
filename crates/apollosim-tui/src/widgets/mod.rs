@@ -19,6 +19,8 @@
 //! | [`PropulsionPanel`] | DPS fuel/oxidizer of the selected tank set (APS propellant in the ascent), thrust CMD/ENG, RCS A/B, DES QTY light; [`log_lines`] for the event log |
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`TapeMeter`] | The ALT and ALT RATE indicators: moving tapes, MODE SEL source, read-outs |
+//! | [`CruiseMap`] | The translunar trajectory: the Earth, the Moon, the path flown, into a [`Pixels`] raster |
+//! | [`CruisePanel`] | The SPS and SM RCS propellant, the engine, the EMS ΔV counter, the distances |
 //! | [`Timeline`] | Timestamped entries with a [`Tone`](crate::tone::Tone) |
 //! | [`ReferencePanel`] | The verb/noun cheat sheet of a computer, filtered |
 //!
@@ -55,6 +57,7 @@
 
 pub mod canvas;
 mod cross_pointer;
+mod cruise;
 mod debrief;
 mod debugger;
 mod dsky;
@@ -77,7 +80,8 @@ pub mod window;
 
 pub use canvas::{HalfBlocks, Pixels};
 pub use cross_pointer::{CrossPointer, CrossPointerReading, PointerScale, pointer_deflection};
-pub use debrief::{DebriefView, outcome_name};
+pub use cruise::{CruiseMap, CruisePanel, CruiseReading, CruiseScene};
+pub use debrief::{CruiseDebriefView, DebriefView, outcome_name};
 pub use debugger::DebuggerPanel;
 pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};
 pub use fdai::{

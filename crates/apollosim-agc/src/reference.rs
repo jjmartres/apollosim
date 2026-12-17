@@ -110,6 +110,8 @@ pub enum Format {
     TwoInt,
     /// Degrees to the hundredth: XXX.XX (DPDEG).
     Degrees,
+    /// Whole feet per second: XXXXX. (VELOCITY2, Comanche055's N62 inertial velocity).
+    Vel2,
 }
 
 impl Format {
@@ -117,7 +119,7 @@ impl Format {
     /// the point is read (the DSKY shows none).
     pub fn layout(self) -> &'static str {
         match self {
-            Format::Octal | Format::CompAlt => "XXXXX",
+            Format::Octal | Format::CompAlt | Format::Vel2 => "XXXXX",
             Format::Hours => "00XXX",
             Format::Minutes => "000XX",
             Format::Centiseconds => "0XX.XX",
@@ -140,6 +142,7 @@ impl Format {
             Format::MinSec => "min s",
             Format::TwoInt => "pair",
             Format::Degrees => "deg",
+            Format::Vel2 => "ft/s",
         }
     }
 }
@@ -161,6 +164,8 @@ mod tests {
             Pos7,
             MinSec,
             TwoInt,
+            Degrees,
+            Vel2,
         ] {
             let digits = f.layout().chars().filter(|&c| c != '.').count();
             assert_eq!(digits, 5, "{f:?}");

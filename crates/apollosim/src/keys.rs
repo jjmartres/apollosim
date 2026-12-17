@@ -35,6 +35,8 @@ pub enum Action {
     Save,
     /// Opens the AGC debugger (APS-88).
     Debug,
+    /// Jumps the translunar cruise to its next event (APS-104).
+    Jump,
 }
 
 /// A crew control: a switch or a hand-controller click, acting on the flight.
@@ -173,6 +175,15 @@ pub const BINDINGS: &[Binding] = &[
         Any,
         &[Char('w')],
         Action::Save,
+    ),
+    bind(
+        "Mission",
+        "j",
+        "Translunar cruise: jump to 15 min before the next burn, or to lunar orbit insertion",
+        None,
+        Any,
+        &[Char('j')],
+        Action::Jump,
     ),
     bind(
         "DSKY",
@@ -797,6 +808,7 @@ mod tests {
         assert_eq!(action(Char('z'), View::Window), None);
         both(Char('d'), Action::Debrief);
         both(Char('g'), Action::Debug);
+        both(Char('j'), Action::Jump);
         use KeyCode::{Down, Left, Right, Up};
         for (code, control) in [
             (Char('a'), Control::Mode),

@@ -3,10 +3,18 @@
 //! An ascent (APS-102) is charted against its own profile, with the ascent propellant, and its
 //! summary gives the insertion and the orbit. A rendezvous (APS-103) charts the range, the range
 //! rate and the RCS propellant against Apollo 11's call-outs, and its summary lists the burns
-//! flown beside Apollo 11's.
+//! flown beside Apollo 11's. The translunar cruise (APS-104) has its own view,
+//! [`CruiseDebriefView`]: the distances from the Earth and the Moon, the burns against their
+//! PADs and Apollo 11's, the pericynthion against Apollo 11's.
 
 use apollosim_sim::{
+    cruise::{
+        CruiseBurn, CruiseSample,
+        flight::{APOLLO_11_PERICYNTHION, Outcome as CruiseOutcome},
+        ground::{PLANS, Pad},
+    },
     debrief::{Debrief, burn_within},
+    earth::NM,
     mission::Mission,
     rendezvous::{BRAKING, BurnRecord},
     scenario::Sample,
@@ -423,6 +431,197 @@ impl DebriefView<'_> {
     }
 }
 
+/// Apollo 11's TLI ΔV, ft/s [SRC-08 table 7-III].
+const APOLLO_11_TLI: f64 = 10_441.0;
+
+/// The debrief of the translunar cruise (APS-104).
+#[derive(Clone, Copy, Debug)]
+pub struct CruiseDebriefView<'a> {
+    theme: &'a Theme,
+    trace: &'a [CruiseSample],
+    burns: &'a [CruiseBurn],
+    pads: &'a [Pad],
+    outcome: Option<CruiseOutcome>,
+    score: Option<u8>,
+    replay: bool,
+}
+
+impl<'a> CruiseDebriefView<'a> {
+    /// The debrief of a cruise that went through `trace`, flew `burns` from `pads` and ended
+    /// with `outcome` and `score` (both `None` while in flight).
+    pub fn new(
+        theme: &'a Theme,
+        trace: &'a [CruiseSample],
+        burns: &'a [CruiseBurn],
+        pads: &'a [Pad],
+        outcome: Option<CruiseOutcome>,
+        score: Option<u8>,
+    ) -> Self {
+        Self {
+            theme,
+            trace,
+            burns,
+            pads,
+            outcome,
+            score,
+            replay: false,
+        }
+    }
+
+    /// Says that the cruise debriefed is a replay.
+    pub fn replay(self, replay: bool) -> Self {
+        Self { replay, ..self }
+    }
+}
+
+impl Widget for CruiseDebriefView<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        let t = self.theme;
+        let [charts, summary] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(SUMMARY)]).areas(area);
+        let [earth_row, moon_row] = Layout::vertical([Constraint::Fill(1); 2]).areas(charts);
+        let first = self.trace.first().map_or(0.0, |s| s.get);
+        let last = self
+            .trace
+            .last()
+            .map_or(first + 1.0, |s| s.get)
+            .max(first + 1.0);
+        let earth: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.earth / NM)).collect();
+        let moon: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.moon / NM)).collect();
+        let top = |v: &[(f64, f64)], floor: f64| v.iter().fold(floor, |m, &(_, y)| m.max(y));
+        let apollo = [(
+            APOLLO_11_PERICYNTHION.1.as_secs_f64(),
+            APOLLO_11_PERICYNTHION.0,
+        )];
+        chart(
+            t,
+            buf,
+            earth_row,
+            "FROM THE EARTH · n.mi.",
+            t.blue,
+            &earth,
+            &[],
+            [first, last],
+            [0.0, top(&earth, 10_000.0)],
+            "Apollo 11",
+        );
+        chart(
+            t,
+            buf,
+            moon_row,
+            "ABOVE THE MOON · n.mi.",
+            t.lavender,
+            &moon,
+            &apollo,
+            [first, last.max(apollo[0].0)],
+            [0.0, top(&moon, 10_000.0)],
+            "Apollo 11",
+        );
+        self.summary(buf, summary);
+    }
+}
+
+impl CruiseDebriefView<'_> {
+    /// The summary: outcome, score, pericynthion, the burns.
+    fn summary(&self, buf: &mut Buffer, area: Rect) {
+        let t = self.theme;
+        let title = if self.replay {
+            "DEBRIEF · REPLAY"
+        } else {
+            "DEBRIEF"
+        };
+        let panel = Panel::new(t, title).accent(t.mauve).focused(true);
+        let inner = panel.block().inner(area);
+        panel.render(area, buf);
+        let (outcome, tone) = match self.outcome {
+            None => ("In flight", t.sky),
+            Some(o @ CruiseOutcome::OnCourse { .. }) => (o.name(), t.green),
+            Some(o @ CruiseOutcome::OffCourse { .. }) => (o.name(), t.yellow),
+            Some(o) => (o.name(), t.red),
+        };
+        let pericynthion = match self.outcome {
+            Some(
+                CruiseOutcome::OnCourse { pericynthion, at }
+                | CruiseOutcome::OffCourse { pericynthion, at },
+            ) => format!("{:.1} n.mi. {}", pericynthion / NM, clock(at.as_secs_f64())),
+            _ => "—".to_owned(),
+        };
+        let score = self
+            .score
+            .map_or_else(|| "—".to_owned(), |s| format!("{s} / 100"));
+        let rows = [
+            ("OUTCOME", outcome.to_owned(), tone),
+            ("SCORE", score, t.mauve),
+            ("PERICYNTHION", pericynthion, t.text),
+        ];
+        let x = inner.x.saturating_add(1);
+        let mut y = inner.y.saturating_add(1);
+        for (name, value, colour) in rows {
+            put(buf, inner, x, y, name, Style::new().fg(t.subtext0));
+            put(
+                buf,
+                inner,
+                x,
+                y.saturating_add(1),
+                &value,
+                Style::new().fg(colour).add_modifier(Modifier::BOLD),
+            );
+            y = y.saturating_add(3);
+        }
+        let dim = Style::new().fg(t.subtext0);
+        put(buf, inner, x, y, "BURN     GET    FLOWN  A11", dim);
+        y = y.saturating_add(1);
+        let tli = self.burns.iter().find(|b| b.name == "TLI");
+        let mut line = |name: &str, burn: Option<&CruiseBurn>, theirs: f64, within: bool| {
+            let (time, dv, colour) = match burn {
+                Some(b) => (
+                    clock(b.ignition.elapsed().as_secs_f64()),
+                    format!("{:6.1}", b.dv / 0.3048),
+                    if within { t.green } else { t.yellow },
+                ),
+                None => ("—".to_owned(), "     —".to_owned(), t.subtext0),
+            };
+            let text = format!("{name:<8}{time:<7}{dv}{theirs:>6.1}");
+            put(buf, inner, x, y, &text, Style::new().fg(colour));
+            y = y.saturating_add(1);
+        };
+        line(
+            "TLI",
+            tli,
+            APOLLO_11_TLI,
+            tli.is_some_and(|b| (b.dv / 0.3048 - APOLLO_11_TLI).abs() < 30.0),
+        );
+        for plan in PLANS {
+            let burn = self.burns.iter().find(|b| b.name == plan.name);
+            let pad = self.pads.iter().find(|p| p.plan.name == plan.name);
+            let within = match (burn, pad) {
+                (Some(b), Some(p)) => (b.dv / 0.3048 - p.dvt()).abs() < 2.0,
+                _ => false,
+            };
+            line(plan.name, burn, plan.flown.0, within);
+        }
+        let y = y.saturating_add(1);
+        put(
+            buf,
+            inner,
+            x,
+            y,
+            "⣀⣀ your flight",
+            Style::new().fg(t.sapphire),
+        );
+        put(
+            buf,
+            inner,
+            x,
+            y.saturating_add(1),
+            "•  Apollo 11",
+            Style::new().fg(t.yellow),
+        );
+        put(buf, inner, x, y.saturating_add(2), "   SRC-08, SRC-41", dim);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +934,70 @@ mod tests {
         stays_inside(|t, area, buf| {
             DebriefView::new(t, &trace, landed(), &fuel).render(area, buf);
         });
+    }
+
+    #[test]
+    fn the_cruise_lists_its_burns_and_the_pericynthion() {
+        use apollosim_sim::{math::Vec3, time::SimClock};
+        use std::time::Duration;
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 120, 36);
+        let mut buf = Buffer::empty(area);
+        let trace: Vec<CruiseSample> = (0..100)
+            .map(|i| CruiseSample {
+                get: 9_240.0 + 2_600.0 * f64::from(i),
+                earth: 6.6e6 + 3.8e6 * f64::from(i),
+                moon: 3.8e8 - 3.8e6 * f64::from(i),
+                speed: 3_000.0,
+                position: Vec3::new(0.0, 0.0, 0.0),
+            })
+            .collect();
+        let plan = PLANS[0];
+        let pad = Pad {
+            plan,
+            dv: Vec3::new(0.0, 0.0, 22.0 * 0.3048),
+            burn_time: 3.0,
+            pericynthion: (180.0 * NM, Duration::ZERO),
+        };
+        let burns = [
+            CruiseBurn {
+                plan: None,
+                name: "TLI",
+                ignition: SimClock::at(Duration::from_secs(9_856)),
+                dv: 10_440.0 * 0.3048,
+                duration: 347.0,
+            },
+            CruiseBurn {
+                plan: Some(plan),
+                name: plan.name,
+                ignition: SimClock::at(plan.tig),
+                dv: 22.3 * 0.3048,
+                duration: 3.2,
+            },
+        ];
+        let outcome = CruiseOutcome::OnCourse {
+            pericynthion: 62.0 * NM,
+            at: Duration::from_secs(273_000),
+        };
+        CruiseDebriefView::new(&t, &trace, &burns, &[pad], Some(outcome), Some(88))
+            .replay(true)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for needle in [
+            "On course",
+            "88 / 100",
+            "62.0 n.mi.",
+            "TLI",
+            "Evasive",
+            "MCC-2",
+            "REPLAY",
+            "SRC-41",
+            "ABOVE THE MOON",
+        ] {
+            assert!(s.contains(needle), "{needle} in {s}");
+        }
+        // In flight, and nothing to draw.
+        CruiseDebriefView::new(&t, &[], &[], &[], None, None).render(area, &mut buf);
+        assert!(text(&buf).contains("In flight"));
     }
 }

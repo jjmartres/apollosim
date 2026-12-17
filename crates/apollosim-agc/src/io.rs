@@ -239,6 +239,12 @@ pub struct Commands {
     pub cross_pointer: Option<CrossPointerDrive>,
     /// The rendezvous radar drive (APS-103).
     pub rendezvous_radar: RadarDrive,
+    /// The command module's SPS gimbal command (APS-104): pitch and yaw, radians, the angles the
+    /// TVC servo amplifiers drive the nozzle to. The LM leaves them at zero.
+    ///
+    /// Simplification: the CMC sent increments to TVCPITCH and TVCYAW at 85.41″ a bit
+    /// [SRC-02 `TVCINITIALIZE`]; this is their sum.
+    pub tvc: [f64; 2],
 }
 
 /// The forward and lateral velocities the computer sends to the X-pointer indicators every 250 ms

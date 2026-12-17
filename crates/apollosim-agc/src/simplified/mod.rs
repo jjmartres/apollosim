@@ -15,6 +15,7 @@
 //! can be re-lived.
 
 mod burnbaby;
+pub mod cmc;
 pub mod conic;
 mod dap;
 mod executive;
@@ -323,6 +324,7 @@ impl Agc for Lgc {
             altitude_meter: displays.altitude_meter,
             cross_pointer: displays.cross_pointer,
             rendezvous_radar: self.rendezvous.drive,
+            tvc: [0.0; 2],
         }
     }
 
