@@ -51,6 +51,7 @@ def main():
     print()
     print("/// The bright stars to V = 3.5: Harvard Revised number, unit vector in the basic reference")
     print("/// frame (mean equator and equinox of July 1969) and visual magnitude.")
+    print("#[allow(clippy::approx_constant)] // A magnitude of 3.14 is no π.")
     print(f"pub const BRIGHT: [(u16, [f64; 3], f64); {len(rows)}] = [")
     for hr, x, y, zc, v in rows:
         print(f"    ({hr}, [{x:.9f}, {y:.9f}, {zc:.9f}], {v:.2f}),")

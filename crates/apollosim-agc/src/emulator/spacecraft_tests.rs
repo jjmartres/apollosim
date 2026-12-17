@@ -551,3 +551,133 @@ fn the_csm_fires_its_sps_jets_and_tvc() {
     assert_eq!(commands.tvc, [0.0; 2]);
     assert_eq!(commands.engine, Engine::Off);
 }
+
+#[test]
+fn the_csm_senses_its_optics_mode_switch_and_marks() {
+    use crate::io::{Optics, OpticsMode};
+    let mut agc = csm();
+    for (mode, bits) in [
+        (OpticsMode::Zero, 0o20),
+        (OpticsMode::Cmc, 0o10),
+        (OpticsMode::Manual, 0o30),
+    ] {
+        let sensors = Sensors {
+            optics: Optics {
+                mode,
+                ..Optics::default()
+            },
+            ..Sensors::default()
+        };
+        sense(&mut agc, &sensors);
+        assert_eq!(agc.cpu().channel(0o33) & 0o30, bits, "{mode:?}");
+    }
+    let sensors = Sensors {
+        optics: Optics {
+            mark: true,
+            ..Optics::default()
+        },
+        ..Sensors::default()
+    };
+    sense(&mut agc, &sensors);
+    assert_eq!(
+        agc.cpu().channel(0o16) & 0o140,
+        0o40,
+        "MARK held on channel 16 bit 6"
+    );
+    for _ in 0..10 {
+        sense(&mut agc, &Sensors::default());
+    }
+    assert_eq!(agc.cpu().channel(0o16) & 0o140, 0, "let go");
+    let sensors = Sensors {
+        optics: Optics {
+            reject: true,
+            ..Optics::default()
+        },
+        ..Sensors::default()
+    };
+    sense(&mut agc, &sensors);
+    assert_eq!(
+        agc.cpu().channel(0o16) & 0o140,
+        0o100,
+        "MARK REJECT on bit 7"
+    );
+}
+
+#[test]
+fn the_optics_cdus_count_the_optics_and_zero_on_channel_12_bit_1() {
+    use crate::io::Optics;
+    let mut agc = csm();
+    let sensors = Sensors {
+        optics: Optics {
+            trunnion: 1000.0 * TRUNNION_COUNT,
+            shaft: -200.0 * SHAFT_COUNT,
+            ..Optics::default()
+        },
+        ..Sensors::default()
+    };
+    for _ in 0..20 {
+        sense(&mut agc, &sensors);
+    }
+    assert_eq!(agc.cpu().erasable(0, 0o35), 1000);
+    assert_eq!(agc.cpu().erasable(0, 0o36), 32768 - 200, "two's complement");
+    // Zeroed where they are: no counts while channel 12 bit 1 is set, the software writes
+    // the counters (−7199 in CDUT, as ZEROPCDU), then they count the moves from there.
+    agc.cpu_mut().set_channel(0o12, 0o1);
+    agc.cpu_mut().set_erasable(0, 0o35, 0o77777 & !7198);
+    for _ in 0..5 {
+        sense(&mut agc, &sensors);
+    }
+    assert_eq!(
+        agc.cpu().erasable(0, 0o35),
+        0o77777 & !7198,
+        "left to the software"
+    );
+    agc.cpu_mut().set_channel(0o12, 0);
+    let moved = Sensors {
+        optics: Optics {
+            trunnion: 1010.0 * TRUNNION_COUNT,
+            ..sensors.optics
+        },
+        ..Sensors::default()
+    };
+    sense(&mut agc, &moved);
+    assert_eq!(agc.cpu().erasable(0, 0o35), 0o77777 & !7188, "−7199 + 10");
+}
+
+#[test]
+fn the_optics_drive_and_the_gyro_torquing_reach_the_commands() {
+    let mut agc = csm();
+    // The optics error counters enabled (channel 12 bit 2): CDUSCMD and CDUTCMD released by
+    // channel 14 bits 11 and 12.
+    let commands = commanded(
+        &mut agc,
+        &[(0o12, 0o2), (0o14, 0o6000)],
+        &[(CDUTCMD, 8), (CDUTCMD + 1, !4 & 0o77777)],
+    );
+    assert!((commands.optics[0] + 4.0 * SHAFT_COUNT).abs() < 1e-15);
+    assert!((commands.optics[1] - 8.0 * TRUNNION_COUNT).abs() < 1e-15);
+    assert_eq!(agc.cpu().channel(0o14) & 0o6000, 0, "released");
+    // Under the TVC the counters drive the SPS gimbal, not the optics.
+    let commands = commanded(&mut agc, &[(0o12, 0o202), (0o14, 0o6000)], &[(CDUTCMD, 8)]);
+    assert_eq!(commands.optics, [0.0; 2]);
+    agc.cpu_mut().set_channel(0o12, 0);
+    // Gyro torquing: power (bit 6), Y selected (bits 7–8 = 2), activity (bit 10).
+    agc.cpu_mut().set_channel(0o14, 0o1240);
+    agc.cpu_mut().set_erasable(0, usize::from(GYROCMD), 100);
+    let commands = sense(&mut agc, &Sensors::default());
+    let sent = 100 - i32::from(agc.cpu().erasable(0, usize::from(GYROCMD)));
+    assert!((55..=70).contains(&sent), "{sent} pulses in 20 ms");
+    assert!((commands.gyro[1] - f64::from(sent) * GYRO_PULSE).abs() < 1e-15);
+    assert_eq!((commands.gyro[0], commands.gyro[2]), (0.0, 0.0));
+    // Negative on Z (bit 9), to the end of the command.
+    agc.cpu_mut().set_channel(0o14, 0o1740);
+    let mut z = 0.0;
+    for _ in 0..5 {
+        z += sense(&mut agc, &Sensors::default()).gyro[2];
+    }
+    assert_eq!(agc.cpu().erasable(0, usize::from(GYROCMD)), 0);
+    assert!(
+        (z + f64::from(100 - sent) * GYRO_PULSE).abs() < 1e-15,
+        "{z}"
+    );
+}

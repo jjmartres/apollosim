@@ -265,6 +265,8 @@ pub struct Cruise {
     last_optics: OpticsControls,
     /// The P52 flown, once its stars are marked.
     alignment: Alignment,
+    /// The star N71 shows, 0 or 1, while it shows it.
+    sighting: Option<usize>,
 }
 
 impl Cruise {
@@ -310,6 +312,7 @@ impl Cruise {
             reuplink_at: None,
             last_optics: OpticsControls::default(),
             alignment: Alignment::default(),
+            sighting: None,
         };
         cruise.last_optics = cruise.optics_controls();
         cruise.uplink(Duration::ZERO);
@@ -504,15 +507,17 @@ impl Cruise {
             .into_iter()
     }
 
+    /// Whether P52 runs: shown on PROG, and not ended (Comanche ends it on a flashing V37).
+    fn in_p52(&self) -> bool {
+        let d = self.display();
+        self.program() == 52 && !(d.verb.text() == "37" && d.flashing)
+    }
+
     /// Where a jump would go now, or `None` when it is refused: during a burn, before the
     /// S-IVB's cutoff, within [`JUMP_LEAD`] of a burn, during P52, after the end.
     pub fn jump_target(&self) -> Option<Duration> {
         let now = self.world.met.elapsed();
-        if self.outcome.is_some()
-            || self.world.burning()
-            || !self.world.docked()
-            || self.program() == 52
-        {
+        if self.outcome.is_some() || self.world.burning() || !self.world.docked() || self.in_p52() {
             return None;
         }
         let mut events: Vec<_> = self.events_ahead().filter(|&(t, _)| t > now).collect();
@@ -644,30 +649,42 @@ impl Cruise {
     /// The P52 as the DSKY shows it: the star codes on N71, the star angle difference on N05,
     /// the torquing angles on N93, the misalignment before and after.
     fn watch_p52(&mut self) {
-        let d = self.display().clone();
+        let d = *self.display();
         let (verb, noun) = (d.verb.text(), d.noun.text());
+        // A register is read once its five digits show: the display fills in over a few
+        // steps, and the last full reading stands.
         let value = |k: usize| {
             let text = d.r[k].text();
             let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+            if digits.len() != 5 {
+                return None;
+            }
             let v: f64 = digits.parse().ok()?;
             Some(if text.starts_with('-') { -v } else { v })
         };
         let misalignment = || self.world.misalignment().norm().to_degrees();
-        match (verb.as_str(), noun.as_str(), d.flashing) {
+        let shown = (verb.as_str(), noun.as_str(), d.flashing);
+        if shown != ("01", "71", true) {
+            self.sighting = None;
+        }
+        match shown {
             ("01", "70", true) if self.alignment.before.is_none() => {
                 self.alignment.before = Some(misalignment());
             }
             ("01", "71", true) => {
+                let stars = &mut self.alignment.stars;
+                let k = *self
+                    .sighting
+                    .get_or_insert_with(|| usize::from(stars[0].is_some()));
                 if let Some(code) = value(0) {
-                    let code = code as u16;
-                    let a = &mut self.alignment;
-                    if a.stars[0].is_none() || (a.stars[1].is_none() && a.stars[0] != Some(code)) {
-                        let k = usize::from(a.stars[0].is_some());
-                        a.stars[k] = Some(code);
-                    }
+                    stars[k] = Some(code as u16);
                 }
             }
-            ("06", "05", true) => self.alignment.difference = value(0).map(|v| v / 100.0),
+            ("06", "05", true) => {
+                if let Some(v) = value(0) {
+                    self.alignment.difference = Some(v / 100.0);
+                }
+            }
             ("06", "93", true) => {
                 if let (Some(x), Some(y), Some(z)) = (value(0), value(1), value(2)) {
                     self.alignment.torquing = Some([x / 1000.0, y / 1000.0, z / 1000.0]);

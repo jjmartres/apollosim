@@ -55,6 +55,9 @@ pub struct Optics {
     pub fast: bool,
     /// The hand controller held on the shaft and the trunnion: −1, 0 or +1 each.
     pub hand: [i8; 2],
+    /// The optics error counters: the turn the computer asked for and the servos have yet to
+    /// make, rad, shaft and trunnion.
+    pub error: [f64; 2],
 }
 
 impl Optics {
@@ -77,13 +80,27 @@ impl Optics {
         (u, right, up)
     }
 
-    /// One step of `dt` seconds: the switch's mode turns the optics, by the computer's `drive`
-    /// (shaft, trunnion, rad) at CMC.
+    /// One step of `dt` seconds: the switch's mode turns the optics: at CMC the computer's
+    /// `drive` (shaft, trunnion, rad) adds to the error counters the servos null.
     pub fn step(&mut self, dt: f64, drive: [f64; 2]) {
+        let limit = |k: usize| SERVO_RATE[k] * dt;
         let turn = match self.mode {
-            OpticsMode::Zero => [-self.shaft, -self.trunnion],
-            OpticsMode::Cmc => drive,
+            OpticsMode::Zero => {
+                self.error = [0.0; 2];
+                [-self.shaft, -self.trunnion]
+            }
+            OpticsMode::Cmc => {
+                // The drive adds to the error counters; the servos turn to null them.
+                let mut turn = [0.0; 2];
+                for k in 0..2 {
+                    self.error[k] += drive[k];
+                    turn[k] = self.error[k].clamp(-limit(k), limit(k));
+                    self.error[k] -= turn[k];
+                }
+                turn
+            }
             OpticsMode::Manual => {
+                self.error = [0.0; 2];
                 let rate = if self.fast { HAND_FAST } else { HAND_SLOW };
                 [
                     f64::from(self.hand[0]) * rate * dt,
@@ -91,7 +108,6 @@ impl Optics {
                 ]
             }
         };
-        let limit = |k: usize| SERVO_RATE[k] * dt;
         self.shaft =
             (self.shaft + turn[0].clamp(-limit(0), limit(0))).clamp(-SHAFT_LIMIT, SHAFT_LIMIT);
         self.trunnion =
@@ -217,6 +233,19 @@ mod tests {
         };
         o.step(0.02, [0.001, 0.002]);
         assert_eq!((o.shaft, o.trunnion), (0.001, 0.002));
+        // A drive past the servo's rate stays in the error counters, made over the next steps.
+        o.step(0.02, [0.0, 1.0]);
+        let step = SERVO_RATE[1] * 0.02;
+        assert!((o.trunnion - 0.002 - step).abs() < 1e-12);
+        assert!((o.error[1] - (1.0 - step)).abs() < 1e-12);
+        for _ in 0..1000 {
+            o.step(0.02, [0.0; 2]);
+        }
+        assert!(
+            (o.trunnion - 1.002).abs() < 1e-12 && o.error[1].abs() < 1e-12,
+            "{o:?}"
+        );
+        o.trunnion = 0.002;
         o.mode = OpticsMode::Manual;
         o.hand = [1, -1];
         o.step(1.0, [1.0, 1.0]);

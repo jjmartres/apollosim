@@ -190,3 +190,13 @@ fn the_p52_event_places_the_spacecraft_and_refuses_jumps_in_p52() {
     assert_eq!(cruise.program(), 52);
     assert_eq!(cruise.jump_target(), None);
 }
+
+#[test]
+fn comanche055_starts_with_its_optics_zeroed() {
+    let cruise = Cruise::new(Options {
+        computer: ComputerChoice::Luminary099,
+        ..options()
+    });
+    let comanche = cruise.comanche().unwrap();
+    assert!(comanche.optics_zeroed(), "no alarm 120 at the first P52");
+}

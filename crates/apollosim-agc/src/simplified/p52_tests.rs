@@ -107,9 +107,13 @@ fn p52_option_3_runs_through_two_stars_to_the_torquing() {
         assert_eq!(p.proceed(&I), Outcome::Done);
         assert_eq!(p.request(), (6, 92, false));
         // At CMC the optics are driven to the star.
-        let (drive, _) = p.step(0.02, &optics(OpticsMode::Cmc, false, false), &I, &I);
+        let cmc = optics(OpticsMode::Cmc, false, false);
+        assert_eq!(p.step(0.02, &cmc, &I, &I).0, [0.0; 2], "every 480 ms");
+        let (drive, _) = p.step(OPTICS_PERIOD, &cmc, &I, &I);
         let want = optics_angles(star(code).unwrap());
-        assert!((drive[1] - (want[1] - 0.3) * OPTICS_GAIN).abs() < 1e-12);
+        let most = OPTICS_MOST * TRUNNION_COUNT;
+        let asked = ((want[1] - 0.3) * OPTICS_GAIN).clamp(-most, most);
+        assert!((drive[1] - asked).abs() < 1e-12, "{drive:?}");
         p.step(0.02, &optics(OpticsMode::Manual, false, false), &I, &I);
         assert_eq!(p.request(), (51, 0, true));
         p.step(0.02, &optics(OpticsMode::Manual, true, false), &I, &I);
@@ -168,8 +172,10 @@ fn enter_skips_the_torquing() {
     };
     p.enter();
     assert_eq!(p.stage, Stage::Again);
-    let mut p = P52::default();
-    p.option = 1;
+    let mut p = P52 {
+        option: 1,
+        ..P52::default()
+    };
     assert_eq!(p.proceed(&I), Outcome::Refused, "only option 3");
     assert_eq!(p.enter(), Outcome::Refused);
 }
@@ -184,7 +190,7 @@ fn the_optics_drive_takes_the_short_way_round_the_shaft() {
     let mut o = optics(OpticsMode::Cmc, false, false);
     let want = optics_angles(star(30).unwrap());
     o.shaft = want[0] + 2.0 * std::f64::consts::PI - 0.1;
-    let (drive, _) = p.step(0.02, &o, &I, &I);
+    let (drive, _) = p.step(OPTICS_PERIOD, &o, &I, &I);
     assert!((drive[0] - 0.1 * OPTICS_GAIN).abs() < 1e-9, "{drive:?}");
     let _ = mul(&I, &I);
 }

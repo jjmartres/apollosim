@@ -2,6 +2,7 @@
 
 /// The bright stars to V = 3.5: Harvard Revised number, unit vector in the basic reference
 /// frame (mean equator and equinox of July 1969) and visual magnitude.
+#[allow(clippy::approx_constant)] // A magnitude of 3.14 is no π.
 pub const BRIGHT: [(u16, [f64; 3], f64); 287] = [
     (15, [0.874900021, 0.026023317, 0.483603908], 2.06),
     (21, [0.515052255, 0.017032039, 0.856989547], 2.27),

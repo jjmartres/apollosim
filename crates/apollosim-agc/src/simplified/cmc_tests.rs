@@ -385,15 +385,18 @@ fn p52_aligns_on_two_marked_stars_from_the_keyboard() {
         still(&mut cmc, 1);
         assert_eq!(r(&cmc, 0), format!(" 000{code}"));
         keys(&mut cmc, "P");
-        let c = optics_step(
-            &mut cmc,
-            Optics {
-                mode: OpticsMode::Cmc,
-                ..Optics::default()
-            },
-        );
+        let driven = (0..30).any(|_| {
+            let c = optics_step(
+                &mut cmc,
+                Optics {
+                    mode: OpticsMode::Cmc,
+                    ..Optics::default()
+                },
+            );
+            c.optics != [0.0; 2]
+        });
         assert_eq!(vn(&cmc), ("06".into(), "92".into(), false));
-        assert!(c.optics != [0.0; 2]);
+        assert!(driven, "within 480 ms");
         let manual = Optics {
             shaft,
             trunnion: 0.4,

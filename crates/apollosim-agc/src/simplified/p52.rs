@@ -74,8 +74,16 @@ pub const NB1NB2: (f64, f64) = (0.843_175_692_0, 0.537_638_124_1);
 
 /// One gyro torquing pulse, rad: 2⁻²¹ revolution [SRC-02 IMUPULSE].
 pub const GYRO_PULSE: f64 = std::f64::consts::TAU / 2_097_152.0;
-/// The share of the optics' error the drive asks for each step.
+/// The share of the optics' error each drive asks for [SRC-02 OPTDRIVE].
 pub const OPTICS_GAIN: f64 = 0.25;
+/// The optics drive's period, s [SRC-02 OPTDRIVE].
+pub const OPTICS_PERIOD: f64 = 0.48;
+/// The most CDU counts one drive asks for [SRC-02 OPTDRIVE].
+pub const OPTICS_MOST: f64 = 165.0;
+/// One optics shaft CDU count, rad: a turn over 2^15.
+pub const SHAFT_COUNT: f64 = std::f64::consts::TAU / 32_768.0;
+/// One optics trunnion CDU count, rad: 90° over 2^15.
+pub const TRUNNION_COUNT: f64 = std::f64::consts::TAU / 4.0 / 32_768.0;
 
 /// The gyro torquing pulse rate, a second [SRC-02 IMUPULSE].
 pub const GYRO_RATE: f64 = 3200.0;
@@ -224,6 +232,8 @@ pub struct P52 {
     pub remaining: Vector,
     /// The optics angles wanted, rad (N92).
     pub wanted: [f64; 2],
+    /// The time since the last optics drive, s.
+    pub drive_clock: f64,
 }
 
 impl Default for P52 {
@@ -239,6 +249,7 @@ impl Default for P52 {
             torquing: [0.0; 3],
             remaining: [0.0; 3],
             wanted: [0.0; 2],
+            drive_clock: 0.0,
         }
     }
 }
@@ -368,13 +379,19 @@ impl P52 {
                     let body_star = apply_t(body, apply(refsmmat, s));
                     self.wanted = optics_angles(body_star);
                     if optics.mode == OpticsMode::Cmc {
+                        self.drive_clock += dt;
+                    }
+                    if optics.mode == OpticsMode::Cmc && self.drive_clock >= OPTICS_PERIOD {
+                        // As OPTDRIVE: every 480 ms, a quarter of the error into the optics
+                        // error counters, at most 165 CDU counts.
+                        self.drive_clock -= OPTICS_PERIOD;
                         let pi = std::f64::consts::PI;
                         let shaft = (self.wanted[0] - optics.shaft + pi).rem_euclid(2.0 * pi) - pi;
-                        // A quarter of the error a step: the drive lands a step after the
-                        // reading, and a larger gain would overshoot.
+                        let most = |count: f64| OPTICS_MOST * count;
                         drive = [
-                            shaft * OPTICS_GAIN,
-                            (self.wanted[1] - optics.trunnion) * OPTICS_GAIN,
+                            (shaft * OPTICS_GAIN).clamp(-most(SHAFT_COUNT), most(SHAFT_COUNT)),
+                            ((self.wanted[1] - optics.trunnion) * OPTICS_GAIN)
+                                .clamp(-most(TRUNNION_COUNT), most(TRUNNION_COUNT)),
                         ];
                     }
                 }

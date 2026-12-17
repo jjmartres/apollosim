@@ -282,15 +282,14 @@ fn align(crew: &mut Crew, cruise: &mut Cruise) {
     let stars = [("36", 30u8), ("37", 31u8)];
     let mut star = 0;
     crew.push("V37E52E");
-    let mut seen = (String::new(), String::new(), false);
+    let mut seen = None;
     let mut standing = 0;
-    let mut last_answer: Option<(String, String, String)> = None;
-    let mut optics_still = 0;
-    let mut last_optics = (0.0, 0.0);
+    let mut last_answer: Option<(String, String, String, String)> = None;
     for _ in 0..200_000 {
         crew.step(cruise);
-        let mut now = shown(cruise.display());
-        now.2 = false;
+        // The crew reads a display once it stands, registers filled in.
+        let (v, n, _) = shown(cruise.display());
+        let now = Some((v, n, cruise.display().r.map(|r| r.text())));
         let r1 = cruise.display().r[0].text();
         if now == seen {
             standing += 1;
@@ -298,24 +297,36 @@ fn align(crew: &mut Crew, cruise: &mut Cruise) {
             seen = now;
             standing = 0;
         }
-        let o = cruise.world.optics;
-        if (o.shaft - last_optics.0).abs() < 1e-7 && (o.trunnion - last_optics.1).abs() < 1e-7 {
-            optics_still += 1;
-        } else {
-            optics_still = 0;
+        // The auto optics: once the star is in the sextant's field, MANUAL.
+        let code = stars[star.min(1)];
+        if shown(cruise.display()) == ("06".into(), "92".into(), false)
+            && cruise.world.optics.mode == OpticsMode::Cmc
+            && cruise
+                .world
+                .optics
+                .line_of_sight()
+                .dot(star_in_body(cruise, code.1))
+                > (optics::SEXTANT_FIELD / 2.0).cos()
+        {
+            let mut c = cruise.optics_controls();
+            c.mode = OpticsMode::Manual;
+            cruise.set_optics(c);
         }
-        last_optics = (o.shaft, o.trunnion);
         if !crew.idle() || standing < 10 {
             continue;
         }
         let (v, n, flashing) = shown(cruise.display());
-        let key = (v.clone(), n.clone(), r1.clone());
+        let key = (
+            v.clone(),
+            n.clone(),
+            r1.clone(),
+            cruise.display().r[1].text(),
+        );
         if last_answer.as_ref() == Some(&key) && v != "51" {
             continue;
         }
-        let code = stars[star.min(1)];
         match (v.as_str(), n.as_str(), flashing) {
-            ("04", "06", true) => {
+            ("04", "06", true) if !cruise.display().r[1].text().trim().is_empty() => {
                 let option = cruise.display().r[1].text();
                 crew.push(if option.trim() == "00003" {
                     "P"
@@ -328,7 +339,11 @@ fn align(crew: &mut Crew, cruise: &mut Cruise) {
                 "00016" => crew.push("P"),
                 "00014" => {
                     crew.push("E");
-                    crew.until(cruise, 1_000, |c| c.program() == 0);
+                    // P52 ends: the simplified CMC goes to P00, Comanche asks for a program
+                    // (flashing V37), left for the next burn's.
+                    crew.until(cruise, 1_000, |c| {
+                        c.program() == 0 || shown(c.display()) == ("37".into(), "  ".into(), true)
+                    });
                     return;
                 }
                 _ => {}
@@ -343,12 +358,6 @@ fn align(crew: &mut Crew, cruise: &mut Cruise) {
                     crew.push(&format!("V21E{}E", code.0));
                 }
             }
-            // The auto optics: once the sextant has settled on the star, MANUAL.
-            ("06", "92", false) if optics_still > 50 || standing > 250 => {
-                let mut c = cruise.optics_controls();
-                c.mode = OpticsMode::Manual;
-                cruise.set_optics(c);
-            }
             ("51", _, true) => centre_and_mark(cruise, code.1),
             ("01", "71", true) => {
                 crew.push("P");
@@ -360,9 +369,10 @@ fn align(crew: &mut Crew, cruise: &mut Cruise) {
         last_answer = Some(key);
     }
     panic!(
-        "P52 not done by {} ({:?})",
+        "P52 not done by {} ({:?} {:?})",
         cruise.get(),
-        shown(cruise.display())
+        shown(cruise.display()),
+        cruise.display().r.map(|r| r.text())
     );
 }
 

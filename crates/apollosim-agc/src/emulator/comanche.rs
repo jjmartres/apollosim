@@ -23,7 +23,7 @@ use std::time::Duration;
 use super::computer::Computer;
 use crate::Agc;
 use crate::dsky::{Display, Input, Key};
-use crate::io::{Commands, Sensors};
+use crate::io::{Commands, Optics, OpticsMode, Sensors};
 use crate::reference::Reference;
 
 /// STATE (FLAGWRD0), with MOONFLAG at bit 12.
@@ -38,6 +38,8 @@ const MOONFLAG: u16 = 0o4000;
 const CMOONFLG: u16 = 0o4000;
 /// REFSMFLG: REFSMMAT good.
 const REFSMFLG: u16 = 0o10000;
+/// OPTMODES, unswitched 1331: the optics modes; bit 10 once zeroed since the last fresh start.
+const OPTMODES: u16 = 2 << 8 | 0o331;
 /// THETAD, unswitched 1155: the attitude the DAP holds, CDU counts of X, Y and Z.
 const THETAD: u16 = 2 << 8 | 0o155;
 /// TIME2, then TIME1.
@@ -110,7 +112,14 @@ impl Comanche {
         let mut comanche = Self::started();
         comanche.dap_data(setup);
         comanche.load(setup);
+        comanche.zero_optics();
         comanche
+    }
+
+    /// Whether the optics were zeroed since the last fresh start (OPTMODES bit 10).
+    #[must_use]
+    pub fn optics_zeroed(&self) -> bool {
+        self.read(OPTMODES) & 0o1000 != 0
     }
 
     /// Comanche055 wired to the CSM, after a fresh start and RSET, settled.
@@ -123,6 +132,23 @@ impl Comanche {
         comanche.computer.key(Key::Rset.input());
         comanche.idle(10.0);
         comanche
+    }
+
+    /// The crew's ZERO OPTICS (APS-112): the optics mode switch at ZERO for 16 s, which the
+    /// computer needs before it drives the optics (alarm 120 otherwise), then at CMC.
+    fn zero_optics(&mut self) {
+        for (mode, seconds) in [(OpticsMode::Zero, 16.0), (OpticsMode::Cmc, 1.0)] {
+            let sensors = Sensors {
+                optics: Optics {
+                    mode,
+                    ..Optics::default()
+                },
+                ..Sensors::default()
+            };
+            for _ in 0..(seconds / 0.02_f64).round() as u32 {
+                self.computer.step(Duration::from_millis(20), &sensors);
+            }
+        }
     }
 
     /// The spacecraft turned to `cdu` outside the simulation (APS-112: placed at the P52
