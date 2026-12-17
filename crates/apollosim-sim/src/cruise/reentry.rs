@@ -84,6 +84,43 @@ pub fn start_state() -> State {
     s
 }
 
+/// The Entry PAD's gimbal angles at 0.05 g, outer (roll), inner (pitch) and middle (yaw),
+/// degrees [SRC-43 GET 191:43:57: "roll 000, 152, 001"].
+pub const PAD_GIMBALS: [f64; 3] = [0.0, 152.0, 1.0];
+
+/// The CM's attitude at entry interface, trimmed for lift up on table 7-VII's state.
+pub fn interface_attitude() -> crate::math::Quat {
+    let (lat, lon, speed, gamma, heading) = INTERFACE;
+    let c = earth::geocentric(lat);
+    let altitude = earth::ellipsoid_radius(c) + INTERFACE_ALTITUDE - earth::RADIUS;
+    let t = ENTRY_INTERFACE.as_secs_f64();
+    let (r, v) = earth::from_flight(c, lon, altitude, speed * FT, gamma, heading, t);
+    let s = State {
+        position: r,
+        velocity: v,
+        ..State::default()
+    };
+    let wind = csm::relative_wind(&s);
+    let u = wind * (1.0 / wind.norm());
+    csm::trimmed(u, csm::lift_up(r, u), crate::entry::aero::TRIM_ALPHA)
+}
+
+/// The body's turn from the stable member for gimbal angles `outer`, `inner`, `middle` (rad):
+/// the inverse of [`crate::imu::gimbal_angles`].
+pub fn from_gimbals(outer: f64, inner: f64, middle: f64) -> crate::math::Quat {
+    use crate::optics::turn;
+    turn(Vec3::new(0.0, inner, 0.0))
+        * turn(Vec3::new(0.0, 0.0, middle))
+        * turn(Vec3::new(outer, 0.0, 0.0))
+}
+
+/// The stable member for the entry (research R10): turned so that the CM, trimmed for lift up
+/// at entry interface, reads the Entry PAD's gimbal angles.
+pub fn entry_platform() -> crate::math::Quat {
+    let [o, i, m] = PAD_GIMBALS.map(f64::to_radians);
+    (interface_attitude() * from_gimbals(o, i, m).conjugate()).normalized()
+}
+
 /// One RK4 step of `h` seconds on the Earth alone.
 fn kepler_rk4(r: Vec3, v: Vec3, h: f64) -> (Vec3, Vec3) {
     let a = earth::gravity;
@@ -169,9 +206,8 @@ impl Reentry {
             self.interface = Some(now);
         }
         let speed = csm::relative_wind(state).norm();
-        let blackout = self.interface.is_some()
-            && altitude < BLACKOUT_ALTITUDE
-            && speed > BLACKOUT_SPEED;
+        let blackout =
+            self.interface.is_some() && altitude < BLACKOUT_ALTITUDE && speed > BLACKOUT_SPEED;
         if blackout && !self.blackout && self.blackout_span.0.is_none() {
             self.blackout_span.0 = Some(now);
         }
@@ -256,5 +292,27 @@ mod tests {
         s.position = up * (earth::ellipsoid_radius(earth::geocentric(0.0)) - 1.0);
         e.update(LANDING, &s, 1.0, 0.1);
         assert_eq!(e.splash.map(|p| p.at), Some(LANDING));
+    }
+    #[test]
+    fn the_entry_platform_reads_the_pad_s_gimbal_angles() {
+        for (o, i, m) in [
+            (0.3, 2.1, 0.4),
+            (-1.0, -0.5, 0.2),
+            (0.0, 152f64.to_radians(), 0.0175),
+        ] {
+            let g = crate::imu::gimbal_angles(from_gimbals(o, i, m));
+            let wrap = |a: f64| {
+                (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+            };
+            assert!(wrap(g.outer - o).abs() < 1e-3, "{g:?}");
+            assert!(wrap(g.inner - i).abs() < 1e-3, "{g:?}");
+            assert!(wrap(g.middle - m).abs() < 1e-3, "{g:?}");
+        }
+        let p = entry_platform();
+        let g = crate::imu::gimbal_angles((p.conjugate() * interface_attitude()).normalized());
+        let deg = |a: f64| a.to_degrees().rem_euclid(360.0);
+        assert!(deg(g.outer).min(360.0 - deg(g.outer)) < 0.01, "{g:?}");
+        assert!((deg(g.inner) - 152.0).abs() < 0.01, "{g:?}");
+        assert!((deg(g.middle) - 1.0).abs() < 0.01, "{g:?}");
     }
 }

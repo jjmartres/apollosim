@@ -226,7 +226,11 @@ mod tests {
     #[test]
     fn the_ellipsoid_s_latitudes_and_radius() {
         // 13.32°N geodetic is 0.085° lower geocentric: 5 n.mi., why the entry needs it.
-        assert!((geocentric(13.32) - 13.234).abs() < 0.001, "{}", geocentric(13.32));
+        assert!(
+            (geocentric(13.32) - 13.234).abs() < 0.001,
+            "{}",
+            geocentric(13.32)
+        );
         assert!((geodetic(geocentric(13.32)) - 13.32).abs() < 1e-9);
         assert_eq!(geocentric(0.0), 0.0);
         assert!((ellipsoid_radius(0.0) - RADIUS).abs() < 1e-6);
@@ -238,5 +242,4 @@ mod tests {
         assert!((d - RADIUS * 1f64.to_radians()).abs() < 1e-6);
         assert!(distance((13.3, -169.15), (13.3, -169.15)) < 1e-6);
     }
-
 }

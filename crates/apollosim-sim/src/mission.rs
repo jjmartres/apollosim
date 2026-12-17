@@ -191,14 +191,23 @@ pub const PHASES: [Phase; 9] = [
             alarms: &[],
         }),
     },
-    soon(
-        "09",
-        "Transearth & entry",
-        "CM · P61 → P67",
-        "Transearth & entry — the way home",
-        "Leave lunar orbit, cross back to Earth and fly the entry to splashdown in the \
-         Pacific.",
-    ),
+    Phase {
+        number: "09",
+        name: "Transearth & entry",
+        programs: "CM · P61 → P67",
+        heading: "Transearth & entry — the way home",
+        briefing: "The coast home is flown for you: Columbia is 23 minutes out. Key V37E61E and \
+                   PRO through the splash target, the entry data and the range; P62 asks for \
+                   CM/SM separation (V50N25 00041): PRO. P63 waits for 0.05 g, then P64, P65 \
+                   and P67 steer the lift to the Pacific: watch the g, the blackout and the \
+                   parachutes.",
+        flight: Some(Flight {
+            difficulty: 2,
+            // 194:40:00 to the landing at 195:18:35 [SRC-08 table 3-I].
+            minutes: 39,
+            alarms: &[],
+        }),
+    },
 ];
 
 /// The index of the phase chosen first: the powered descent, flown on every mission.
@@ -222,6 +231,19 @@ pub const ASCENT: usize = 6;
 
 /// The index of the rendezvous (APS-103), flown on Apollo 11 only.
 pub const RENDEZVOUS: usize = 7;
+
+/// The index of the entry (APS-105), flown on Apollo 11 only.
+pub const ENTRY: usize = 8;
+
+/// The entry as a phase still to come, for the missions that do not fly it yet.
+const ENTRY_SOON: Phase = soon(
+    "09",
+    "Transearth & entry",
+    "CM · P61 → P67",
+    "Transearth & entry — the way home",
+    "Leave lunar orbit, cross back to Earth and fly the entry to splashdown in the \
+     Pacific.",
+);
 
 /// The rendezvous as a phase still to come, for the missions that do not fly it yet.
 const RENDEZVOUS_SOON: Phase = soon(
@@ -261,6 +283,7 @@ pub const PHASES_12: [Phase; 9] = {
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
+    phases[ENTRY] = ENTRY_SOON;
     phases
 };
 
@@ -284,6 +307,7 @@ pub const PHASES_14: [Phase; 9] = {
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
+    phases[ENTRY] = ENTRY_SOON;
     phases
 };
 
@@ -849,9 +873,11 @@ mod tests {
                 "Translunar injection",
                 "Powered descent",
                 "Ascent to orbit",
-                "Rendezvous & docking"
+                "Rendezvous & docking",
+                "Transearth & entry"
             ]
         );
+        assert_eq!(PHASES[ENTRY].number, "09");
         assert_eq!(PHASES.iter().position(Phase::flyable), Some(TRANSLUNAR));
         assert_eq!(PHASES[TRANSLUNAR].number, "02");
         assert_eq!(PHASES[ASCENT].number, "07");

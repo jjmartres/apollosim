@@ -1078,6 +1078,7 @@ fn phase_name(flight: &Flight) -> &'static str {
         FlightPhase::Rendezvous => "rendezvous",
         FlightPhase::Descent => "powered descent",
         FlightPhase::Translunar => "translunar injection",
+        FlightPhase::Entry => "entry",
     }
 }
 

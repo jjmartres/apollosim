@@ -134,7 +134,12 @@ mod tests {
         assert_eq!(c.step(20.0, p(11_100.0)), c);
         assert_eq!(c.step(60.0, p(10_990.0)), Chutes::Mains { deployed: 60.0 });
         // Mains do not come back to drogues.
-        assert_eq!(Chutes::Mains { deployed: 1.0 }.step(2.0, p(30_000.0)).drogues_at(), None);
+        assert_eq!(
+            Chutes::Mains { deployed: 1.0 }
+                .step(2.0, p(30_000.0))
+                .drogues_at(),
+            None
+        );
     }
 
     #[test]
@@ -155,6 +160,10 @@ mod tests {
         let rho = atmosphere::at(0.0).density;
         let v = (2.0 * LANDING_MASS * G0 / (rho * total)).sqrt();
         assert!((v - SPLASHDOWN_SPEED).abs() < 1e-9);
-        assert!(main_area() > 700.0 && main_area() < 900.0, "{}", main_area());
+        assert!(
+            main_area() > 700.0 && main_area() < 900.0,
+            "{}",
+            main_area()
+        );
     }
 }

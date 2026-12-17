@@ -373,9 +373,15 @@ mod tests {
         }
         for i in 1..=4000 {
             let x = f64::from(i) * 0.731 * 1.7_f64.powi(i % 50 - 25);
-            assert!((ln(x) - x.ln()).abs() <= 4e-16 * x.ln().abs().max(1.0), "ln({x})");
+            assert!(
+                (ln(x) - x.ln()).abs() <= 4e-16 * x.ln().abs().max(1.0),
+                "ln({x})"
+            );
         }
-        assert!((powf(216.65 / 288.15, 5.255_876) - (216.65_f64 / 288.15).powf(5.255_876)).abs() < 1e-15);
+        assert!(
+            (powf(216.65 / 288.15, 5.255_876) - (216.65_f64 / 288.15).powf(5.255_876)).abs()
+                < 1e-15
+        );
         assert_eq!(exp(0.0), 1.0);
         assert_eq!(ln(1.0), 0.0);
         assert!(exp(f64::NAN).is_nan() && ln(-1.0).is_nan());
@@ -386,5 +392,4 @@ mod tests {
         assert!((ln(1e-310) - 1e-310_f64.ln()).abs() < 1e-12);
         assert!(exp(-740.0) > 0.0);
     }
-
 }

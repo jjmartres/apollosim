@@ -240,3 +240,130 @@ fn a_replay_turns_the_optics_and_marks_as_the_flight_did() {
     assert_eq!(replay.world.state, cruise.world.state);
     assert_eq!(replay.recording().acts.len(), recording.acts.len());
 }
+
+fn entry() -> Options {
+    Options {
+        phase: FlightPhase::Entry,
+        ..Options::default()
+    }
+}
+
+#[test]
+fn the_entry_starts_on_the_coast_home_and_jumps_to_separation_then_the_interface() {
+    let mut cruise = Cruise::new(entry());
+    assert!(cruise.is_entry());
+    assert_eq!(cruise.get().elapsed(), reentry::START);
+    assert!(!cruise.world.separated());
+    assert!(!cruise.separation_requested());
+    cruise.step();
+    assert_eq!(
+        cruise.jump_target(),
+        Some(reentry::SEPARATION - Duration::from_secs(120))
+    );
+    assert!(cruise.jump());
+    assert!(
+        cruise.jump_target().is_none(),
+        "not again before separation"
+    );
+    cruise.step();
+    assert!(
+        cruise
+            .events
+            .events()
+            .all(|e| e.kind != EventKind::Capcom(Callout::ReadyForSep))
+    );
+    cruise.world.separate();
+    assert!(cruise.world.separated());
+    assert_eq!(
+        cruise.jump_target(),
+        Some(reentry::ENTRY_INTERFACE - Duration::from_secs(120))
+    );
+    assert!(cruise.jump());
+    assert!(cruise.jump_target().is_none());
+    for _ in 0..50 {
+        cruise.step();
+    }
+    assert!(
+        cruise
+            .events
+            .events()
+            .any(|e| e.kind == EventKind::Capcom(Callout::ReadyForSep))
+    );
+    let replay = Cruise::replaying(cruise.recording());
+    assert!(replay.is_entry());
+}
+
+#[test]
+fn the_entry_is_lost_without_separation() {
+    let mut cruise = Cruise::new(entry());
+    cruise
+        .world
+        .jump_to(reentry::ENTRY_INTERFACE - Duration::from_secs(60));
+    while cruise.outcome().is_none() {
+        cruise.step();
+    }
+    assert_eq!(cruise.outcome(), Some(Outcome::Lost));
+    assert_eq!(cruise.outcome().map(|o| o.name()), Some("Lost"));
+    assert_eq!(cruise.score(), Some(0));
+}
+
+#[test]
+fn the_entry_score_rewards_the_miss_and_the_load() {
+    let splash = |miss_target: f64, peak_g: f64| Outcome::Splashdown {
+        miss_target,
+        miss_apollo: 0.0,
+        peak_g,
+    };
+    assert_eq!(entry_score(splash(1.5, 6.5)), 100);
+    assert_eq!(entry_score(splash(50.0, 6.5)), 70);
+    assert_eq!(entry_score(splash(2.0, 15.0)), 70);
+    assert_eq!(entry_score(splash(26.0, 12.5)), 70);
+    assert_eq!(entry_score(Outcome::Lost), 0);
+    assert_eq!(splash(1.0, 6.0).name(), "Splashdown");
+    assert_eq!(
+        score(splash(1.0, 6.0), &[], &[], &Alignment::default()),
+        100
+    );
+}
+
+#[test]
+fn the_entry_calls_follow_the_flight() {
+    let mut cruise = Cruise::new(entry());
+    cruise.world.separate();
+    cruise.world.reentry.blackout_span.1 = Some(reentry::ENTRY_INTERFACE);
+    cruise.world.reentry.drogues = Some(reentry::START);
+    cruise.world.reentry.mains = Some(reentry::START);
+    cruise.world.jump_to(reentry::LANDING);
+    cruise.step();
+    let called = |c: Callout| {
+        cruise
+            .events
+            .events()
+            .any(|e| e.kind == EventKind::Capcom(c))
+    };
+    for c in [
+        Callout::ReadyForSep,
+        Callout::ClearedForLanding,
+        Callout::OverTheHill,
+        Callout::SeeYouLater,
+        Callout::ThroughAria,
+        Callout::Drogues,
+    ] {
+        assert!(called(c), "{c:?}");
+    }
+    assert!(
+        cruise
+            .events
+            .events()
+            .any(|e| matches!(e.kind, EventKind::Capcom(Callout::HelloHornet { .. })))
+    );
+    assert_eq!(Callout::Splashdown.speaker(), "Swim 1");
+    assert!(
+        Callout::HelloHornet {
+            latitude: 1330,
+            longitude: 16915
+        }
+        .text()
+        .contains("13, 30; 169, 15")
+    );
+}

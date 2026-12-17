@@ -12,9 +12,9 @@ use apollosim_agc::{
 use crate::{
     atmosphere,
     csm::{self, Csm, Stage},
-    entry::els::{self, Chutes},
     dynamics::{Derivative, Model, rk4},
     earth::{self, NM},
+    entry::els::{self, Chutes},
     ephemeris::{self, MOON_RADIUS, MU_MOON, MU_SUN},
     imu::Imu,
     math::{Quat, Vec3},
@@ -332,7 +332,12 @@ impl World {
             }
             self.model.csm.stage = Stage::Cm { chutes: next };
         }
-        let sensed = self.model.csm.derivative(now, &self.state).acceleration.norm();
+        let sensed = self
+            .model
+            .csm
+            .derivative(now, &self.state)
+            .acceleration
+            .norm();
         self.reentry.update(now, &self.state, sensed, dt);
     }
 
@@ -404,8 +409,7 @@ impl World {
             // On the water: carried round by the Earth.
             let turn = optics::turn(Vec3::new(0.0, 0.0, earth::ROTATION * STEP.as_secs_f64()));
             self.state.position = turn.rotate(self.state.position);
-            self.state.velocity =
-                Vec3::new(0.0, 0.0, earth::ROTATION).cross(self.state.position);
+            self.state.velocity = Vec3::new(0.0, 0.0, earth::ROTATION).cross(self.state.position);
             self.state.rates = Vec3::ZERO;
         } else {
             self.state = rk4(&self.model, now, &before, STEP);
@@ -656,11 +660,17 @@ mod tests {
         world.state.attitude = csm::trimmed(u, lift, crate::entry::aero::TRIM_ALPHA);
         while !world.splashed() && world.met.elapsed() < reentry::END {
             // Hold the bank as a perfect roll autopilot would.
-            if world.reentry.interface.is_some() && world.model.csm.stage == (Stage::Cm { chutes: Chutes::Stowed }) {
+            if world.reentry.interface.is_some()
+                && world.model.csm.stage
+                    == (Stage::Cm {
+                        chutes: Chutes::Stowed,
+                    })
+            {
                 let wind = csm::relative_wind(&world.state);
                 let u = wind * (1.0 / wind.norm());
                 let up = csm::lift_up(world.state.position, u);
-                let lift = up * apollosim_agc::trig::cos(b) + u.cross(up) * apollosim_agc::trig::sin(b);
+                let lift =
+                    up * apollosim_agc::trig::cos(b) + u.cross(up) * apollosim_agc::trig::sin(b);
                 let x = world.state.attitude.rotate(Vec3::new(1.0, 0.0, 0.0));
                 let alpha = 180.0 - (-x).dot(u).clamp(-1.0, 1.0).acos().to_degrees();
                 world.state.attitude = csm::trimmed(u, lift, alpha);
@@ -703,5 +713,4 @@ mod tests {
         assert!(e.splash.is_none());
         assert!((e.peak_g - 6.5).abs() < 0.6, "{}", e.peak_g);
     }
-
 }

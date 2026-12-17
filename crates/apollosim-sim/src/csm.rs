@@ -762,8 +762,15 @@ mod tests {
         // Two roll jets: about 5.6°/s².
         let mut csm = cm();
         csm.jets = jets_for([1, 0, 0], 0);
-        let roll = csm.derivative(Duration::ZERO, &state).angular_acceleration.x;
-        assert!((roll.to_degrees() - 5.6).abs() < 0.2, "{}", roll.to_degrees());
+        let roll = csm
+            .derivative(Duration::ZERO, &state)
+            .angular_acceleration
+            .x;
+        assert!(
+            (roll.to_degrees() - 5.6).abs() < 0.2,
+            "{}",
+            roll.to_degrees()
+        );
         assert_eq!(cm_jet(17), None);
     }
 
@@ -784,7 +791,11 @@ mod tests {
             assert!(vertical * expected >= -1e-9, "{bank_deg} {vertical}");
             assert!(d.acceleration.dot(u) < 0.0);
             // Trimmed: no pitch or yaw torque.
-            assert!(d.torque.y.abs() < 1e-6 && d.torque.z.abs() < 1e-6, "{:?}", d.torque);
+            assert!(
+                d.torque.y.abs() < 1e-6 && d.torque.z.abs() < 1e-6,
+                "{:?}",
+                d.torque
+            );
         }
         // Lift over drag is table I's.
         let s = entering(0.0);
@@ -838,10 +849,13 @@ mod tests {
         let up = s.position * (1.0 / s.position.norm());
         let g = 9.806_65;
         // The drag about balances gravity (the standard's g at sea level).
-        assert!((d.acceleration.dot(up) - g).abs() < 0.2, "{}", d.acceleration.dot(up));
+        assert!(
+            (d.acceleration.dot(up) - g).abs() < 0.2,
+            "{}",
+            d.acceleration.dot(up)
+        );
         assert_eq!(Csm::alone().inertia(CSM_MASS), CSM_INERTIA);
         assert!((csm_masses().total() - CSM_MASS).abs() < 1e-9);
         assert!((CM_MASSES[3] - crate::entry::els::LANDING_MASS).abs() < 1e-9);
     }
-
 }

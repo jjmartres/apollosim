@@ -1,6 +1,10 @@
 //! The flight of phase 02 (APS-104): the world, the command module's computer, Mission
 //! Control's PADs and uplinks, CAPCOM, the jumps, the burns and the outcome, with the recording
 //! that flies it again.
+//!
+//! Phase 09, the entry (APS-105), is flown by the same flight: Columbia alone from 194:40:00,
+//! CM/SM separation on the crew's PRO at P62's request, the entry and the parachutes to
+//! splashdown.
 
 use std::time::Duration;
 
@@ -18,13 +22,14 @@ use crate::{
     events::{EventKind, EventLog, Observation},
     imu,
     math::{Quat, Vec3},
-    scenario::{Act, ComputerChoice, OpticsControls, Options, Recording},
+    scenario::{Act, ComputerChoice, FlightPhase, OpticsControls, Options, Recording},
     state::State,
     time::{STEP, SimClock},
 };
 
 use super::{
     ground::{self, PLANS, Pad, Plan},
+    reentry,
     world::{END, START, TLI_IGNITION, World, drift, gravity},
 };
 
@@ -208,6 +213,18 @@ pub enum Outcome {
     },
     /// The trajectory met the Moon or the Earth's atmosphere before the end.
     Impact,
+    /// The entry (APS-105): the command module on the water, `miss_target` and `miss_apollo`
+    /// n.mi. from the target and from Apollo 11's landing point, at the peak load `peak_g`.
+    Splashdown {
+        /// From the splash target, n.mi.
+        miss_target: f64,
+        /// From Apollo 11's landing point, n.mi.
+        miss_apollo: f64,
+        /// The peak load, g.
+        peak_g: f64,
+    },
+    /// The entry lost: no separation, a skip-out to the phase's end, or a crushing load.
+    Lost,
 }
 
 impl Outcome {
@@ -222,6 +239,8 @@ impl Outcome {
             Outcome::OnCourse { .. } => "On course",
             Outcome::OffCourse { .. } => "Off course",
             Outcome::Impact => "Impact",
+            Outcome::Splashdown { .. } => "Splashdown",
+            Outcome::Lost => "Lost",
         }
     }
 }
@@ -278,13 +297,20 @@ const HAND_PRESS: u64 = 25;
 impl Cruise {
     /// The cruise with `options`, at 2:34:00 in the parking orbit.
     pub fn new(options: Options) -> Self {
-        let mut world = World::new(Quat::IDENTITY);
-        world.platform = platform(&world.state);
+        let mut world = if options.phase == FlightPhase::Entry {
+            // The platform aligned for the entry; its drift since is left out.
+            World::entry(reentry::entry_platform())
+        } else {
+            let mut world = World::new(Quat::IDENTITY);
+            world.platform = platform(&world.state);
+            world.refsmmat = world.platform;
+            world.drift = drift();
+            world
+        };
         world.refsmmat = world.platform;
-        world.drift = drift();
         let computer = match options.computer {
             ComputerChoice::Simplified => {
-                let mut cmc = Cmc::new(csm::sivb_masses().total());
+                let mut cmc = Cmc::new(world.state.masses.total());
                 cmc.refsmmat = comanche_setup(&world).refsmmat;
                 CmComputer::Simplified(Box::new(cmc))
             }
@@ -443,8 +469,10 @@ impl Cruise {
 
     /// The score once it has ended ([`score`]).
     pub fn score(&self) -> Option<u8> {
-        self.outcome
-            .map(|o| score(o, &self.burns, &self.pads, &self.alignment))
+        self.outcome.map(|o| match o {
+            Outcome::Splashdown { .. } | Outcome::Lost => entry_score(o),
+            _ => score(o, &self.burns, &self.pads, &self.alignment),
+        })
     }
 
     /// The crew's controls.
@@ -510,7 +538,33 @@ impl Cruise {
     /// Sends and records a DSKY key.
     fn press(&mut self, input: Input) {
         self.recording.acts.push((self.ticks, Act::Key(input)));
+        let separation = self.separation_requested() && input == Input::Pro;
         self.computer.agc_mut().key(input);
+        if separation {
+            // The crew fires the CM/SM separation (research R6).
+            self.world.separate();
+        }
+    }
+
+    /// Whether P62 asks for CM/SM separation: a flashing V50N25 with 00041 in R1.
+    pub fn separation_requested(&self) -> bool {
+        let d = self.display();
+        self.options.phase == FlightPhase::Entry
+            && !self.world.separated()
+            && d.flashing
+            && d.verb.text() == "50"
+            && d.noun.text() == "25"
+            && d.r[0]
+                .text()
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>()
+                == "00041"
+    }
+
+    /// Whether this is the entry (APS-105).
+    pub fn is_entry(&self) -> bool {
+        self.options.phase == FlightPhase::Entry
     }
 
     /// The events the next jump would stop before, with how far before: the S-IVB's ignition
@@ -534,6 +588,9 @@ impl Cruise {
     /// S-IVB's cutoff, within [`JUMP_LEAD`] of a burn, during P52, after the end.
     pub fn jump_target(&self) -> Option<Duration> {
         let now = self.world.met.elapsed();
+        if self.is_entry() {
+            return self.entry_jump_target(now);
+        }
         if self.outcome.is_some() || self.world.burning() || !self.world.docked() || self.in_p52() {
             return None;
         }
@@ -541,6 +598,21 @@ impl Cruise {
         events.sort();
         let &(next, lead) = events.first()?;
         let target = next - lead;
+        (target > now).then_some(target)
+    }
+
+    /// The entry's jumps (research R11): on the coast only, to two minutes before Apollo 11's
+    /// separation, then once separated to two minutes before the entry interface.
+    fn entry_jump_target(&self, now: Duration) -> Option<Duration> {
+        if self.outcome.is_some() || self.world.reentry.interface.is_some() {
+            return None;
+        }
+        let lead = Duration::from_secs(120);
+        let target = if self.world.separated() {
+            reentry::ENTRY_INTERFACE - lead
+        } else {
+            reentry::SEPARATION - lead
+        };
         (target > now).then_some(target)
     }
 
@@ -761,6 +833,10 @@ impl Cruise {
 
     /// Mission Control: CAPCOM's calls and the PADs.
     fn ground(&mut self) {
+        if self.is_entry() {
+            self.entry_ground();
+            return;
+        }
         let get = self.world.met.elapsed();
         let at = |h: u64, m: u64, s: u64| Duration::from_secs((h * 60 + m) * 60 + s);
         self.call(0, Callout::GoForTli);
@@ -831,8 +907,77 @@ impl Cruise {
         }
     }
 
+    /// The entry's calls [SRC-43], at Apollo 11's times on the coast, then on the flight's
+    /// own blackout, drogues, mains and splashdown.
+    fn entry_ground(&mut self) {
+        let get = self.world.met.elapsed();
+        let at = |h: u64, m: u64, s: u64| Duration::from_secs((h * 60 + m) * 60 + s);
+        let e = self.world.reentry;
+        if get >= at(194, 48, 54) {
+            self.call(0, Callout::ReadyForSep);
+        }
+        if get >= at(194, 50, 42) && self.world.separated() {
+            self.call(1, Callout::ClearedForLanding);
+        }
+        if get >= at(195, 3, 1) {
+            self.call(2, Callout::OverTheHill);
+        }
+        if get >= at(195, 3, 6) {
+            self.call(3, Callout::SeeYouLater);
+        }
+        if e.blackout_span.1.is_some() {
+            self.call(4, Callout::ThroughAria);
+        }
+        if e.drogues.is_some_and(|t| get >= t) {
+            self.call(5, Callout::Drogues);
+        }
+        if e.mains.is_some_and(|t| get >= t + Duration::from_secs(120)) {
+            let (lat, lon) = reentry::ground(self.world.state.position, self.world.get());
+            self.call(
+                6,
+                Callout::HelloHornet {
+                    latitude: (lat * 100.0).round() as i32,
+                    longitude: (-lon * 100.0).round() as i32,
+                },
+            );
+        }
+        if let Some(splash) = e.splash {
+            self.call(7, Callout::Splashdown);
+            if get >= splash.at + Duration::from_secs(30) {
+                self.call(8, Callout::StableTwo);
+            }
+        }
+    }
+
+    /// The entry's end: 40 s after splashdown; lost without separation at 300,000 ft, at a
+    /// load of 15 g, or at the phase's end.
+    fn entry_finish(&mut self) {
+        let e = self.world.reentry;
+        let now = self.world.met.elapsed();
+        if let Some(splash) = e.splash {
+            if now >= splash.at + Duration::from_secs(40) {
+                self.outcome = Some(Outcome::Splashdown {
+                    miss_target: reentry::miss(splash.place, reentry::TARGET),
+                    miss_apollo: reentry::miss(splash.place, reentry::APOLLO_11_LANDING),
+                    peak_g: e.peak_g,
+                });
+                self.sample();
+            }
+            return;
+        }
+        let low = earth::altitude(self.world.state.position) < 300_000.0 * FT;
+        if (low && !self.world.separated()) || e.peak_g >= LOST_G || now >= reentry::END {
+            self.outcome = Some(Outcome::Lost);
+            self.sample();
+        }
+    }
+
     /// The end: at the time of lunar orbit insertion, or on an impact.
     fn finish(&mut self) {
+        if self.is_entry() {
+            self.entry_finish();
+            return;
+        }
         let (earth, moon) = self.world.distances();
         if moon <= 0.0 || (self.world.docked() && earth < earth::ENTRY_INTERFACE) {
             self.outcome = Some(Outcome::Impact);
@@ -889,6 +1034,26 @@ impl Cruise {
 pub const APOLLO_11_PERICYNTHION: (f64, Duration) =
     (61.5, Duration::from_secs((75 * 60 + 53) * 60 + 35));
 
+/// The load that loses the entry, g.
+pub const LOST_G: f64 = 15.0;
+
+/// The entry's score, out of 100 (APS-105), a game rule: nothing lost; on the water 40, plus
+/// up to 30 for the miss (30 within 2 n.mi. of the target, nothing at 50) and up to 30 for the
+/// peak load (30 below 10 g, nothing at [`LOST_G`]).
+pub fn entry_score(outcome: Outcome) -> u8 {
+    let Outcome::Splashdown {
+        miss_target,
+        peak_g,
+        ..
+    } = outcome
+    else {
+        return 0;
+    };
+    let near = (1.0 - (miss_target - 2.0).max(0.0) / 48.0).clamp(0.0, 1.0);
+    let gentle = (1.0 - (peak_g - 10.0).max(0.0) / (LOST_G - 10.0)).clamp(0.0, 1.0);
+    (40.0 + 30.0 * near + 30.0 * gentle).round() as u8
+}
+
 /// The star angle difference a P52 must reach to score, degrees.
 pub const GOOD_ALIGNMENT: f64 = 0.05;
 
@@ -899,6 +1064,7 @@ pub const GOOD_ALIGNMENT: f64 = 0.05;
 pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad], alignment: &Alignment) -> u8 {
     let pericynthion = match outcome {
         Outcome::Impact => return 0,
+        Outcome::Splashdown { .. } | Outcome::Lost => return entry_score(outcome),
         Outcome::OffCourse { .. } => return 20,
         Outcome::OnCourse { pericynthion, .. } => pericynthion / NM,
     };
