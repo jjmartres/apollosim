@@ -10,8 +10,9 @@
 use apollosim_sim::{
     cruise::{
         CruiseBurn, CruiseSample,
-        flight::{APOLLO_11_PERICYNTHION, Outcome as CruiseOutcome},
+        flight::{APOLLO_11_PERICYNTHION, Alignment, GOOD_ALIGNMENT, Outcome as CruiseOutcome},
         ground::{PLANS, Pad},
+        world::APOLLO_11_N93,
     },
     debrief::{Debrief, burn_within},
     earth::NM,
@@ -444,6 +445,7 @@ pub struct CruiseDebriefView<'a> {
     outcome: Option<CruiseOutcome>,
     score: Option<u8>,
     replay: bool,
+    alignment: Alignment,
 }
 
 impl<'a> CruiseDebriefView<'a> {
@@ -465,7 +467,13 @@ impl<'a> CruiseDebriefView<'a> {
             outcome,
             score,
             replay: false,
+            alignment: Alignment::default(),
         }
+    }
+
+    /// The P52 flown (APS-112).
+    pub fn alignment(self, alignment: Alignment) -> Self {
+        Self { alignment, ..self }
     }
 
     /// Says that the cruise debriefed is a replay.
@@ -601,7 +609,40 @@ impl CruiseDebriefView<'_> {
             };
             line(plan.name, burn, plan.flown.0, within);
         }
+        // The P52: the stars, the star angle difference, the torquing angles beside Apollo 11's.
+        let a = self.alignment;
         let y = y.saturating_add(1);
+        let stars = a
+            .stars
+            .map(|s| s.map_or_else(|| "—".to_owned(), |c| format!("{c:02}")));
+        let (difference, colour) = match a.difference {
+            Some(d) if a.residual.is_some() && d.abs() <= GOOD_ALIGNMENT => {
+                (format!("{d:.2}°"), t.green)
+            }
+            Some(d) => (format!("{d:.2}°"), t.yellow),
+            None => ("—".to_owned(), t.subtext0),
+        };
+        let p52 = format!("P52     {} {}  {difference}", stars[0], stars[1]);
+        put(buf, inner, x, y, &p52, Style::new().fg(colour));
+        let angles = |v: [f64; 3]| format!("{:+.3} {:+.3} {:+.3}", v[0], v[1], v[2]);
+        let n93 = a.torquing.map_or_else(|| "—".to_owned(), angles);
+        put(
+            buf,
+            inner,
+            x,
+            y.saturating_add(1),
+            &format!("N93 {n93}"),
+            Style::new().fg(colour),
+        );
+        put(
+            buf,
+            inner,
+            x,
+            y.saturating_add(2),
+            &format!("A11 {}", angles(APOLLO_11_N93)),
+            dim,
+        );
+        let y = y.saturating_add(4);
         put(
             buf,
             inner,
@@ -981,6 +1022,13 @@ mod tests {
         };
         CruiseDebriefView::new(&t, &trace, &burns, &[pad], Some(outcome), Some(88))
             .replay(true)
+            .alignment(Alignment {
+                stars: [Some(36), Some(37)],
+                difference: Some(0.01),
+                torquing: Some([-0.482, -0.185, -0.025]),
+                residual: Some(0.008),
+                before: Some(0.52),
+            })
             .render(area, &mut buf);
         let s = text(&buf);
         for needle in [
@@ -992,6 +1040,9 @@ mod tests {
             "MCC-2",
             "REPLAY",
             "SRC-41",
+            "P52     36 37  0.01°",
+            "N93 -0.482 -0.185 -0.025",
+            "A11 -0.493 -0.191 -0.024",
             "ABOVE THE MOON",
         ] {
             assert!(s.contains(needle), "{needle} in {s}");

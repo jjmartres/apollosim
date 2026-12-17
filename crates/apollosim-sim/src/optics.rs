@@ -17,13 +17,15 @@
 
 use apollosim_agc::{
     io::{Optics as Reading, OpticsMode},
-    trig::{atan2, cos, sin},
+    simplified::p52::NB1NB2 as NB,
+    trig::{asin, atan2, cos, sin},
 };
 
-use crate::math::{Quat, Vec3};
-
-/// cos and sin of the shaft axis' tilt from +Z [SRC-02 NB1NB2].
-const NB: (f64, f64) = (0.843_175_692_0, 0.537_638_124_1);
+use crate::{
+    ephemeris,
+    math::{Quat, Vec3},
+    stars,
+};
 
 /// The shaft's travel, rad: ±270°.
 pub const SHAFT_LIMIT: f64 = 270.0 * DEG;
@@ -150,6 +152,110 @@ pub fn angles_to(direction: Vec3) -> Option<[f64; 2]> {
         return None;
     }
     Some([atan2(o.y, o.x), trunnion])
+}
+
+/// The bodies the optics can see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Body {
+    /// The Earth.
+    Earth,
+    /// The Moon.
+    Moon,
+    /// The Sun.
+    Sun,
+}
+
+/// Something in the optics' field, `at` its place in the view: right and up from the centre,
+/// rad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seen {
+    /// A navigation star, its number (1–37).
+    Navigation {
+        /// Its number in the catalogue.
+        star: u8,
+        /// Its place.
+        at: [f64; 2],
+    },
+    /// A background star.
+    Star {
+        /// Its visual magnitude.
+        magnitude: f64,
+        /// Its place.
+        at: [f64; 2],
+    },
+    /// A body, a disc.
+    Body {
+        /// Which.
+        body: Body,
+        /// Its angular radius, rad.
+        radius: f64,
+        /// Its centre's place.
+        at: [f64; 2],
+    },
+}
+
+/// The Earth's radius, m.
+const EARTH_RADIUS: f64 = 6_378_000.0;
+/// The Moon's radius, m.
+const MOON_RADIUS: f64 = 1_737_400.0;
+/// The Sun's angular radius, rad.
+const SUN_RADIUS: f64 = 0.267 * DEG;
+/// The Sun's glare hides the stars within this angle of it, rad.
+pub const GLARE: f64 = 15.0 * DEG;
+
+/// What the optics see across `field` (rad): the stars, the Earth, the Moon and the Sun, from
+/// `position` (m, Earth-centred inertial) at `get` (s), the spacecraft turned by `attitude`
+/// (body to inertial). Stars behind a body or in the Sun's glare are hidden.
+pub fn view(optics: &Optics, attitude: Quat, position: Vec3, get: f64, field: f64) -> Vec<Seen> {
+    let (u, right, up) = optics.frame();
+    // Within the field's corners, and a disc's radius more for a body.
+    let place = |inertial: Vec3, margin: f64| -> Option<[f64; 2]> {
+        let b = attitude
+            .conjugate()
+            .rotate(inertial * (1.0 / inertial.norm()));
+        let along = b.dot(u);
+        (along > cos((field * 0.75 + margin).min(std::f64::consts::FRAC_PI_2)))
+            .then(|| [atan2(b.dot(right), along), atan2(b.dot(up), along)])
+    };
+    let bodies = [
+        (Body::Earth, position * -1.0, EARTH_RADIUS),
+        (Body::Moon, ephemeris::moon(get) - position, MOON_RADIUS),
+        (Body::Sun, ephemeris::sun(get) - position, 0.0),
+    ]
+    .map(|(body, to, size)| {
+        let radius = if body == Body::Sun {
+            SUN_RADIUS
+        } else {
+            asin((size / to.norm()).min(1.0))
+        };
+        (body, to * (1.0 / to.norm()), radius)
+    });
+    let hidden = |d: Vec3| {
+        bodies.iter().any(|&(body, to, radius)| {
+            let cut = if body == Body::Sun { GLARE } else { radius };
+            d.dot(to) > cos(cut)
+        })
+    };
+    let mut seen = Vec::new();
+    for (d, magnitude) in stars::bright() {
+        if let Some(at) = place(d, 0.0).filter(|_| !hidden(d)) {
+            seen.push(Seen::Star { magnitude, at });
+        }
+    }
+    for star in 1..=stars::NAVIGATION_STARS {
+        let Some(d) = stars::navigation(star) else {
+            continue;
+        };
+        if let Some(at) = place(d, 0.0).filter(|_| !hidden(d)) {
+            seen.push(Seen::Navigation { star, at });
+        }
+    }
+    for (body, to, radius) in bodies {
+        if let Some(at) = place(to, radius) {
+            seen.push(Seen::Body { body, radius, at });
+        }
+    }
+    seen
 }
 
 /// The turn about `angles`' direction by their length (rad): a rotation vector as a quaternion.
@@ -283,5 +389,90 @@ mod tests {
         ));
         let small = turn(Vec3::new(1e-13, 0.0, 0.0));
         assert!((small.norm() - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_sextant_sees_the_star_it_points_at_and_the_sun_hides_its_neighbours() {
+        let vega = stars::navigation(30).unwrap();
+        let [shaft, trunnion] = angles_to(vega).unwrap();
+        let o = Optics {
+            shaft,
+            trunnion,
+            ..Optics::default()
+        };
+        // Far from the Earth, toward the Moon's side: the bodies are small.
+        let get = 24.0 * 3600.0;
+        let position = ephemeris::moon(get) * 0.5;
+        let seen = view(&o, Quat::IDENTITY, position, get, SEXTANT_FIELD);
+        let centre = seen.iter().find_map(|s| match s {
+            Seen::Navigation { star: 30, at } => Some(*at),
+            _ => None,
+        });
+        let at = centre.expect("Vega in the sextant");
+        assert!(at[0].abs() < 1e-9 && at[1].abs() < 1e-9, "{at:?}");
+        // The telescope sees more, and labels nothing it cannot see.
+        let wide = view(&o, Quat::IDENTITY, position, get, TELESCOPE_FIELD);
+        assert!(wide.len() > seen.len());
+        for s in &wide {
+            if let Seen::Star { at, .. } | Seen::Navigation { at, .. } = s {
+                assert!(at[0].hypot(at[1]) < TELESCOPE_FIELD, "{s:?}");
+            }
+        }
+        // Turned to the Sun, the stars near it are gone and the Sun is a disc at the centre.
+        let o = Optics::default();
+        let u = o.line_of_sight();
+        let sun = ephemeris::sun(get) - position;
+        let s = sun * (1.0 / sun.norm());
+        let axis = u.cross(s);
+        let attitude = turn(axis * (axis.norm().asin() / axis.norm()));
+        assert!((attitude.rotate(u) - s).norm() < 1e-9);
+        let glare = view(&o, attitude, position, get, TELESCOPE_FIELD);
+        assert!(glare.iter().any(|s| matches!(
+            s,
+            Seen::Body {
+                body: Body::Sun,
+                ..
+            }
+        )));
+        for s in &glare {
+            match *s {
+                Seen::Star { at, .. } | Seen::Navigation { at, .. } => {
+                    assert!(at[0].hypot(at[1]) > GLARE * 0.9, "{s:?}");
+                }
+                Seen::Body {
+                    body: Body::Sun,
+                    at,
+                    radius,
+                } => {
+                    assert!(at[0].hypot(at[1]) < 1e-6, "{at:?}");
+                    assert!((radius - SUN_RADIUS).abs() < 1e-12);
+                }
+                Seen::Body { .. } => {}
+            }
+        }
+    }
+
+    #[test]
+    fn the_earth_is_a_disc_of_its_angular_size() {
+        let position = Vec3::new(-100_000_000.0, 0.0, 0.0);
+        // The Earth along +X: the line of sight there at trunnion 0... found from the angles.
+        let [shaft, trunnion] = angles_to(Vec3::new(1.0, 0.0, 0.0)).unwrap();
+        let o = Optics {
+            shaft,
+            trunnion,
+            ..Optics::default()
+        };
+        let seen = view(&o, Quat::IDENTITY, position, 0.0, TELESCOPE_FIELD);
+        let earth = seen.iter().find_map(|s| match s {
+            Seen::Body {
+                body: Body::Earth,
+                radius,
+                at,
+            } => Some((*radius, *at)),
+            _ => None,
+        });
+        let (radius, at) = earth.expect("the Earth in view");
+        assert!((radius - (EARTH_RADIUS / 1.0e8).asin()).abs() < 1e-9);
+        assert!(at[0].hypot(at[1]) < 1e-9);
     }
 }

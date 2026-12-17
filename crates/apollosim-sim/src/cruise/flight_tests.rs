@@ -200,3 +200,43 @@ fn comanche055_starts_with_its_optics_zeroed() {
     let comanche = cruise.comanche().unwrap();
     assert!(comanche.optics_zeroed(), "no alarm 120 at the first P52");
 }
+
+#[test]
+fn a_replay_turns_the_optics_and_marks_as_the_flight_did() {
+    let mut cruise = Cruise::new(options());
+    let mut controls = cruise.optics_controls();
+    controls.mode = apollosim_agc::io::OpticsMode::Manual;
+    cruise.set_optics(controls);
+    cruise.step();
+    cruise.press_hand(0, 1);
+    cruise.press_hand(1, 1);
+    cruise.step();
+    assert_eq!(cruise.world.optics.hand, [1, 1]);
+    for _ in 0..30 {
+        cruise.step();
+    }
+    assert_eq!(
+        cruise.world.optics.hand,
+        [0, 0],
+        "let go after half a second"
+    );
+    let turned = cruise.world.optics;
+    assert!(turned.shaft > 0.0 && turned.trunnion > 0.0);
+    cruise.mark(false);
+    for _ in 0..5 {
+        cruise.step();
+    }
+    let recording = cruise.recording().clone();
+    let mut replay = Cruise::replaying(&recording);
+    replay.press_hand(0, -1);
+    replay.mark(true);
+    for _ in 0..cruise.ticks {
+        replay.step();
+    }
+    assert_eq!(
+        replay.world.optics, cruise.world.optics,
+        "the player's presses ignored"
+    );
+    assert_eq!(replay.world.state, cruise.world.state);
+    assert_eq!(replay.recording().acts.len(), recording.acts.len());
+}

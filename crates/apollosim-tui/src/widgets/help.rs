@@ -26,13 +26,17 @@ pub struct Section<'a> {
 ///
 /// It takes the size of its content (see [`HelpOverlay::size`]), centred in the area it is given,
 /// clears what is under it, and is clipped to that area. When it is taller than the area, the
-/// sections are laid out in two columns (see [`HelpOverlay::columns_size`]).
+/// sections are laid out in two columns (see [`HelpOverlay::columns_size`]), or three when two
+/// are still too tall.
 #[derive(Clone, Copy, Debug)]
 pub struct HelpOverlay<'a> {
     theme: &'a Theme,
     title: &'a str,
     sections: &'a [Section<'a>],
 }
+
+/// A layout in columns: where the sections split, each column's width, the panel's size.
+type Columns = (Vec<usize>, Vec<u16>, (u16, u16));
 
 /// Width of a string in cells, saturating.
 fn cells(text: &str) -> u16 {
@@ -84,37 +88,48 @@ impl<'a> HelpOverlay<'a> {
         (content, u16::try_from(lines).unwrap_or(u16::MAX))
     }
 
-    /// The panel in two columns three cells apart, for an area `width` cells wide: each column
-    /// at most half of it, the actions wrapped to fit; the sections split where the taller
-    /// column is the shortest. Returns the split, the width of each column and the panel's
-    /// width and height, border included; `None` with fewer than two sections.
-    fn columns(&self, width: u16) -> Option<(usize, [u16; 2], (u16, u16))> {
-        let half = width.saturating_sub(4 + 3) / 2;
-        (1..self.sections.len())
-            .map(|k| {
-                let (a, b) = self.sections.split_at(k);
-                let (a, b) = (
-                    Self {
-                        sections: a,
+    /// The panel in `n` columns three cells apart, for an area `width` cells wide: each column
+    /// at most its share of it, the actions wrapped to fit; the sections split where the tallest
+    /// column is the shortest. Returns the splits, the width of each column and the panel's
+    /// width and height, border included; `None` with fewer than `n` sections.
+    fn layout(&self, width: u16, n: usize) -> Option<Columns> {
+        let gaps = 3 * u16::try_from(n.saturating_sub(1)).unwrap_or(u16::MAX);
+        let share = width.saturating_sub(4 + gaps) / u16::try_from(n.max(1)).unwrap_or(1);
+        let count = self.sections.len();
+        let splits: Vec<Vec<usize>> = match n {
+            2 => (1..count).map(|k| vec![k]).collect(),
+            3 => (1..count)
+                .flat_map(|a| (a + 1..count).map(move |b| vec![a, b]))
+                .collect(),
+            _ => vec![],
+        };
+        splits
+            .into_iter()
+            .map(|cuts| {
+                let bounds: Vec<usize> =
+                    [0].into_iter().chain(cuts.clone()).chain([count]).collect();
+                let mut widths = vec![];
+                let mut height = 0;
+                for pair in bounds.windows(2) {
+                    let part = Self {
+                        sections: &self.sections[pair[0]..pair[1]],
                         ..*self
-                    },
-                    Self {
-                        sections: b,
-                        ..*self
-                    },
-                );
-                let (wa, wb) = (a.content().0.min(half), b.content().0.min(half));
-                let height = a.wrapped(wa).len().max(b.wrapped(wb).len());
+                    };
+                    let w = part.content().0.min(share);
+                    height = height.max(part.wrapped(w).len());
+                    widths.push(w);
+                }
                 let height = u16::try_from(height).unwrap_or(u16::MAX);
-                (k, [wa, wb], (wa + 3 + wb + 4, height.saturating_add(4)))
+                let total = widths.iter().sum::<u16>() + gaps + 4;
+                (cuts, widths, (total, height.saturating_add(4)))
             })
-            .min_by_key(|&(_, _, (_, h))| h)
+            .min_by_key(|(.., (_, h))| *h)
     }
 
     /// Width and height of the panel in two columns for an area `width` cells wide, border
     /// included; the one-column size with fewer than two sections.
     pub fn columns_size(&self, width: u16) -> (u16, u16) {
-        self.columns(width)
+        self.layout(width, 2)
             .map_or_else(|| self.size(), |(.., size)| size)
     }
 
@@ -178,8 +193,19 @@ impl Widget for HelpOverlay<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let area = area.intersection(buf.area);
         let (mut width, mut height) = self.size();
-        let two = self.columns(area.width).filter(|_| height > area.height);
-        if let Some((.., size)) = two {
+        // One column if it fits, else two, else three if two are too tall and three shorter.
+        let columns = (height > area.height)
+            .then(|| {
+                let two = self.layout(area.width, 2);
+                match (&two, self.layout(area.width, 3)) {
+                    (Some((.., (_, h2))), Some(three)) if *h2 > area.height && three.2.1 < *h2 => {
+                        Some(three)
+                    }
+                    _ => two,
+                }
+            })
+            .flatten();
+        if let Some((.., size)) = columns {
             (width, height) = size;
         }
         let (width, height) = (width.min(area.width), height.min(area.height));
@@ -202,31 +228,31 @@ impl Widget for HelpOverlay<'_> {
             height: inner.height.saturating_sub(1),
         }
         .intersection(inner);
-        match two {
-            Some((k, [wa, _], _)) => {
-                let (a, b) = self.sections.split_at(k);
-                let (a, b) = (
-                    Self {
-                        sections: a,
+        match columns {
+            Some((cuts, widths, _)) => {
+                let count = self.sections.len();
+                let bounds: Vec<usize> = [0].into_iter().chain(cuts).chain([count]).collect();
+                let mut x = text.x;
+                for (k, pair) in bounds.windows(2).enumerate() {
+                    let part = Self {
+                        sections: &self.sections[pair[0]..pair[1]],
                         ..self
-                    },
-                    Self {
-                        sections: b,
-                        ..self
-                    },
-                );
-                let left = Rect {
-                    width: wa.min(text.width),
-                    ..text
-                };
-                Paragraph::new(a.wrapped(wa)).render(left, buf);
-                let right = Rect {
-                    x: text.x.saturating_add(wa + 3),
-                    width: text.width.saturating_sub(wa + 3),
-                    ..text
-                };
-                let wb = right.width;
-                Paragraph::new(b.wrapped(wb)).render(right, buf);
+                    };
+                    let left = text.right().saturating_sub(x);
+                    // The last column takes what is left.
+                    let w = if k + 1 == widths.len() {
+                        left
+                    } else {
+                        widths[k].min(left)
+                    };
+                    let column = Rect {
+                        x,
+                        width: w,
+                        ..text
+                    };
+                    Paragraph::new(part.wrapped(w.max(1))).render(column, buf);
+                    x = x.saturating_add(w + 3).min(text.right());
+                }
             }
             None => Paragraph::new(self.lines()).render(text, buf),
         }
@@ -344,6 +370,30 @@ mod tests {
         let one_section = &s[..1];
         let help = HelpOverlay::new(&t, "Help", one_section);
         assert_eq!(help.columns_size(80), help.size());
+    }
+
+    #[test]
+    fn too_tall_for_two_columns_it_takes_three() {
+        let t = Theme::default();
+        let mut s = sections();
+        s.push(Section {
+            heading: "Optics",
+            rows: vec![("e", "Cruise window"), ("y", "Optics mode")],
+        });
+        let help = HelpOverlay::new(&t, "Help", &s);
+        let (_, h2) = help.columns_size(100);
+        let area = Rect::new(0, 0, 100, h2 - 1);
+        let mut buf = Buffer::empty(area);
+        help.render(area, &mut buf);
+        let three = text(&buf);
+        let row = three
+            .lines()
+            .find(|l| l.contains("Mission"))
+            .expect("the first heading");
+        assert!(row.contains("General") && row.contains("Optics"), "{three}");
+        for text in ["Time warp up", "Quit", "Optics mode"] {
+            assert!(three.contains(text), "{text}\n{three}");
+        }
     }
 
     #[test]

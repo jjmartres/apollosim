@@ -267,7 +267,13 @@ pub struct Cruise {
     alignment: Alignment,
     /// The star N71 shows, 0 or 1, while it shows it.
     sighting: Option<usize>,
+    /// The ticks at which the optics hand controller lets go, shaft and trunnion (0: held
+    /// by no press).
+    hand_release: [u64; 2],
 }
+
+/// One press of the optics hand controller holds it this many steps: half a second.
+const HAND_PRESS: u64 = 25;
 
 impl Cruise {
     /// The cruise with `options`, at 2:34:00 in the parking orbit.
@@ -313,6 +319,7 @@ impl Cruise {
             last_optics: OpticsControls::default(),
             alignment: Alignment::default(),
             sighting: None,
+            hand_release: [0; 2],
         };
         cruise.last_optics = cruise.optics_controls();
         cruise.uplink(Duration::ZERO);
@@ -464,6 +471,16 @@ impl Cruise {
         (o.mode, o.fast, o.hand) = (c.mode, c.fast, c.hand);
     }
 
+    /// One press of the optics hand controller on `axis` (0 shaft, 1 trunnion) toward
+    /// `direction` (−1 or +1): held half a second, recorded.
+    pub fn press_hand(&mut self, axis: usize, direction: i8) {
+        if self.script.is_some() || axis > 1 {
+            return;
+        }
+        self.world.optics.hand[axis] = direction.signum();
+        self.hand_release[axis] = self.ticks + HAND_PRESS;
+    }
+
     /// MARK, or MARK REJECT, recorded.
     pub fn mark(&mut self, reject: bool) {
         if self.script.is_some() {
@@ -586,6 +603,12 @@ impl Cruise {
                 .acts
                 .push((self.ticks, Act::Crew(self.world.crew)));
             self.last_crew = self.world.crew;
+        }
+        for (k, release) in self.hand_release.iter_mut().enumerate() {
+            if *release != 0 && self.ticks >= *release {
+                *release = 0;
+                self.world.optics.hand[k] = 0;
+            }
         }
         let optics = self.optics_controls();
         if optics != self.last_optics {
