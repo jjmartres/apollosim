@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CSM-alone DAP data and an uplink that keeps average-G's cycle. P62's PRO at V50N25 00041
   separates the SM. With the scripted crew Comanche055 reaches P64 at 195:03:35 (Apollo 11
   195:03:34), P65, P67, the drogues at 195:12 and splashdown about 195:18:30, 1.6 n.mi. from the
-  target at a peak of 6.4 g. The cockpit shows the Entry PAD, the entry monitor system's g-meter
+  target at a peak of 6.4 g, and the simplified CMC 1.0 n.mi. at 6.4 g. The cockpit shows the Entry PAD, the entry monitor system's g-meter
   and range to go, the flight's figures, the SM SEP, BLACKOUT, DROGUE, MAIN and SPLASH lights and
   the ground track; CAPCOM's and the crew's calls are Apollo 11's (SRC-43). `j` jumps to two
   minutes before separation, then before entry interface. `a` and the RHC's roll keys roll the CM

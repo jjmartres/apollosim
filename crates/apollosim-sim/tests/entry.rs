@@ -82,18 +82,6 @@ fn fly(computer: ComputerChoice) -> Flown {
             }
             (same, shown) = (0, now);
         }
-        if std::env::var("ENTRY_TRACE").is_ok()
-            && cruise.get().elapsed().as_millis() % 10_000 == 0
-            && cruise.program() >= 64
-        {
-            let (lat, lon) = reentry::ground(cruise.world.state.position, cruise.world.get());
-            println!(
-                "  {} {:?} {lat:.3} {lon:.3} miss {:.1}",
-                cruise.get(),
-                d.r.map(|r| r.text()),
-                reentry::miss((lat, lon), reentry::TARGET)
-            );
-        }
         if wait > 0 {
             wait -= 1;
         } else if !queue.is_empty() {

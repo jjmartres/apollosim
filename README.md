@@ -196,7 +196,8 @@ the Entry PAD, the entry monitor system (g-meter from 0.05 g, range to go, speed
 speed, flight-path and bank angles, the peak g and the SM SEP, BLACKOUT, DROGUE, MAIN and SPLASH
 lights, and the ground track to the target; CAPCOM (Evans) and the crew speak Apollo 11's words.
 `a` switches the CM to ATT HOLD and the RHC's roll keys roll it by hand. Both computers fly it:
-with Comanche055 the CM lands about 1.6 n.mi. from the target at a peak of 6.4 g (Apollo 11:
+with Comanche055 the CM lands about 1.6 n.mi. from the target at a peak of 6.4 g, with the
+simplified CMC about 1.0 n.mi. (Apollo 11:
 1.69 n.mi., 6.56 g). The debrief gives the splashdown's time and place, its miss from the target
 and from Apollo 11's, the peak load and the drogues' time; the score rewards a splashdown within
 2 n.mi. of the target and a peak below 10 g.
