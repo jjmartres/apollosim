@@ -4,6 +4,7 @@
 pub mod flight;
 pub mod ground;
 pub mod padload;
+pub mod reentry;
 pub mod world;
 
 pub use flight::{Cruise, CruiseBurn, CruiseSample, Outcome};

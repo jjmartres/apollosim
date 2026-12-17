@@ -10,7 +10,9 @@ use apollosim_agc::{
 };
 
 use crate::{
+    atmosphere,
     csm::{self, Csm, Stage},
+    entry::els::{self, Chutes},
     dynamics::{Derivative, Model, rk4},
     earth::{self, NM},
     ephemeris::{self, MOON_RADIUS, MU_MOON, MU_SUN},
@@ -20,6 +22,8 @@ use crate::{
     state::State,
     time::{STEP, SimClock},
 };
+
+use super::reentry::{self, Reentry};
 
 /// The phase's start, 2:34:00 GET, ten minutes before the S-IVB's second ignition.
 pub const START: Duration = Duration::from_secs(2 * 3600 + 34 * 60);
@@ -233,6 +237,8 @@ pub struct World {
     pub commands: Commands,
     /// The crew's controls.
     pub crew: Crew,
+    /// The entry, in phase 09 (APS-105).
+    pub reentry: Reentry,
 }
 
 impl World {
@@ -261,7 +267,78 @@ impl World {
                 mode_control: ModeControl::Auto,
                 ..Crew::default()
             },
+            reentry: Reentry::default(),
         }
+    }
+
+    /// The world at the entry phase's start (APS-105): Columbia alone at 194:40:00 coasting to
+    /// table 7-VII's entry interface, the stable member on `platform`, the optics stowed.
+    pub fn entry(platform: Quat) -> Self {
+        World {
+            met: SimClock::at(reentry::START),
+            state: reentry::start_state(),
+            model: Cruising { csm: Csm::alone() },
+            optics: Optics::default(),
+            ..Self::new(platform)
+        }
+    }
+
+    /// CM/SM separation: the service module goes, the command module flies alone.
+    pub fn separate(&mut self) {
+        if self.model.csm.stage != Stage::Csm {
+            return;
+        }
+        self.model.csm = Csm {
+            stage: Stage::Cm {
+                chutes: Chutes::Stowed,
+            },
+            ..Csm::alone()
+        };
+        self.state.masses = csm::cm_masses();
+        self.reentry.separated = Some(self.met.elapsed());
+    }
+
+    /// Whether the command module flies alone.
+    pub fn separated(&self) -> bool {
+        matches!(self.model.csm.stage, Stage::Cm { .. })
+    }
+
+    /// The parachutes, the CM's mass at the report's events, the sensed load, the entry
+    /// record (APS-105), after a step ending at `now`.
+    fn entry_step(&mut self, now: Duration) {
+        let dt = STEP.as_secs_f64();
+        if let Stage::Cm { chutes } = self.model.csm.stage {
+            let t = now.as_secs_f64();
+            let altitude = earth::altitude(self.state.position);
+            let next = chutes.step(t, atmosphere::at(altitude).pressure);
+            match (chutes, next) {
+                (Chutes::Stowed, Chutes::Drogues { .. }) => {
+                    self.reentry.drogues = Some(now + Duration::from_secs_f64(els::DROGUE_DELAY));
+                    self.state.masses.dry = csm::CM_MASSES[1];
+                }
+                (Chutes::Drogues { .. }, Chutes::Mains { .. }) => {
+                    self.reentry.mains = Some(now);
+                    self.state.masses.dry = csm::CM_MASSES[2];
+                }
+                _ => {}
+            }
+            if let Chutes::Mains { deployed } = next
+                && t - deployed >= els::MAIN_DISREEF[1]
+            {
+                self.state.masses.dry = csm::CM_MASSES[3];
+            }
+            if self.reentry.interface.is_none() && altitude < reentry::INTERFACE_ALTITUDE {
+                self.state.masses.dry = csm::CM_MASSES[0];
+            }
+            self.model.csm.stage = Stage::Cm { chutes: next };
+        }
+        let sensed = self.model.csm.derivative(now, &self.state).acceleration.norm();
+        self.reentry.update(now, &self.state, sensed, dt);
+    }
+
+    /// Whether the command module is on the water.
+    pub fn splashed(&self) -> bool {
+        self.reentry.splash.is_some()
     }
 
     /// The ground elapsed time, s.
@@ -323,7 +400,16 @@ impl World {
             *lit = true;
         }
         let before = self.state;
-        self.state = rk4(&self.model, now, &before, STEP);
+        if self.splashed() {
+            // On the water: carried round by the Earth.
+            let turn = optics::turn(Vec3::new(0.0, 0.0, earth::ROTATION * STEP.as_secs_f64()));
+            self.state.position = turn.rotate(self.state.position);
+            self.state.velocity =
+                Vec3::new(0.0, 0.0, earth::ROTATION).cross(self.state.position);
+            self.state.rates = Vec3::ZERO;
+        } else {
+            self.state = rk4(&self.model, now, &before, STEP);
+        }
         if let Stage::Sivb {
             ignition,
             lit: true,
@@ -332,6 +418,9 @@ impl World {
             self.guide(now, &before, ignition);
         }
         self.met.step();
+        if matches!(self.model.csm.stage, Stage::Csm | Stage::Cm { .. }) && !self.splashed() {
+            self.entry_step(self.met.elapsed());
+        }
         let dt = STEP.as_secs_f64();
         let gyro = self.commands.gyro;
         self.turn_platform(self.drift * dt + Vec3::new(gyro[0], gyro[1], gyro[2]));
@@ -394,7 +483,8 @@ impl World {
     pub fn burning(&self) -> bool {
         match self.model.csm.stage {
             Stage::Sivb { lit, .. } => lit,
-            Stage::Docked => self.model.csm.sps,
+            Stage::Docked | Stage::Csm => self.model.csm.sps,
+            Stage::Cm { .. } => false,
         }
     }
 
@@ -550,4 +640,68 @@ mod tests {
         let (earth, moon) = world.distances();
         assert!(earth < 7.0e6 && moon > 3.0e8);
     }
+    /// An entry flown without a computer, the lift held at `bank` (degrees) from the
+    /// interface: (peak g, splash time and place, drogues, mains).
+    fn open_loop(bank: f64) -> Reentry {
+        let mut world = World::entry(Quat::IDENTITY);
+        let mut agc = apollosim_agc::mock::MockAgc::default();
+        world.step(&mut agc);
+        world.separate();
+        world.jump_to(reentry::ENTRY_INTERFACE - Duration::from_secs(60));
+        let wind = csm::relative_wind(&world.state);
+        let u = wind * (1.0 / wind.norm());
+        let up = csm::lift_up(world.state.position, u);
+        let b = bank.to_radians();
+        let lift = up * apollosim_agc::trig::cos(b) + u.cross(up) * apollosim_agc::trig::sin(b);
+        world.state.attitude = csm::trimmed(u, lift, crate::entry::aero::TRIM_ALPHA);
+        while !world.splashed() && world.met.elapsed() < reentry::END {
+            // Hold the bank as a perfect roll autopilot would.
+            if world.reentry.interface.is_some() && world.model.csm.stage == (Stage::Cm { chutes: Chutes::Stowed }) {
+                let wind = csm::relative_wind(&world.state);
+                let u = wind * (1.0 / wind.norm());
+                let up = csm::lift_up(world.state.position, u);
+                let lift = up * apollosim_agc::trig::cos(b) + u.cross(up) * apollosim_agc::trig::sin(b);
+                let x = world.state.attitude.rotate(Vec3::new(1.0, 0.0, 0.0));
+                let alpha = 180.0 - (-x).dot(u).clamp(-1.0, 1.0).acos().to_degrees();
+                world.state.attitude = csm::trimmed(u, lift, alpha);
+            }
+            world.step(&mut agc);
+            if world.reentry.interface.is_some()
+                && earth::altitude(world.state.position) > reentry::INTERFACE_ALTITUDE
+            {
+                break; // skipped out
+            }
+        }
+        world.reentry
+    }
+
+    #[test]
+    fn an_entry_without_a_computer_comes_down_on_its_parachutes() {
+        // Lift held level: no lift up or down, a steep entry still caught by the air.
+        {
+            let e = open_loop(90.0);
+            let splash = e.splash.expect("splashdown");
+            let drogues = e.drogues.expect("drogues");
+            let mains = e.mains.expect("mains");
+            // Table 7-VII's entry interface to the tenth of a second; 0.05 g 28 s later as
+            // the Entry PAD has it (EI to 0.05 g 00:28) [SRC-43], the blackout from 17 s.
+            assert_eq!(e.interface, Some(reentry::ENTRY_INTERFACE));
+            let ei = reentry::ENTRY_INTERFACE.as_secs_f64();
+            let ems = e.ems.started.expect("ems").as_secs_f64() - ei;
+            assert!((ems - 28.0).abs() < 2.0, "{ems}");
+            let black = e.blackout_span.0.expect("blackout").as_secs_f64() - ei;
+            assert!((black - 17.0).abs() < 3.0, "{black}");
+            assert!(drogues < mains && mains < splash.at);
+            // Under the mains from 11,000 ft at 32 to 37 ft/s: five to seven minutes (Apollo 11: 5:13 to 5:39).
+            let under = (splash.at - mains).as_secs_f64();
+            assert!((280.0..420.0).contains(&under), "{under}");
+            assert!(e.peak_g > 3.0 && e.peak_g < 20.0, "{}", e.peak_g);
+        }
+        // Lift up all the way: the first pulse at Apollo 11's (6.5 g, then 6.0 g), then the CM
+        // skips out, as the guidance must keep it from doing.
+        let e = open_loop(0.0);
+        assert!(e.splash.is_none());
+        assert!((e.peak_g - 6.5).abs() < 0.6, "{}", e.peak_g);
+    }
+
 }

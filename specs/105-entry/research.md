@@ -26,8 +26,8 @@
 
 - **Decision**: the seven layers to 86 km geopotential (base temperatures and lapse rates of
   the standard), pressure by the hydrostatic layer formulas, density ρ = p/(R T), speed of sound
-  √(γ R T) with γ 1.4, R 287.053; above 86 km an exponential density from the 86 km value with a
-  scale height fitted to the 1976 table at 120 km (placeholder: 0 above 150 km). No winds.
+  √(γ R T) with γ 1.4, R 287.053; above 86 km the density
+  log-linear between the 1976 table's values at 86, 90, 100, 110, 120, 130, 150 and 200 km. No winds.
 - **Rationale**: the standard is public, small and smooth; the entry's density errors are well
   under the guidance's corrections.
 
