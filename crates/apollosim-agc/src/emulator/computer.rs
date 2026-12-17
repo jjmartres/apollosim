@@ -92,6 +92,11 @@ impl Computer {
         &mut self.cpu
     }
 
+    /// Wires the computer to the command and service modules instead of the LM (APS-104).
+    pub fn wire_csm(&mut self) {
+        self.spacecraft.csm();
+    }
+
     /// Makes the rendezvous radar CDUs steal memory cycles, as they did on Apollo 11, or stops
     /// them (see [`Spacecraft::jitter`]).
     pub fn set_radar_cdu_jitter(&mut self, on: bool) {

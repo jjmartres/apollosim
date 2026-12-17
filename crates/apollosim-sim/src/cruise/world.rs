@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use apollosim_agc::{
     Agc,
-    io::{Commands, Crew, Sensors},
+    io::{Commands, Crew, ModeControl, Sensors},
 };
 
 use crate::{
@@ -221,7 +221,11 @@ impl World {
             imu: Imu::cm(),
             sensors: Sensors::default(),
             commands: Commands::default(),
-            crew: Crew::default(),
+            // SC CONT at CMC, CMC MODE at AUTO: the computer flies the attitude.
+            crew: Crew {
+                mode_control: ModeControl::Auto,
+                ..Crew::default()
+            },
         }
     }
 

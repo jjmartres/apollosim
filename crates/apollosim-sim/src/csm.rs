@@ -48,6 +48,14 @@ pub const GIMBAL_RATE: f64 = 10.0 * std::f64::consts::PI / 180.0;
 /// centre of gravity from table B-1 [SRC-08]).
 pub const GIMBAL_ARM: f64 = (1038.0 - 833.0) * 0.0254;
 
+/// The SPS thrust line's mechanical bias, pitch and yaw, rad, thrust on [SRC-02 `P40-P47`
+/// PBIAS "PITCH MECH BIAS (-2.15 DEG, THRUST ON)", YBIAS "YAW MECH BIAS (+0.95 DEG, THRUST
+/// ON)"]: the computers aim the nozzle, not the X axis, along the burn.
+pub const SPS_BIAS: [f64; 2] = [
+    -2.15 * std::f64::consts::PI / 180.0,
+    0.95 * std::f64::consts::PI / 180.0,
+];
+
 /// One SM RCS jet's thrust, N (100 lbf).
 pub const JET_THRUST: f64 = 100.0 * LBF;
 /// One SM RCS jet's flow, kg/s (a specific impulse of 290 s, placeholder).
@@ -272,21 +280,24 @@ impl Csm {
     /// The SPS thrust direction in body axes for the gimbal: pitch turns it about Y, yaw about
     /// Z, so a positive pitch gimbal pitches the spacecraft down.
     pub fn sps_direction(&self) -> Vec3 {
-        let (sp, cp) = (
-            apollosim_agc::trig::sin(self.gimbal[0]),
-            apollosim_agc::trig::cos(self.gimbal[0]),
-        );
-        let (sy, cy) = (
-            apollosim_agc::trig::sin(self.gimbal[1]),
-            apollosim_agc::trig::cos(self.gimbal[1]),
-        );
-        Vec3::new(cp * cy, cp * sy, -sp)
+        gimballed(self.gimbal[0] + SPS_BIAS[0], self.gimbal[1] + SPS_BIAS[1])
     }
 
     /// The moments of inertia at `mass`, kg m²: table B-1's, in proportion to the mass.
     pub fn inertia(mass: f64) -> Vec3 {
         DOCKED_INERTIA * (mass / DOCKED_MASS)
     }
+}
+
+/// The direction of a nozzle at `pitch` and `yaw` (rad), body axes: a positive pitch pushes
+/// toward −Z, a positive yaw toward +Y.
+pub fn gimballed(pitch: f64, yaw: f64) -> Vec3 {
+    let (sp, cp) = (
+        apollosim_agc::trig::sin(pitch),
+        apollosim_agc::trig::cos(pitch),
+    );
+    let (sy, cy) = (apollosim_agc::trig::sin(yaw), apollosim_agc::trig::cos(yaw));
+    Vec3::new(cp * cy, cp * sy, -sp)
 }
 
 impl Model for Csm {
@@ -310,7 +321,10 @@ impl Model for Csm {
                 if self.sps && state.masses.descent > 0.0 {
                     let f = self.sps_direction() * SPS_THRUST;
                     force = force + f;
-                    torque = torque + Vec3::new(-GIMBAL_ARM, 0.0, 0.0).cross(f);
+                    // The centre of gravity lies on the thrust line of the biased nozzle at zero
+                    // gimbal: only the gimbal angle turns the spacecraft.
+                    let turning = gimballed(self.gimbal[0], self.gimbal[1]) * SPS_THRUST;
+                    torque = torque + Vec3::new(-GIMBAL_ARM, 0.0, 0.0).cross(turning);
                     d.flow.descent = -SPS_FLOW;
                 }
                 let firing = self.jets.count();
@@ -375,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sps_gives_its_rated_thrust_along_x() {
+    fn the_sps_gives_its_rated_thrust_along_its_biased_line() {
         let mut csm = Csm::docked();
         csm.advance(
             STEP,
@@ -387,7 +401,14 @@ mod tests {
         );
         let d = csm.derivative(Duration::ZERO, &docked_state());
         let a = SPS_THRUST / DOCKED_MASS;
-        assert!((d.acceleration - Vec3::new(a, 0.0, 0.0)).norm() < 1e-9);
+        assert!((d.acceleration.norm() - a).abs() < 1e-9);
+        // 2.15° up in pitch (toward +Z), 0.95° toward +Y: the nozzle's mechanical bias.
+        let line = d.acceleration * (1.0 / a);
+        assert!(
+            (line.z - 2.15f64.to_radians().sin()).abs() < 1e-6,
+            "{line:?}"
+        );
+        assert!((line.y - 0.95f64.to_radians().sin() * 2.15f64.to_radians().cos()).abs() < 1e-6);
         assert!((d.flow.descent + SPS_FLOW).abs() < 1e-12);
         assert!(d.angular_acceleration.norm() < 1e-12);
         assert!((SPS_THRUST - 91_188.5).abs() < 1.0, "{SPS_THRUST}");

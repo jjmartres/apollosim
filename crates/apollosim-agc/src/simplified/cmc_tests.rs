@@ -221,9 +221,14 @@ impl Craft {
         let mut torque = [0.0; 3];
         let mut force = [0.0; 3];
         if self.on {
+            // The thrust along the biased nozzle; the gimbal alone turns the craft.
+            let line = |p: f64, y: f64| [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()];
             let (p, y) = (self.gimbal[0], self.gimbal[1]);
-            let f = scale([p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], SPS_THRUST);
-            torque = add(torque, cross([-GIMBAL_ARM, 0.0, 0.0], f));
+            let f = scale(line(p + SPS_BIAS[0], y + SPS_BIAS[1]), SPS_THRUST);
+            torque = add(
+                torque,
+                cross([-GIMBAL_ARM, 0.0, 0.0], scale(line(p, y), SPS_THRUST)),
+            );
             force = add(force, f);
         }
         let thrust = 100.0 * 4.448_221_615_260_5;

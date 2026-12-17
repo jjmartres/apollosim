@@ -57,6 +57,12 @@ const NM: f64 = 1852.0;
 pub const SPS_THRUST: f64 = 20_500.0 * 4.448_221_615_260_5;
 /// The SPS gimbal arm, m (the simulation's, research R4).
 pub const GIMBAL_ARM: f64 = (1038.0 - 833.0) * 0.0254;
+/// The SPS thrust line's mechanical bias, pitch and yaw, rad, thrust on [SRC-02 `P40-P47`
+/// PBIAS, YBIAS: −2.15° and +0.95°]: P40 points the nozzle, not the X axis, along VG.
+pub const SPS_BIAS: [f64; 2] = [
+    -2.15 * std::f64::consts::PI / 180.0,
+    0.95 * std::f64::consts::PI / 180.0,
+];
 /// The docked moments of inertia at the docked mass, kg m² [SRC-08 table B-1].
 pub const DOCKED_INERTIA: [f64; 3] = [77_290.0, 721_590.0, 725_330.0];
 /// The docked mass the inertia goes with, kg [SRC-08 table B-1].
@@ -65,6 +71,12 @@ pub const DOCKED_MASS: f64 = 43_893.3;
 pub const MANEUVER_RATE: f64 = 0.5 * std::f64::consts::PI / 180.0;
 /// The rate deadband, rad/s.
 const RATE_DEADBAND: f64 = 0.02 * std::f64::consts::PI / 180.0;
+/// The attitude deadband, rad: 0.2°, narrower than the DAP data's 0.5° (V48 R1 = 21102) since
+/// the simplified P40 does not steer a short burn as Comanche055's does not either, and its
+/// pointing is the burn's.
+const ATTITUDE_DEADBAND: f64 = 0.2 * std::f64::consts::PI / 180.0;
+/// The rate deadband inside the attitude deadband, rad/s.
+const HOLD_RATE_DEADBAND: f64 = 0.1 * std::f64::consts::PI / 180.0;
 /// The attitude the manoeuvre ends within, rad (1°).
 pub const MANEUVER_DONE: f64 = std::f64::consts::PI / 180.0;
 /// Steps over which the body rates are measured (0.2 s).
@@ -154,6 +166,10 @@ pub struct Burn {
     pub ignition: Option<Duration>,
     /// Cutoff, computer clock.
     pub cutoff: Option<Duration>,
+    /// The thrust direction held through the burn, stable-member axes: VG's at ignition. A
+    /// short burn is not steered, as Comanche055's impulsive burns are not [SRC-02 `P40-P47`
+    /// DOSTRULL].
+    pub axis: Option<Vector>,
 }
 
 /// The simplified Command Module Computer.
@@ -221,7 +237,6 @@ impl Default for Cmc {
 }
 
 /// `m` times `v`.
-#[cfg(test)]
 fn apply(m: &Matrix, v: Vector) -> Vector {
     [
         m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
@@ -237,6 +252,29 @@ fn apply_t(m: &Matrix, v: Vector) -> Vector {
         m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2],
         m[0][2] * v[0] + m[1][2] * v[1] + m[2][2] * v[2],
     ]
+}
+
+/// `a` times `b`.
+fn product(a: &Matrix, b: &Matrix) -> Matrix {
+    let mut m = [[0.0; 3]; 3];
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, cell) in row.iter_mut().enumerate() {
+            *cell = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+        }
+    }
+    m
+}
+
+/// `m` transposed.
+fn transpose(m: &Matrix) -> Matrix {
+    columns(m[0], m[1], m[2])
+}
+
+/// The nozzle's axes in body axes: the first the SPS thrust line with its mechanical bias.
+fn nozzle() -> Matrix {
+    use crate::trig::{cos, sin};
+    let (p, y) = (SPS_BIAS[0], SPS_BIAS[1]);
+    pointing([cos(p) * cos(y), cos(p) * sin(y), -sin(p)], [0.0, 0.0, 1.0])
 }
 
 /// Column `k` of `m`.
@@ -652,6 +690,7 @@ impl Cmc {
                     phase: Phase::Attitude,
                     ignition: None,
                     cutoff: None,
+                    axis: None,
                 });
                 self.request(50, 18);
             }
@@ -709,7 +748,9 @@ impl Cmc {
                     let down = self
                         .nav
                         .map_or([0.0, 0.0, 1.0], |n| scale(unit(n.position), -1.0));
-                    self.attitude = Some(pointing(burn.vg, down));
+                    // The nozzle along VG [SRC-02 `P40-P47` S40.2,3].
+                    let along = pointing(burn.vg, down);
+                    self.attitude = Some(product(&along, &transpose(&nozzle())));
                 }
                 self.request = None;
                 self.shown = Some((6, 40));
@@ -938,20 +979,28 @@ impl Cmc {
             if roll_only && axis > 0 {
                 continue;
             }
-            let wanted = (e[axis] * 0.2).clamp(-MANEUVER_RATE, MANEUVER_RATE);
+            // Inside the attitude deadband the DAP lets the spacecraft drift, slowly.
+            let (wanted, band) = if e[axis].abs() < ATTITUDE_DEADBAND {
+                (0.0, HOLD_RATE_DEADBAND)
+            } else {
+                (
+                    (e[axis] * 0.2).clamp(-MANEUVER_RATE, MANEUVER_RATE),
+                    RATE_DEADBAND,
+                )
+            };
             let gap = wanted - self.rates[axis];
-            if gap > RATE_DEADBAND {
+            if gap > band {
                 rotation[axis] = 1;
-            } else if gap < -RATE_DEADBAND {
+            } else if gap < -band {
                 rotation[axis] = -1;
             }
         }
         jets_for(rotation)
     }
 
-    /// The TVC gimbal command steering the thrust onto VG, rad (pitch, yaw).
-    fn tvc(&self, vg: Vector) -> [f64; 2] {
-        let d = apply_t(&self.body, unit(vg));
+    /// The TVC gimbal command holding the thrust on `axis`, rad (pitch, yaw).
+    fn tvc(&self, axis: Vector) -> [f64; 2] {
+        let d = apply_t(&nozzle(), apply_t(&self.body, unit(axis)));
         let scale_inertia = self.mass / DOCKED_MASS;
         let torque = SPS_THRUST * GIMBAL_ARM;
         let (kp, kd) = (1.0, 1.4);
@@ -980,11 +1029,12 @@ impl Cmc {
             Phase::Armed if clock >= tig => {
                 burn.phase = Phase::Burning;
                 burn.ignition = Some(clock);
+                burn.axis = Some(unit(burn.vg));
             }
             Phase::Burning => {
                 let sensed = self.dv;
                 burn.vg = sub(burn.vg, sensed);
-                let thrust_axis = column(&self.body, 0);
+                let thrust_axis = apply(&self.body, column(&nozzle(), 0));
                 // Along the thrust: the pulses' rounding cancels out, where their norms add up.
                 burn.accumulated += dot(sensed, thrust_axis);
                 let along = dot(burn.vg, thrust_axis);
@@ -993,8 +1043,8 @@ impl Cmc {
                     self.cutoff();
                     return (Engine::Off, [0.0; 2]);
                 }
-                let vg = burn.vg;
-                return (Engine::On, self.tvc(vg));
+                let axis = burn.axis.unwrap_or(burn.vg);
+                return (Engine::On, self.tvc(axis));
             }
             _ => {}
         }

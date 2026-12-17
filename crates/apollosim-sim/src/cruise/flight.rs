@@ -71,15 +71,20 @@ impl CmComputer {
                 let s = world.on_platform(&world.state);
                 c.uplink(get, v3(s.position), v3(s.velocity));
             }
-            CmComputer::Comanche(c) => c.uplink(
-                get.as_secs_f64(),
-                jumped,
-                v3(world.state.position),
-                v3(world.state.velocity),
-            ),
+            CmComputer::Comanche(c) => {
+                let _ = jumped;
+                c.uplink(
+                    get.as_secs_f64(),
+                    v3(world.state.position),
+                    v3(world.state.velocity),
+                );
+            }
         }
     }
 }
+
+/// How long after a jump the ground sends the state vector again.
+const REUPLINK: Duration = Duration::from_secs(10);
 
 /// One sample of the cruise, every minute of ground elapsed time.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +187,8 @@ pub struct Cruise {
     residuals_at: Option<SimClock>,
     last_crew: Crew,
     cutoff_at: Option<SimClock>,
+    /// When the ground uplinks the state vector once more after a jump.
+    reuplink_at: Option<Duration>,
 }
 
 impl Cruise {
@@ -197,6 +204,7 @@ impl Cruise {
                 apollosim_agc::emulator::comanche::Comanche::apollo11(&comanche_setup(&world)),
             )),
         };
+        let world_crew = world.crew;
         let mut cruise = Cruise {
             world,
             computer,
@@ -217,8 +225,9 @@ impl Cruise {
             outcome: None,
             said: 0,
             residuals_at: None,
-            last_crew: Crew::default(),
+            last_crew: world_crew,
             cutoff_at: None,
+            reuplink_at: None,
         };
         cruise.uplink(Duration::ZERO);
         cruise.sample();
@@ -405,6 +414,9 @@ impl Cruise {
         let from = self.world.met.elapsed();
         self.world.jump_to(target);
         self.uplink(target - from);
+        // Comanche055 may be integrating its old state vector when the uplink lands and store
+        // the result over it: the ground sends it again a little later.
+        self.reuplink_at = Some(target + REUPLINK);
         self.sample();
         true
     }
@@ -455,6 +467,13 @@ impl Cruise {
             self.cutoff_at = Some(self.world.met);
         }
         self.ground();
+        if self
+            .reuplink_at
+            .is_some_and(|at| self.world.met.elapsed() >= at)
+        {
+            self.reuplink_at = None;
+            self.uplink(Duration::ZERO);
+        }
         let get = self.world.met.elapsed();
         let last = self.trace.last().map_or(0.0, |s| s.get);
         if get.as_secs_f64() - last >= TRACE_EVERY.as_secs_f64() {
@@ -665,28 +684,24 @@ pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad]) -> u8 {
     (50.0 + 30.0 * closeness + 10.0 * within as f64).round() as u8
 }
 
-/// What Comanche055 is loaded with at the start: the state vector and the REFSMMAT.
+/// What Comanche055 is loaded with at the start: the state vector, the REFSMMAT, the weights
+/// after transposition and docking (63,473.0 and 33,294.5 lb, SRC-08 table B-1) and the
+/// ephemerides.
 pub fn comanche_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup {
     let p = world.platform;
     // REFSMMAT: the rows are the stable member's axes in the reference (inertial) frame.
     let x = p.rotate(Vec3::new(1.0, 0.0, 0.0));
     let y = p.rotate(Vec3::new(0.0, 1.0, 0.0));
     let z = p.rotate(Vec3::new(0.0, 0.0, 1.0));
+    let s = &world.state;
     apollosim_agc::emulator::comanche::Setup {
-        position: [
-            world.state.position.x,
-            world.state.position.y,
-            world.state.position.z,
-        ],
-        velocity: [
-            world.state.velocity.x,
-            world.state.velocity.y,
-            world.state.velocity.z,
-        ],
+        position: [s.position.x, s.position.y, s.position.z],
+        velocity: [s.velocity.x, s.velocity.y, s.velocity.z],
         refsmmat: [[x.x, x.y, x.z], [y.x, y.y, y.z], [z.x, z.y, z.z]],
         get: world.get(),
-        csm_mass: csm::DOCKED_MASS - 33_294.5 * csm::LB,
-        lm_mass: 33_294.5 * csm::LB,
+        csm_weight: 63_473.0,
+        lm_weight: 33_294.5,
+        ephemeris: super::padload::ephemeris(),
     }
 }
 

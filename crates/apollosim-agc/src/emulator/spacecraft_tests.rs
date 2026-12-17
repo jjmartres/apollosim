@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::*;
 use crate::Agc;
 use crate::emulator::Computer;
-use crate::io::{Cdu, Clicks, Crew, Deflection, Imu, LandingRadar};
+use crate::io::{Cdu, Clicks, Crew, Deflection, Imu, LandingRadar, ModeControl, Translation};
 
 /// A rope that idles without tripping an alarm, leaving the channels to the tests: a loop that
 /// reads NEWJOB, every interrupt resumed, and T5RUPT every 20 ms.
@@ -481,4 +481,73 @@ fn the_translation_controller_reaches_channel_31() {
     };
     sense(&mut agc, &sensors);
     assert_eq!(agc.cpu().channel(0o31) & 0o7700, 0o7700 & !0o200 & !0o2000);
+}
+
+fn csm() -> Computer {
+    let mut agc = blank();
+    agc.wire_csm();
+    agc
+}
+
+#[test]
+fn the_csm_senses_channels_30_and_31_from_its_switches() {
+    let mut agc = csm();
+    let mut sensors = Sensors::default();
+    sense(&mut agc, &sensors);
+    let ch30 = agc.cpu().channel(0o30);
+    // Inverted: SPS ready, liftoff, guidance release, ISS operate, temperature in limits.
+    for bit in [0o4, 0o20, 0o40, 0o400, 0o1000, 0o40000] {
+        assert_eq!(ch30 & bit, 0, "{bit:o}");
+    }
+    assert_eq!(
+        agc.cpu().channel(0o31) & 0o70000,
+        0o70000,
+        "no mode: all high"
+    );
+    sensors.crew = Crew {
+        mode_control: ModeControl::Auto,
+        thc: Translation { x: 1, y: -1, z: 0 },
+        ..Crew::default()
+    };
+    sense(&mut agc, &sensors);
+    let ch31 = agc.cpu().channel(0o31);
+    assert_eq!(ch31 & 0o70000, 0o30000, "AUTO: bit 15 low");
+    assert_eq!(ch31 & 0o1700, 0o600, "+X and −Y low");
+    sensors.crew.mode_control = ModeControl::AttitudeHold;
+    sense(&mut agc, &sensors);
+    assert_eq!(
+        agc.cpu().channel(0o31) & 0o70000,
+        0o20000,
+        "HOLD: bits 15 and 13 low"
+    );
+}
+
+#[test]
+fn the_csm_fires_its_sps_jets_and_tvc() {
+    let mut agc = csm();
+    let commands = commanded(&mut agc, &[(0o11, 0o10000), (0o5, 0o201), (0o6, 0o1)], &[]);
+    assert_eq!(commands.engine, Engine::On);
+    let fired: Vec<u8> = (1..=16).filter(|&n| commands.jets.fires(n)).collect();
+    let mut expected = vec![CSM_JETS[0][0], CSM_JETS[0][7], CSM_JETS[1][0]];
+    expected.sort_unstable();
+    assert_eq!(fired, expected);
+    // TVC: counts released by channel 14 bits 11 and 12 under the TVC enable (channel 12 bit 8).
+    let commands = commanded(
+        &mut agc,
+        &[(0o12, 0o200), (0o14, 0o6000)],
+        &[(TVCPITCH, 10), (TVCYAW, !4 & 0o77777)],
+    );
+    assert!((commands.tvc[0] - 10.0 * TVC_COUNT).abs() < 1e-12);
+    assert!((commands.tvc[1] + 4.0 * TVC_COUNT).abs() < 1e-12);
+    assert_eq!(agc.cpu().channel(0o14) & 0o6000, 0, "released");
+    assert_eq!(agc.cpu().erasable(0, usize::from(TVCPITCH)), 0, "taken");
+    // Increments add up while the bits are not set again they hold.
+    let commands = commanded(&mut agc, &[(0o14, 0o2000)], &[(TVCPITCH, 5)]);
+    assert!((commands.tvc[0] - 15.0 * TVC_COUNT).abs() < 1e-12);
+    let commands = commanded(&mut agc, &[], &[(TVCPITCH, 5)]);
+    assert!((commands.tvc[0] - 15.0 * TVC_COUNT).abs() < 1e-12);
+    // TVC disabled: the gimbals come back to null.
+    let commands = commanded(&mut agc, &[(0o12, 0), (0o11, 0)], &[]);
+    assert_eq!(commands.tvc, [0.0; 2]);
+    assert_eq!(commands.engine, Engine::Off);
 }

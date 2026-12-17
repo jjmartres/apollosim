@@ -1,9 +1,22 @@
 //! Comanche055, Apollo 11's command module program [SRC-02], on the emulator, set up for the
 //! translunar cruise (APS-104).
 //!
-//! The computer is started (a fresh start, then ten seconds for its restart tasks to settle:
-//! APS-114 research R6). The ground's loads and uplinks are then written into erasable memory,
-//! as the pad loads and the uplinks of the flight were.
+//! The computer is wired to the command and service modules ([`Computer::wire_csm`]), started
+//! (a fresh start, then ten seconds for its restart tasks to settle: APS-114 research R6), and
+//! given the DAP data the crew keyed with V48 (N46 configuration CSM/LM, the four quads; N47 the
+//! two weights; N48 the trims). The ground's loads are then written into erasable memory, as the
+//! pad loads and the uplinks of the flight were:
+//!
+//! - the CSM's state vector (and the LM's, docked: the same), Earth-centred, rectified at its
+//!   epoch, with MOONFLAG and CMOONFLG clear [SRC-02 `ERASABLE_ASSIGNMENTS.agc` RRECTCSM…XKEPCSM];
+//! - REFSMMAT, and REFSMFLG set;
+//! - the lunar and solar ephemerides: TIMEMO, VECOEM (the Moon's position, a ninth-degree
+//!   polynomial in time), RESO, VESO and OMEGAES (the Sun's), with TEPHEM [SRC-02
+//!   `LUNAR_AND_SOLAR_EPHEMERIDES_SUBROUTINES.agc`]; the simulation fits them to its own
+//!   ephemerides ([`Ephemeris`]);
+//! - the clock, TIME2 and TIME1, at the ground elapsed time.
+//!
+//! Erasable addresses are written `bank << 8 | offset`, the offset within the bank's 256 words.
 
 use std::time::Duration;
 
@@ -11,6 +24,57 @@ use super::computer::Computer;
 use crate::Agc;
 use crate::dsky::{Display, Input, Key};
 use crate::io::{Commands, Sensors};
+use crate::reference::Reference;
+
+/// STATE (FLAGWRD0), with MOONFLAG at bit 12.
+const STATE: u16 = 0o74;
+/// FLAGWRD3, with REFSMFLG at bit 13.
+const FLAGWRD3: u16 = 0o77;
+/// FLAGWRD8, with CMOONFLG at bit 12.
+const FLAGWRD8: u16 = 0o104;
+/// MOONFLAG: the Moon is the sphere of influence.
+const MOONFLAG: u16 = 0o4000;
+/// CMOONFLG: the permanent CSM state vector is in the Moon's sphere.
+const CMOONFLG: u16 = 0o4000;
+/// REFSMFLG: REFSMMAT good.
+const REFSMFLG: u16 = 0o10000;
+/// TIME2, then TIME1.
+const TIME2: u16 = 0o24;
+/// RRECTCSM, E3,1554: the CSM's permanent state vector, then the conic and Encke variables.
+const RRECTCSM: u16 = 3 << 8 | 0o154;
+/// RRECTLEM, E3,1626: the LM's.
+const RRECTLEM: u16 = 3 << 8 | 0o226;
+/// TEPHEM, E3,1706: the launch time from the ephemeris epoch, cs, triple precision B-42.
+const TEPHEM: u16 = 3 << 8 | 0o306;
+/// REFSMMAT, E3,1735.
+const REFSMMAT: u16 = 3 << 8 | 0o335;
+/// TIMEMO, E4,1433: the ephemeris polynomial's centre, cs, triple precision B-42.
+const TIMEMO: u16 = 4 << 8 | 0o33;
+/// VECOEM, E4,1436: the Moon's polynomial, ten vectors, the highest power first.
+const VECOEM: u16 = 4 << 8 | 0o36;
+/// RESO, E4,1532: the Sun's position at TIMEMO, m B-38.
+const RESO: u16 = 4 << 8 | 0o132;
+/// VESO, E4,1540: the Sun's velocity at TIMEMO, m/cs B-9.
+const VESO: u16 = 4 << 8 | 0o140;
+/// OMEGAES, E4,1546: the Sun's angular rate, rev/cs B+26.
+const OMEGAES: u16 = 4 << 8 | 0o146;
+
+/// The ground's lunar and solar ephemerides, in the units the simulation uses; [`Comanche`]
+/// scales them [SRC-02 `LUNAR_AND_SOLAR_EPHEMERIDES_SUBROUTINES.agc`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ephemeris {
+    /// The launch time from the ephemeris epoch (TEPHEM), s.
+    pub tephem: f64,
+    /// The centre of the polynomial's range, from the same epoch (TIMEMO), s.
+    pub timemo: f64,
+    /// The Moon's position, Earth-centred, as a polynomial in `u = τ / 2^26` with τ the time
+    /// from TIMEMO in centiseconds: coefficients of `u^0` to `u^9`, m.
+    pub moon: [[f64; 3]; 10],
+    /// The Sun's position at TIMEMO, m (RESO).
+    pub sun: [f64; 3],
+    /// The Sun's velocity at TIMEMO, m/s (VESO).
+    pub sun_velocity: [f64; 3],
+}
 
 /// What the ground loads before the cruise.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,10 +87,12 @@ pub struct Setup {
     pub refsmmat: [[f64; 3]; 3],
     /// Ground elapsed time of the state and of the start, s.
     pub get: f64,
-    /// The command and service modules' mass, kg.
-    pub csm_mass: f64,
-    /// The LM's mass, kg.
-    pub lm_mass: f64,
+    /// The command and service modules' weight, lb (N47 R1).
+    pub csm_weight: f64,
+    /// The LM's weight, lb (N47 R2).
+    pub lm_weight: f64,
+    /// The lunar and solar ephemerides.
+    pub ephemeris: Ephemeris,
 }
 
 /// Comanche055 on the emulator, loaded for the cruise.
@@ -40,16 +106,17 @@ impl Comanche {
     #[must_use]
     pub fn apollo11(setup: &Setup) -> Self {
         let mut comanche = Self::started();
+        comanche.dap_data(setup);
         comanche.load(setup);
         comanche
     }
 
-    /// Comanche055 after a fresh start and RSET, settled.
+    /// Comanche055 wired to the CSM, after a fresh start and RSET, settled.
     fn started() -> Self {
         let rope = apollosim_rope::Rope::comanche055();
-        let mut comanche = Self {
-            computer: Computer::new(Box::new(*rope.banks())),
-        };
+        let mut computer = Computer::new(Box::new(*rope.banks()));
+        computer.wire_csm();
+        let mut comanche = Self { computer };
         comanche.idle(2.0);
         comanche.computer.key(Key::Rset.input());
         comanche.idle(10.0);
@@ -65,15 +132,194 @@ impl Comanche {
         }
     }
 
-    /// Writes the ground's loads.
-    fn load(&mut self, setup: &Setup) {
-        let _ = setup;
+    /// Keys `sequence` at the crew's pace (`V`, `N`, `E`, `P` PRO, `R` RSET, `+`, `-`, digits).
+    fn keys(&mut self, sequence: &str) {
+        for c in sequence.chars() {
+            let key = match c {
+                'V' => Key::Verb,
+                'N' => Key::Noun,
+                'E' => Key::Entr,
+                'P' => Key::Pro,
+                'R' => Key::Rset,
+                '+' => Key::Plus,
+                '-' => Key::Minus,
+                d => Key::Digit(d.to_digit(10).unwrap_or(0) as u8),
+            };
+            self.computer.key(key.input());
+            self.idle(0.5);
+        }
     }
 
-    /// The ground's uplink after a jump of `jumped`: the clock set to `get` and the state
-    /// vector (reference frame) written.
-    pub fn uplink(&mut self, get: f64, jumped: Duration, position: [f64; 3], velocity: [f64; 3]) {
-        let _ = (get, jumped, position, velocity);
+    /// V48, the DAP data load (R03): N46 CSM/LM docked, the four quads; N47 the weights; N48
+    /// the trims as they stand. Then V46, which turns the DAP on with them.
+    fn dap_data(&mut self, setup: &Setup) {
+        self.keys("V48E");
+        self.keys("V21E21102EV22E01111EP");
+        let weight = |w: f64| format!("+{:05}", w.round().clamp(0.0, 99_999.0) as u32);
+        let n47 = format!(
+            "V21E{}EV22E{}EP",
+            weight(setup.csm_weight),
+            weight(setup.lm_weight)
+        );
+        self.keys(&n47);
+        self.keys("P");
+        self.idle(2.0);
+        // V46: the DAP takes the new data.
+        self.keys("V46E");
+        self.idle(2.0);
+    }
+
+    /// Writes the ground's loads.
+    fn load(&mut self, setup: &Setup) {
+        let e = setup.ephemeris;
+        let cs = |s: f64| s * 100.0;
+        self.write_tp(TEPHEM, cs(e.tephem) / 2f64.powi(42));
+        self.write_tp(TIMEMO, cs(e.timemo) / 2f64.powi(42));
+        for (k, coefficient) in (0u16..).zip(e.moon.iter().rev()) {
+            // Descending powers: VECOEM holds u^9 first, in metres B-31.
+            self.write_vector(VECOEM + 6 * k, coefficient.map(|c| c / 2f64.powi(31)));
+        }
+        self.write_vector(RESO, e.sun.map(|c| c / 2f64.powi(38)));
+        self.write_vector(VESO, e.sun_velocity.map(|c| c / 100.0 / 2f64.powi(9)));
+        let (r, v) = (e.sun, e.sun_velocity);
+        let h = [
+            r[1] * v[2] - r[2] * v[1],
+            r[2] * v[0] - r[0] * v[2],
+            r[0] * v[1] - r[1] * v[0],
+        ];
+        let square = |a: [f64; 3]| a.iter().map(|c| c * c).sum::<f64>();
+        let rate = square(h).sqrt() / square(r);
+        self.write_dp(
+            OMEGAES,
+            rate / std::f64::consts::TAU / 100.0 * 2f64.powi(26),
+        );
+        for (row, axis) in (0u16..).zip(setup.refsmmat) {
+            for (column, value) in (0u16..).zip(axis) {
+                self.write_dp(REFSMMAT + 6 * row + 2 * column, value / 2.0);
+            }
+        }
+        self.write(FLAGWRD3, self.read(FLAGWRD3) | REFSMFLG);
+        self.write(STATE, self.read(STATE) & !MOONFLAG);
+        self.write(FLAGWRD8, self.read(FLAGWRD8) & !CMOONFLG);
+        self.write_states(setup.get, setup.position, setup.velocity);
+        self.write_clock(setup.get);
+    }
+
+    /// The ground's uplink after a jump: the clock set to `get` and the state vector
+    /// (reference frame) written, rectified at `get`.
+    pub fn uplink(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3]) {
+        self.write_states(get, position, velocity);
+        self.write_clock(get);
+    }
+
+    /// The CSM's and the LM's state vectors, Earth-centred: positions B29 m, velocities B7
+    /// m/cs, the epoch B28 cs.
+    fn write_states(&mut self, epoch: f64, position: [f64; 3], velocity: [f64; 3]) {
+        for base in [RRECTCSM, RRECTLEM] {
+            for i in 0..42 {
+                self.write(base + i, 0);
+            }
+            for i in 0..3 {
+                let (r, v) = (
+                    position[i] / 2f64.powi(29),
+                    velocity[i] / 100.0 / 2f64.powi(7),
+                );
+                let i = 2 * i as u16;
+                self.write_dp(base + i, r);
+                self.write_dp(base + 6 + i, v);
+                self.write_dp(base + 26 + i, r);
+                self.write_dp(base + 32 + i, v);
+            }
+            self.write_dp(base + 12, epoch * 100.0 / 2f64.powi(28));
+        }
+    }
+
+    /// The CSM's state vector as the computer holds it: position (m), velocity (m/s), its
+    /// epoch (s), Earth- or Moon-centred as the computer reckons it.
+    #[must_use]
+    pub fn csm_state(&self) -> ([f64; 3], [f64; 3], f64) {
+        let mut r = [0.0; 3];
+        let mut v = [0.0; 3];
+        for i in 0..3 {
+            let k = 2 * i as u16;
+            r[i] = self.read_dp(RRECTCSM + k) * 2f64.powi(29);
+            v[i] = self.read_dp(RRECTCSM + 6 + k) * 2f64.powi(7) * 100.0;
+        }
+        let epoch = self.read_dp(RRECTCSM + 12) * 2f64.powi(28) / 100.0;
+        (r, v, epoch)
+    }
+
+    fn read_dp(&self, address: u16) -> f64 {
+        let value = |w: u16| {
+            if w & 0o40000 != 0 {
+                -f64::from(!w & 0o37777)
+            } else {
+                f64::from(w & 0o37777)
+            }
+        };
+        value(self.read(address)) / 16384.0 + value(self.read(address + 1)) / 16384.0 / 16384.0
+    }
+
+    fn write_clock(&mut self, get: f64) {
+        let centiseconds = (get * 100.0).round() as u32;
+        self.write(TIME2, ((centiseconds >> 14) & 0o37777) as u16);
+        self.write(TIME2 + 1, (centiseconds & 0o37777) as u16);
+    }
+
+    fn read(&self, address: u16) -> u16 {
+        self.computer
+            .cpu()
+            .erasable(usize::from(address >> 8), usize::from(address & 0o377))
+    }
+
+    fn write(&mut self, address: u16, word: u16) {
+        self.computer.cpu_mut().set_erasable(
+            usize::from(address >> 8),
+            usize::from(address & 0o377),
+            word,
+        );
+    }
+
+    /// A fraction in (−1, 1) as `N` one's-complement words of 14 bits and a sign, the most
+    /// significant first, each carrying the sign.
+    fn words<const N: usize>(fraction: f64) -> [u16; N] {
+        let negative = fraction < 0.0;
+        let mut rest = fraction.abs();
+        let mut out = [0u16; N];
+        for (i, word) in out.iter_mut().enumerate() {
+            rest *= 16384.0;
+            let whole = if i + 1 == N {
+                rest.round()
+            } else {
+                rest.floor()
+            };
+            let magnitude = (whole as u16).min(0o37777);
+            rest -= whole;
+            *word = if negative {
+                !magnitude & 0o77777
+            } else {
+                magnitude
+            };
+        }
+        out
+    }
+
+    fn write_dp(&mut self, address: u16, fraction: f64) {
+        let [high, low] = Self::words::<2>(fraction);
+        self.write(address, high);
+        self.write(address + 1, low);
+    }
+
+    fn write_tp(&mut self, address: u16, fraction: f64) {
+        for (i, word) in (0u16..).zip(Self::words::<3>(fraction)) {
+            self.write(address + i, word);
+        }
+    }
+
+    fn write_vector(&mut self, address: u16, v: [f64; 3]) {
+        for (i, c) in (0u16..).zip(v) {
+            self.write_dp(address + 2 * i, c);
+        }
     }
 
     /// The computer, to inspect it.
@@ -99,5 +345,89 @@ impl Agc for Comanche {
 
     fn step(&mut self, dt: Duration, sensors: &Sensors) -> Commands {
         self.computer.step(dt, sensors)
+    }
+
+    /// The command module's verbs, nouns and programs used in the cruise, which Comanche055
+    /// has too.
+    fn reference(&self) -> Reference {
+        crate::simplified::cmc::REFERENCE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DAPDATR1, E6,1466.
+    const DAPDATR1: u16 = 6 << 8 | 0o66;
+    /// DAPDATR2, E6,1467.
+    const DAPDATR2: u16 = 6 << 8 | 0o67;
+    /// LEMMASS, E6,1473: kg B16.
+    const LEMMASS: u16 = 6 << 8 | 0o73;
+    /// CSMMASS, E6,1474: kg B16.
+    const CSMMASS: u16 = 6 << 8 | 0o74;
+
+    fn setup() -> Setup {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        Setup {
+            position: [7_000_000.0, -1_500_000.0, 250_000.0],
+            velocity: [1_200.0, 7_300.0, -400.0],
+            refsmmat: [[s, s, 0.0], [-s, s, 0.0], [0.0, 0.0, 1.0]],
+            get: 9_240.0,
+            csm_weight: 63_473.0,
+            lm_weight: 33_294.5,
+            ephemeris: Ephemeris {
+                tephem: 1_000_000.0,
+                timemo: 1_144_000.0,
+                moon: [[0.0; 3]; 10],
+                sun: [1.5e11, 0.0, 0.0],
+                sun_velocity: [0.0, 29_800.0, 0.0],
+            },
+        }
+    }
+
+    #[test]
+    fn the_set_up_loads_the_state_vector_refsmmat_and_dap_data() {
+        let mut comanche = Comanche::apollo11(&setup());
+        let (r, v, epoch) = comanche.csm_state();
+        let s = setup();
+        for i in 0..3 {
+            assert!((r[i] - s.position[i]).abs() < 1.0, "{r:?}");
+            assert!((v[i] - s.velocity[i]).abs() < 0.01, "{v:?}");
+        }
+        assert!((epoch - s.get).abs() < 0.01, "{epoch}");
+        let cell = |c: &Comanche, a: u16| c.read_dp(a) * 2.0;
+        assert!((cell(&comanche, REFSMMAT) - s.refsmmat[0][0]).abs() < 1e-8);
+        assert!((cell(&comanche, REFSMMAT + 2) - s.refsmmat[0][1]).abs() < 1e-8);
+        assert!((cell(&comanche, REFSMMAT + 6) - s.refsmmat[1][0]).abs() < 1e-8);
+        assert_ne!(comanche.read(FLAGWRD3) & REFSMFLG, 0, "REFSMMAT good");
+        assert_eq!(comanche.read(STATE) & MOONFLAG, 0, "Earth-centred");
+        // DAP data: CSM and LM docked (R1 21102), the weights in kg B16.
+        assert_eq!(comanche.read(DAPDATR1), 0o21102);
+        assert_eq!(comanche.read(DAPDATR2), 0o01111);
+        let kg = |w: u16| f64::from(w) * 65_536.0 / 16_384.0 / 0.453_592_37;
+        assert!((kg(comanche.read(CSMMASS)) - s.csm_weight).abs() < 10.0);
+        assert!((kg(comanche.read(LEMMASS)) - s.lm_weight).abs() < 10.0);
+        assert_eq!(comanche.computer().cpu().restarts(), 0);
+        // The clock reads the GET; the uplink moves it and the state.
+        comanche.uplink(20_000.0, [8e6, 0.0, 0.0], [0.0, 7_000.0, 0.0]);
+        let (r, _, epoch) = comanche.csm_state();
+        assert!((r[0] - 8e6).abs() < 1.0 && (epoch - 20_000.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn fractions_round_trip_through_their_words() {
+        for f in [0.0, 0.5, -0.25, 0.123_456_789, -0.987_654_321] {
+            let [h, l] = Comanche::words::<2>(f);
+            let value = |w: u16| {
+                if w & 0o40000 != 0 {
+                    -f64::from(!w & 0o37777)
+                } else {
+                    f64::from(w)
+                }
+            };
+            let back = value(h) / 16384.0 + value(l) / 16384.0 / 16384.0;
+            assert!((back - f).abs() < 1e-8, "{f} {back}");
+        }
     }
 }
