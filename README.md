@@ -40,10 +40,9 @@ The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — pres
   reticle and its degree graduations, the lunar surface rendered in Unicode braille.
 - **Flight instruments** — FDAI attitude ball, altitude / altitude-rate tapes,
   fuel, thrust, mission event timer.
-- **Real flight software** — the powered descent can be flown with the original *Luminary099*
-  (LM) program running on an AGC emulator, built from the source published in
-  [jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11); *Comanche055* (CM) is the
-  long-term goal.
+- **Real flight software** — the LM can be flown with the original *Luminary099* and the CM with
+  *Comanche055*, both running on an AGC emulator, built from the source published in
+  [jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11).
 - **Traceable to the record** — values, procedures and alarms come from primary sources (flight
   software, mission report, LM handbooks, Lunar Surface Journal), listed in
   [`docs/sources.md`](docs/sources.md).
