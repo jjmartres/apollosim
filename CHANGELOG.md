@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - Entry and splashdown (APS-105): phase 09 of Apollo 11 can be flown, from GET 194:40:00 on the
