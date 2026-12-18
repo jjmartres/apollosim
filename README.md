@@ -10,19 +10,9 @@
 A graphical **terminal** simulator of the Apollo missions, written in Rust, built
 around the **Apollo Guidance Computer (AGC)**.
 
-> **Status:** pre-flight. The project is being bootstrapped; watch the Apollo 11 descent replay on
-> the [website](https://jjmartres.github.io/apollosim/), and see
-> the [roadmap](docs/roadmap.md) and the [contribution guide](CONTRIBUTING.md).
-
 ## Preview
 
 ![A saved flight resumed in P64, landed by the computer at ten times real time, then the debrief against Apollo 11](assets/demo.gif)
-
-> Recorded with [VHS](https://github.com/charmbracelet/vhs) by `scripts/demo.sh` from
-> `demo/landing.tape`; each release attaches a fresh recording.
-
-> Mock-ups of the target interface, rendered by `cargo run --example mockup`
-> (regenerate the images with `scripts/screenshots.sh`).
 
 ![Powered descent, P64 approach with the Landing Point Designator](assets/screenshots/descent-p64-mocha.png)
 
@@ -50,10 +40,9 @@ The UI ships with the four [Catppuccin](https://catppuccin.com) flavors — pres
   reticle and its degree graduations, the lunar surface rendered in Unicode braille.
 - **Flight instruments** — FDAI attitude ball, altitude / altitude-rate tapes,
   fuel, thrust, mission event timer.
-- **Real flight software** — the powered descent can be flown with the original *Luminary099*
-  (LM) program running on an AGC emulator, built from the source published in
-  [jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11); *Comanche055* (CM) is the
-  long-term goal.
+- **Real flight software** — the LM can be flown with the original *Luminary099* and the CM with
+  *Comanche055*, both running on an AGC emulator, built from the source published in
+  [jjmartres/Apollo-11](https://github.com/jjmartres/Apollo-11).
 - **Traceable to the record** — values, procedures and alarms come from primary sources (flight
   software, mission report, LM handbooks, Lunar Surface Journal), listed in
   [`docs/sources.md`](docs/sources.md).
