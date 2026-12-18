@@ -10,19 +10,9 @@
 A graphical **terminal** simulator of the Apollo missions, written in Rust, built
 around the **Apollo Guidance Computer (AGC)**.
 
-> **Status:** pre-flight. The project is being bootstrapped; watch the Apollo 11 descent replay on
-> the [website](https://jjmartres.github.io/apollosim/), and see
-> the [roadmap](docs/roadmap.md) and the [contribution guide](CONTRIBUTING.md).
-
 ## Preview
 
 ![A saved flight resumed in P64, landed by the computer at ten times real time, then the debrief against Apollo 11](assets/demo.gif)
-
-> Recorded with [VHS](https://github.com/charmbracelet/vhs) by `scripts/demo.sh` from
-> `demo/landing.tape`; each release attaches a fresh recording.
-
-> Mock-ups of the target interface, rendered by `cargo run --example mockup`
-> (regenerate the images with `scripts/screenshots.sh`).
 
 ![Powered descent, P64 approach with the Landing Point Designator](assets/screenshots/descent-p64-mocha.png)
 
