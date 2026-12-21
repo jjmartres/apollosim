@@ -53,6 +53,7 @@
         <div id="download" class="dl" data-version="@VERSION@">
           <a id="dl-main" class="dl-button" href="https://github.com/jjmartres/apollosim/releases/tag/@VERSION@">Download apollosim</a>
           <p class="dl-other"><a href="https://github.com/jjmartres/apollosim/releases/tag/@VERSION@">Other platforms</a></p>
+          <p class="dl-cmd mono">brew install jjmartres/tap/apollosim<br>cargo install apollosim</p>
         </div>
       </div>
 
@@ -170,10 +171,12 @@
             Rust, every behaviour traced to the historical record.</p>
         </div>
       </div>
-      <p class="note"><strong>Status: in development.</strong> Built from the main branch, the
-        Apollo 11 powered descent can be flown from PDI to touchdown, saved and resumed, then
-        debriefed against the real one and replayed; the first release candidate
-        still opens a splash screen. The simulator is being built epic by epic (see the
+      <p class="note"><strong>Status: released.</strong> Apollo&nbsp;11's translunar coast
+        (the midcourse corrections and the star alignment), powered descent, ascent, rendezvous
+        and entry to splashdown can be flown, on the simplified computer or the original flight
+        software. Every
+        release ships archives for Linux, macOS and Windows, Debian and RPM packages, a Homebrew
+        formula and the crates on crates.io (see the
         <a href="https://github.com/jjmartres/apollosim/blob/main/docs/roadmap.md">roadmap</a>).</p>
     </section>
 
@@ -183,8 +186,8 @@
         <img src="demo.gif" loading="lazy" width="1480" height="1010" alt="Recorded demo: a saved flight resumed in the P64 approach, landed by the computer at ten times real time, then the debrief against Apollo 11 with a score">
         <figcaption>The simulator itself, recorded: a saved flight resumed in P64, landed by the computer at ×10, then the debrief against Apollo&nbsp;11</figcaption>
       </figure>
-      <p>Mock-ups of the target interface, rendered from the project's widgets. They follow the
-        theme of this page: Latte in light, Mocha in dark.</p>
+      <p>Screens rendered from the project's widgets. They follow the theme of this page: Latte in
+        light, Mocha in dark.</p>
       <div class="shots">
         <figure>
           <img class="shot-light" src="screenshots/mission-select-latte.png" loading="lazy" width="1468" height="1007" alt="Mission select screen">

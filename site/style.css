@@ -780,6 +780,13 @@ header.top nav a:hover {
   color: var(--subtext0);
 }
 
+.hero .dl-cmd {
+  margin: 0.55rem auto 0;
+  font-size: 0.85rem;
+  color: var(--subtext1);
+  user-select: all;
+}
+
 /* ---------- Sections ---------- */
 
 section.block {
