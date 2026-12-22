@@ -31,7 +31,7 @@ on its own branch, and governed by the project constitution (APS-2).
 | Key | Epic | Release | Points |
 | --- | --- | --- | --- |
 | [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 32 |
-| [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 29 |
+| [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 37 |
 | [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
 | [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 52 |
 | [APS-40](#aps-40--epic-lm-flight-dynamics) | LM flight dynamics | v0.2 | 37 |
@@ -458,6 +458,38 @@ learn the controls without leaving the simulator.
 
 - `?` toggles an overlay listing every key binding by context.
 - The footer bar always shows the most relevant bindings for the current screen.
+
+### APS-115 · [Story] Next-action hints
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Medium |
+| Story points | 8 |
+| Labels | `tui`, `ux`, `scenario` |
+| Depends on | APS-16, APS-72, APS-87, APS-102, APS-103, APS-104, APS-105, APS-106, APS-113 |
+
+**User story:** As a player, I want the cockpit to suggest the next expected action with the
+exact keys, so that every mission is fun to fly without knowing the checklists by heart.
+
+**Acceptance criteria**
+
+- A one-line NEXT hint above the key bar, in every flight screen and the DSKY sandbox, gives the
+  action, why the crew did it and the exact keys.
+- Every flyable phase is covered, on every computer: the Apollo 11, 12 and 14 descents, the
+  ascent, the rendezvous, the translunar coast and the entry.
+- An operator error (OPR ERR) or a program alarm turns the hint into how to recover; the end of a
+  flight points to the debrief.
+- Hints are drawn from what the player sees only and never change the flight.
+- On by default; `h` toggles them, the settings file keeps the choice (`hints`), `--no-hints`
+  wins over the file.
+- At the minimum terminal sizes the hint shares the key bar row; one row more gives it its own.
+- The scripted crews' tests check that the hint names the keys they press at each decision.
+
+**Delivered** (specs/115-next-hints): as noted. The hints are drawn by `apollosim_sim::hints` from
+a `Situation` the flight builds, so they read only what the player sees; every scripted crew
+checks, before each PRO, ENTR, load, ABORT STAGE, jump or MARK, that the hint names it. The
+mission select footer lists `h hints`; the cockpit's key bar leaves it to the help.
 
 ---
 

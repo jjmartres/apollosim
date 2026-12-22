@@ -19,6 +19,8 @@ pub enum Action {
     Slower,
     View,
     Theme,
+    /// Shows or hides the NEXT hints (APS-115).
+    Hints,
     Help,
     /// Opens the verb/noun reference.
     Reference,
@@ -586,6 +588,15 @@ pub const BINDINGS: &[Binding] = &[
         Action::Theme,
     ),
     bind(
+        "View",
+        "h",
+        "NEXT hints (the next expected action and its keys) on or off, saved for the next start",
+        None,
+        Any,
+        &[Char('h')],
+        Action::Hints,
+    ),
+    bind(
         "General",
         "/",
         "Verb, noun and program reference: type to filter, arrows scroll, Esc closes",
@@ -727,7 +738,7 @@ pub const DEBRIEF_FOOTER: [Hint<'static>; 5] = [
 ];
 
 /// The footer of the mission select screen.
-pub const SELECT_FOOTER: [Hint<'static>; 5] = [
+pub const SELECT_FOOTER: [Hint<'static>; 6] = [
     Hint {
         key: "↑↓",
         label: "select",
@@ -742,6 +753,11 @@ pub const SELECT_FOOTER: [Hint<'static>; 5] = [
         key: "t",
         label: "theme",
         priority: 6,
+    },
+    Hint {
+        key: "h",
+        label: "hints",
+        priority: 5,
     },
     Hint {
         key: "?",
@@ -865,6 +881,7 @@ mod tests {
             Action::Slower,
             Action::View,
             Action::Theme,
+            Action::Hints,
             Action::Help,
             Action::Quit,
         ] {
@@ -893,6 +910,7 @@ mod tests {
         both(Char(' '), Action::Pause);
         both(Tab, Action::View);
         both(Char('t'), Action::Theme);
+        both(Char('h'), Action::Hints);
         both(Char('?'), Action::Help);
         both(Char('q'), Action::Quit);
         both(Esc, Action::Quit);

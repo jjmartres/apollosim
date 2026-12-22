@@ -6,6 +6,8 @@
 //! 7-III; SRC-41], the P52's star angle difference within 0.02° and the platform within 0.02°
 //! of the REFSMMAT after it.
 
+mod common;
+
 use std::time::Duration;
 
 use apollosim_agc::{
@@ -58,6 +60,7 @@ fn tenths(v: f64) -> String {
 struct Crew {
     queue: Vec<Key>,
     wait: u64,
+    hints: common::Hints,
 }
 
 impl Crew {
@@ -65,6 +68,7 @@ impl Crew {
         Crew {
             queue: Vec::new(),
             wait: 0,
+            hints: common::Hints::default(),
         }
     }
 
@@ -76,7 +80,13 @@ impl Crew {
         self.queue.is_empty()
     }
 
+    /// The crew is about to key `what`: the hint must say it.
+    fn expect(&mut self, cruise: &Cruise, what: &str) {
+        self.hints.expect(&cruise.situation(), what);
+    }
+
     fn step(&mut self, cruise: &mut Cruise) {
+        self.hints.see(&cruise.situation());
         if self.wait > 0 {
             self.wait -= 1;
         } else if !self.queue.is_empty() {
@@ -101,6 +111,15 @@ impl Crew {
             shown(cruise.display())
         );
     }
+}
+
+/// A `V25E…E…E…EP` load as the hint writes it: `V25E +00004E +00040E +00100E`.
+fn said(load: &str) -> String {
+    let words: Vec<&str> = load["V25E".len()..load.len() - 1]
+        .split('E')
+        .filter(|w| !w.is_empty())
+        .collect();
+    format!("V25E {}E", words.join("E "))
 }
 
 fn shown(d: &Display) -> (String, String, bool) {
@@ -138,6 +157,7 @@ fn fly(crew: &mut Crew, cruise: &mut Cruise, pad: &Pad) -> f64 {
     let mut p40 = false;
     let mut since_p30: Option<u64> = None;
     let mut after_burn = 0;
+    crew.expect(cruise, "V37E30E");
     crew.push("V37E30E");
     let mut seen = (String::new(), String::new(), false);
     let mut last_answer: Option<(String, String)> = None;
@@ -197,17 +217,34 @@ fn fly(crew: &mut Crew, cruise: &mut Cruise, pad: &Pad) -> f64 {
                 continue;
             }
             match (v.as_str(), n.as_str()) {
-                ("06", "33") if first => crew.push(&n33),
-                ("06", "81") if first => crew.push(&n81),
+                ("06", "33") if first => {
+                    crew.expect(cruise, &said(&n33));
+                    crew.push(&n33);
+                }
+                ("06", "81") if first => {
+                    crew.expect(cruise, &said(&n81));
+                    crew.push(&n81);
+                }
                 ("06", "42") | ("16", "45") => {
+                    crew.expect(cruise, "p (PRO)");
                     crew.push("P");
                     since_p30 = Some(0);
                 }
-                ("50", "18") if first => crew.push("P"),
-                ("50", "18") => crew.push("E"),
-                ("50", "25") | ("99", "40") | ("16", "40") | ("16", "85") => crew.push("P"),
+                ("50", "18") if first => {
+                    crew.expect(cruise, "p (PRO)");
+                    crew.push("P");
+                }
+                ("50", "18") => {
+                    crew.expect(cruise, "⏎ (ENTR)");
+                    crew.push("E");
+                }
+                ("50", "25") | ("99", "40") | ("16", "40") | ("16", "85") => {
+                    crew.expect(cruise, "p (PRO)");
+                    crew.push("P");
+                }
                 // Comanche055 asks for the next program at the end of P30.
                 ("37", _) if !p40 && since_p30.is_some() => {
+                    crew.expect(cruise, "40E");
                     crew.push("V37E40E");
                     p40 = true;
                 }
@@ -219,6 +256,7 @@ fn fly(crew: &mut Crew, cruise: &mut Cruise, pad: &Pad) -> f64 {
         }
         // P30 done: no more questions for a while, then P40.
         if !p40 && since_p30.is_some_and(|at| at > 150) {
+            crew.expect(cruise, "V37E40E");
             crew.push("V37E40E");
             p40 = true;
         }
@@ -281,6 +319,7 @@ fn centre_and_mark(cruise: &mut Cruise, code: u8) {
 fn align(crew: &mut Crew, cruise: &mut Cruise) {
     let stars = [("36", 30u8), ("37", 31u8)];
     let mut star = 0;
+    crew.expect(cruise, "V37E52E");
     crew.push("V37E52E");
     let mut seen = None;
     let mut standing = 0;
@@ -328,16 +367,25 @@ fn align(crew: &mut Crew, cruise: &mut Cruise) {
         match (v.as_str(), n.as_str(), flashing) {
             ("04", "06", true) if !cruise.display().r[1].text().trim().is_empty() => {
                 let option = cruise.display().r[1].text();
-                crew.push(if option.trim() == "00003" {
+                let keys = if option.trim() == "00003" {
                     "P"
                 } else {
                     "V22E3E"
-                });
+                };
+                crew.expect(cruise, if keys == "P" { "p (PRO)" } else { keys });
+                crew.push(keys);
             }
             ("50", "25", true) => match r1.trim() {
-                "00015" => crew.push("E"),
-                "00016" => crew.push("P"),
+                "00015" => {
+                    crew.expect(cruise, "⏎ (ENTR)");
+                    crew.push("E");
+                }
+                "00016" => {
+                    crew.expect(cruise, "p (PRO)");
+                    crew.push("P");
+                }
                 "00014" => {
+                    crew.expect(cruise, "⏎ (ENTR)");
                     crew.push("E");
                     // P52 ends: the simplified CMC goes to P00, Comanche asks for a program
                     // (flashing V37), left for the next burn's.
@@ -350,20 +398,29 @@ fn align(crew: &mut Crew, cruise: &mut Cruise) {
             },
             ("01", "70", true) => {
                 if r1.trim() == format!("000{}", code.0) {
+                    crew.expect(cruise, "y (optics CMC)");
                     let mut c = cruise.optics_controls();
                     c.mode = OpticsMode::Cmc;
                     cruise.set_optics(c);
                     crew.push("P");
                 } else {
+                    crew.expect(cruise, &format!("V21E{}E", code.0));
                     crew.push(&format!("V21E{}E", code.0));
                 }
             }
-            ("51", _, true) => centre_and_mark(cruise, code.1),
+            ("51", _, true) => {
+                crew.expect(cruise, "M (MARK)");
+                centre_and_mark(cruise, code.1);
+            }
             ("01", "71", true) => {
+                crew.expect(cruise, "p (PRO)");
                 crew.push("P");
                 star += 1;
             }
-            ("06", "05", true) | ("06", "93", true) => crew.push("P"),
+            ("06", "05", true) | ("06", "93", true) => {
+                crew.expect(cruise, "p (PRO)");
+                crew.push("P");
+            }
             _ => continue,
         }
         last_answer = Some(key);
@@ -383,6 +440,7 @@ fn fly_cruise(computer: ComputerChoice) -> Cruise {
         ..Options::default()
     });
     let mut crew = Crew::new();
+    crew.expect(&cruise, "V16N62E");
     crew.push("V16N62E");
     // TLI: watched.
     crew.until(&mut cruise, 60_000, |c| c.world.docked());

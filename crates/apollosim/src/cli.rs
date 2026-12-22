@@ -1,6 +1,6 @@
 //! Command-line handling: non-interactive flags (`--version`, `--help`), the display options
-//! (`--theme`, `--no-nerd-font`, `--colors`), the `--apollo11-alarms` option, the `dsky` command,
-//! and dispatch to the interactive screen.
+//! (`--theme`, `--no-nerd-font`, `--colors`, `--no-hints`), the `--apollo11-alarms` option, the
+//! `dsky` command, and dispatch to the interactive screen.
 //!
 //! Every decision lives here, with injected output streams and screen launcher, so that it is
 //! fully tested; `main` only wires the real ones.
@@ -105,6 +105,9 @@ fn parse(args: Vec<OsString>) -> Result<Command, String> {
             "--no-nerd-font" if inline.is_none() && options.nerd_font.is_none() => {
                 options.nerd_font = Some(false);
             }
+            "--no-hints" if inline.is_none() && options.hints.is_none() => {
+                options.hints = Some(false);
+            }
             "--apollo11-alarms" if inline.is_none() && !options.apollo11_alarms => {
                 options.apollo11_alarms = true;
             }
@@ -142,6 +145,7 @@ Options:
                         latte, frappe, macchiato or mocha
       --no-nerd-font    Plain glyphs, for fonts without the Nerd Font symbols
       --colors <mode>   auto (detected, the default), truecolor or 256
+      --no-hints        No NEXT line suggesting the next action (h shows it)
       --apollo11-alarms Re-live Apollo 11's 1201/1202 alarms: the guidance
                         computer carries the descent workload while the
                         rendezvous radar steals 15% of its time; key a
@@ -154,10 +158,11 @@ Options:
 /// The text after the Keys section.
 const SETTINGS_TEXT: &str = "\
 Settings:
-  The theme chosen with t is saved in settings.toml, in the configuration
-  folder: $XDG_CONFIG_HOME/apollosim or ~/.config/apollosim on Linux,
-  ~/Library/Application Support/apollosim on macOS, %APPDATA%\\apollosim on
-  Windows. Add these lines to it to keep the display options:
+  The theme chosen with t and the hints turned on or off with h are saved
+  in settings.toml, in the configuration folder: $XDG_CONFIG_HOME/apollosim
+  or ~/.config/apollosim on Linux, ~/Library/Application Support/apollosim
+  on macOS, %APPDATA%\\apollosim on Windows. Add these lines to it to keep
+  the display options:
     nerd_font = false
     colors = \"256\"
   Options on the command line win over the file.
@@ -222,6 +227,8 @@ mod tests {
         let options = |args: &[&str]| run_options(args, Ok(())).3.unwrap();
         assert_eq!(options(&[]), Options::default());
         assert_eq!(options(&["--no-nerd-font"]).nerd_font, Some(false));
+        assert_eq!(options(&["--no-hints"]).hints, Some(false));
+        assert_eq!(options(&[]).hints, None);
         for (args, mode) in [
             (&["--colors", "256"][..], ColorMode::Palette256),
             (&["--colors=truecolor"], ColorMode::TrueColor),
@@ -236,6 +243,7 @@ mod tests {
                 theme: Some(Flavor::Latte),
                 nerd_font: Some(false),
                 colors: Some(ColorMode::Palette256),
+                hints: None,
                 screen: Screen::Missions,
                 apollo11_alarms: false,
             }
@@ -259,6 +267,14 @@ mod tests {
             (
                 &["--no-nerd-font=yes"],
                 "error: unexpected argument '--no-nerd-font=yes'",
+            ),
+            (
+                &["--no-hints", "--no-hints"],
+                "error: unexpected argument '--no-hints'",
+            ),
+            (
+                &["--no-hints=yes"],
+                "error: unexpected argument '--no-hints=yes'",
             ),
         ] {
             let (status, _, err, launched) = run_options(args, Ok(()));
@@ -363,6 +379,7 @@ mod tests {
             assert!(out.contains("--theme <flavor>"));
             for option in [
                 "--no-nerd-font",
+                "--no-hints",
                 "--colors <mode>",
                 "nerd_font = false",
                 "colors = ",

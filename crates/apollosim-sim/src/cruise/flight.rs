@@ -598,6 +598,37 @@ impl Cruise {
             .into_iter()
     }
 
+    /// What the player can see, for the next-action hints (APS-115). Reads only.
+    pub fn situation(&self) -> crate::hints::Situation {
+        use crate::hints::{Context, Events, PadLoads, Situation};
+        let now = self.world.met.elapsed();
+        let pad = self
+            .current_pad()
+            .filter(|p| !self.burns.iter().any(|b| b.name == p.plan.name))
+            .map(|p| PadLoads::new(p.plan.name, p.plan.tig, p.dv_ft()));
+        Situation {
+            context: if self.is_entry() {
+                Context::Entry
+            } else {
+                Context::Translunar
+            },
+            display: *self.display(),
+            program: self.program(),
+            alarm: None,
+            get: now,
+            pad,
+            jump: self.jump_target().is_some(),
+            events: Events {
+                tli_over: self.is_entry() || now >= super::world::TLI_CUTOFF,
+                burning: self.world.burning(),
+                p52_due: now >= P52_EVENT && self.alignment.residual.is_none(),
+                separated: self.world.separated(),
+                over: self.outcome.is_some(),
+                ..Events::default()
+            },
+        }
+    }
+
     /// Whether P52 runs: shown on PROG, and not ended (Comanche ends it on a flashing V37).
     fn in_p52(&self) -> bool {
         let d = self.display();

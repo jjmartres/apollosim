@@ -6,6 +6,8 @@
 //! P65 and P67 but not P66, the drogues between 195:11:00 and 195:13:30 and the splashdown
 //! between 195:16:30 and 195:20:30 [SRC-08, SRC-43].
 
+mod common;
+
 use std::{collections::BTreeSet, time::Duration};
 
 use apollosim_agc::dsky::Key;
@@ -55,7 +57,10 @@ fn fly(computer: ComputerChoice) -> Flown {
         cruise.jump_target(),
         Some(reentry::SEPARATION - Duration::from_secs(120))
     );
+    let mut hints = common::Hints::default();
+    hints.expect(&cruise.situation(), "j ");
     assert!(cruise.jump());
+    hints.expect(&cruise.situation(), "V37E61E");
     let mut queue = keys("V37E61E");
     let (mut wait, mut same, mut shown) = (0u64, 0u64, String::new());
     let mut programs = BTreeSet::new();
@@ -65,6 +70,7 @@ fn fly(computer: ComputerChoice) -> Flown {
         if cruise.outcome().is_some() {
             break;
         }
+        hints.see(&cruise.situation());
         let d = *cruise.display();
         // The registers may count (TTE on N63, ROLLC on N69): the display holds once its verb
         // and noun do, the registers filled in by then.
@@ -89,9 +95,11 @@ fn fly(computer: ComputerChoice) -> Flown {
             wait = KEY_EVERY;
         } else if d.flashing && same > SETTLE && d.noun.text() != "67" {
             // PRO on every flashing display but the last, V16N67.
+            hints.expect(&cruise.situation(), "p (PRO)");
             queue = keys("P");
         }
         if cruise.world.separated() && cruise.jump_target().is_some() {
+            hints.expect(&cruise.situation(), "j ");
             assert_eq!(
                 cruise.jump_target(),
                 Some(reentry::ENTRY_INTERFACE - Duration::from_secs(120))

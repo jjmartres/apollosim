@@ -395,3 +395,22 @@ fn at_att_hold_the_crew_rolls_the_cm() {
     let replay = Cruise::replaying(cruise.recording());
     assert!(replay.is_replay());
 }
+
+#[test]
+fn the_situation_reads_a_fresh_cruise() {
+    use crate::hints::Context;
+    let cruise = Cruise::new(options());
+    let s = cruise.situation();
+    assert_eq!(s.context, Context::Translunar);
+    assert_eq!(s.display, *cruise.display());
+    assert_eq!((s.program, s.alarm, s.get), (0, None, START));
+    assert!(s.pad.is_none() && !s.jump);
+    assert!(!s.events.tli_over && !s.events.p52_due && !s.events.over);
+    let entry = Cruise::new(Options {
+        phase: FlightPhase::Entry,
+        ..Options::default()
+    });
+    let s = entry.situation();
+    assert_eq!(s.context, Context::Entry);
+    assert!(s.jump && s.events.tli_over && !s.events.separated);
+}

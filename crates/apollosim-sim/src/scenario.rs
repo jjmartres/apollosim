@@ -1448,6 +1448,44 @@ impl Flight {
         self.site_updated
     }
 
+    /// What the player can see, for the next-action hints (APS-115). Reads only.
+    pub fn situation(&self) -> crate::hints::Situation {
+        use crate::hints::{Context, Events, Situation};
+        let touchdown = self.sim.touchdown();
+        let (context, burning, over) = match self.options.phase {
+            FlightPhase::Ascent => (Context::Ascent, self.aps().is_on(), self.rest.is_some()),
+            FlightPhase::Rendezvous => (Context::Rendezvous, false, self.rest.is_some()),
+            _ => (
+                Context::Descent(self.options.mission),
+                self.sim.model().inner().inner().0.is_on(),
+                touchdown.assessment().is_some() && !touchdown.landed(),
+            ),
+        };
+        Situation {
+            context,
+            display: *self.display(),
+            program: self.program(),
+            alarm: latest_alarm(self.alarms()),
+            get: self.get().elapsed(),
+            pad: None,
+            jump: false,
+            events: Events {
+                burning,
+                burns_flown: self
+                    .burns()
+                    .iter()
+                    .filter(|b| b.name != rendezvous::BRAKING)
+                    .count(),
+                landed: touchdown.landed(),
+                site_update: self.options.site_update
+                    && self.options.mission.descent().update.is_some()
+                    && !self.site_updated,
+                over,
+                ..Events::default()
+            },
+        }
+    }
+
     /// Adds the flight now to the trace.
     fn sample(&mut self) {
         let s = self.sim.state();
@@ -2257,5 +2295,32 @@ mod tests {
         flight.crew_mut().abort = true;
         flight.step();
         assert!(flight.sim.crew().abort);
+    }
+
+    #[test]
+    fn the_situation_reads_a_fresh_flight_of_each_lm_phase() {
+        use crate::hints::Context;
+        let descent = Flight::new(Options::default());
+        let s = descent.situation();
+        assert_eq!(s.context, Context::Descent(Mission::Apollo11));
+        assert_eq!(s.display, *descent.display());
+        assert_eq!(
+            (s.program, s.get),
+            (descent.program(), descent.get().elapsed())
+        );
+        assert!(s.pad.is_none() && !s.jump && s.alarm.is_none());
+        assert!(!s.events.burning && !s.events.landed && !s.events.over);
+        for (phase, context) in [
+            (FlightPhase::Ascent, Context::Ascent),
+            (FlightPhase::Rendezvous, Context::Rendezvous),
+        ] {
+            let flight = Flight::new(Options {
+                phase,
+                ..Options::default()
+            });
+            let s = flight.situation();
+            assert_eq!(s.context, context);
+            assert_eq!((s.events.burns_flown, s.events.over), (0, false));
+        }
     }
 }
