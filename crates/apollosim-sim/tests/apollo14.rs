@@ -1,6 +1,8 @@
 //! Apollo 14's failed ABORT switch (APS-113): without the workaround both computers start P70 at
 //! ignition; with it, keyed in Luminary099's terms, Antares lands at Fra Mauro.
 
+mod common;
+
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -38,6 +40,7 @@ struct Crew {
     queue: VecDeque<Key>,
     maneuvered: bool,
     p66: bool,
+    hints: common::Hints,
 }
 
 impl Crew {
@@ -48,6 +51,7 @@ impl Crew {
             queue: VecDeque::new(),
             maneuvered: false,
             p66: false,
+            hints: common::Hints::default(),
         }
     }
 
@@ -63,6 +67,7 @@ impl Crew {
     fn act(&mut self, flight: &mut Flight, step: u64) {
         let pdi = Mission::Apollo14.descent().pdi.as_secs_f64();
         let get = flight.get().elapsed().as_secs_f64();
+        self.hints.see(&flight.situation());
         let d = *flight.display();
         let (verb, noun) = (d.verb.text(), d.noun.text());
         if (verb.as_str(), noun.as_str()) == ("06", "18") {
@@ -75,18 +80,23 @@ impl Crew {
             match self.stage {
                 // The computer's TIG is about 5.5 s after the report's PDI.
                 0 if v99 && get >= pdi + 8.0 => {
+                    self.hints.expect(&flight.situation(), "V21N01E 1011E 107E");
                     self.enqueue(APOLLO14_WORKAROUND[0].1);
                     self.stage = 1;
                 }
                 1 if self.queue.is_empty() && step.is_multiple_of(50) => {
+                    self.hints.expect(&flight.situation(), "p (PRO)");
                     flight.key(Key::Pro.input());
                     self.stage = 2;
                 }
                 2 if get >= pdi + 20.0 => {
+                    self.hints
+                        .expect(&flight.situation(), "V25N07E 105E 400E 0E");
                     self.enqueue(APOLLO14_WORKAROUND[1].1);
                     self.stage = 3;
                 }
                 3 if get >= pdi + 27.0 => {
+                    self.hints.expect(&flight.situation(), "V21N01E 1011E 77E");
                     self.enqueue(APOLLO14_WORKAROUND[2].1);
                     self.stage = 4;
                 }
@@ -104,6 +114,12 @@ impl Crew {
                 ("50", "18") if self.maneuvered => Key::Entr,
                 _ => Key::Pro,
             };
+            let said = if key == Key::Entr {
+                "⏎ (ENTR)"
+            } else {
+                "p (PRO)"
+            };
+            self.hints.expect(&flight.situation(), said);
             flight.key(key.input());
         }
         if step.is_multiple_of(KEY_EVERY)

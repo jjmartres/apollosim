@@ -38,6 +38,7 @@ pub mod earth;
 pub mod entry;
 pub mod ephemeris;
 pub mod events;
+pub mod hints;
 pub mod imu;
 pub mod insertion;
 pub mod math;

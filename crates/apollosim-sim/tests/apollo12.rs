@@ -2,6 +2,8 @@
 //! computer, the ground correcting its 4,200 ft navigation error about a minute and a half after
 //! PDI.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -33,6 +35,7 @@ struct Crew {
     maneuvered: bool,
     p66: bool,
     p68: bool,
+    hints: common::Hints,
 }
 
 impl Crew {
@@ -41,10 +44,12 @@ impl Crew {
             maneuvered: false,
             p66: false,
             p68: false,
+            hints: common::Hints::default(),
         }
     }
 
     fn act(&mut self, flight: &mut Flight, step: u64, log: &mut Log) {
+        self.hints.see(&flight.situation());
         let d = *flight.display();
         let (verb, noun) = (d.verb.text(), d.noun.text());
         log.programs.insert(flight.program());
@@ -61,9 +66,19 @@ impl Crew {
                 ("50", "18") if self.maneuvered => Key::Entr,
                 _ => Key::Pro,
             };
+            // A PRO into the V37 being keyed after the landing is the crew's own haste.
+            if verb != "37" {
+                let said = if key == Key::Entr {
+                    "⏎ (ENTR)"
+                } else {
+                    "p (PRO)"
+                };
+                self.hints.expect(&flight.situation(), said);
+            }
             flight.key(key.input());
         }
         if !self.p66 && flight.program() == 65 {
+            self.hints.expect(&flight.situation(), "a (ATT HOLD)");
             flight.crew_mut().mode_control = ModeControl::AttitudeHold;
             flight.rod(1);
             self.p66 = true;

@@ -98,16 +98,58 @@ pub struct Cockpit {
     pub log: Rect,
     /// One-row bar at the bottom.
     pub footer: Rect,
+    /// The NEXT hint, when asked for (see [`with_next`]).
+    pub next: Option<Rect>,
 }
 
-/// The cockpit regions for `area`, showing `view` in compact mode; `None` when the area is too
-/// small ([`Mode::TooSmall`]).
+/// The widest share of the footer row the NEXT hint takes when it has no row of its own, %.
+pub const NEXT_SHARE: u16 = 60;
+
+/// Splits `area` for a NEXT hint, when `next`: `area` less its last row but one when it has
+/// `spare` rows above its layout's minimum, the NEXT row and the footer row (the last); with no
+/// spare row, `area` whole and the left part of its footer row ([`NEXT_SHARE`] %), the footer
+/// keeping the rest. Returns the area to lay out, the NEXT rect and the footer row to use.
+fn with_next(area: Rect, spare: bool, next: bool) -> (Rect, Option<Rect>, Option<Rect>) {
+    if !next || area.height == 0 {
+        return (area, None, None);
+    }
+    let last = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+    if spare {
+        let row = Rect::new(area.x, area.bottom() - 2, area.width, 1);
+        let rest = Rect::new(area.x, area.y, area.width, area.height - 1);
+        return (rest, Some(row), Some(last));
+    }
+    let width = (u32::from(area.width) * u32::from(NEXT_SHARE) / 100) as u16;
+    let hint = Rect::new(area.x, last.y, width, 1);
+    let keys = Rect::new(area.x + width, last.y, area.width - width, 1);
+    (area, Some(hint), Some(keys))
+}
+
+/// The cockpit regions for `area`, showing `view` in compact mode, with a NEXT hint when `next`;
+/// `None` when the area is too small ([`Mode::TooSmall`]).
 ///
 /// Full: header, main (window, DSKY 61 wide), instruments 11 high (FDAI 34, tapes 34, propulsion
 /// 36, log the rest), footer, as in the mock-ups. Compact: the same with the chosen view over the
 /// whole main width and instruments 9 high (28, 30, 30, the rest).
-pub fn cockpit(area: Rect, view: View) -> Option<Cockpit> {
-    let mode = Mode::of(area.as_size());
+///
+/// The NEXT hint gets its own row above the footer when the terminal is taller than its layout's
+/// minimum (36 rows compact, 48 full); otherwise it shares the footer row.
+pub fn cockpit(area: Rect, view: View, next: bool) -> Option<Cockpit> {
+    let minimum = match Mode::of(area.as_size()) {
+        Mode::Full => FULL.height,
+        Mode::Compact => MIN.height,
+        Mode::TooSmall => return None,
+    };
+    let (rest, next, footer) = with_next(area, area.height > minimum, next);
+    let mut c = layout_cockpit(rest, Mode::of(area.as_size()), view)?;
+    c.next = next;
+    if let Some(footer) = footer {
+        c.footer = footer;
+    }
+    Some(c)
+}
+
+fn layout_cockpit(area: Rect, mode: Mode, view: View) -> Option<Cockpit> {
     let (instruments_height, widths) = match mode {
         Mode::Full => (11, [34, 34, 36]),
         Mode::Compact => (9, [28, 30, 30]),
@@ -146,6 +188,7 @@ pub fn cockpit(area: Rect, view: View) -> Option<Cockpit> {
         propulsion,
         log,
         footer,
+        next: None,
     })
 }
 
@@ -177,20 +220,25 @@ pub struct Sandbox {
     pub dsky: Rect,
     /// One-row bar at the bottom.
     pub footer: Rect,
+    /// The NEXT hint, when asked for: its own row above the footer when the terminal is taller
+    /// than the sandbox's minimum, else the left part of the footer row.
+    pub next: Option<Rect>,
 }
 
-/// The sandbox regions for `area`: the full DSKY from [`SANDBOX_FULL`], else the compact one from
-/// [`SANDBOX_COMPACT`]; `None` when neither fits.
-pub fn sandbox(area: Rect) -> Option<Sandbox> {
+/// The sandbox regions for `area`, with a NEXT hint when `next`: the full DSKY from
+/// [`SANDBOX_FULL`], else the compact one from [`SANDBOX_COMPACT`]; `None` when neither fits.
+pub fn sandbox(area: Rect, next: bool) -> Option<Sandbox> {
     let fits = |s: Size| area.width >= s.width && area.height >= s.height;
-    let (width, height) = if fits(SANDBOX_FULL) {
-        (61, 35)
+    let (width, height, minimum) = if fits(SANDBOX_FULL) {
+        (61, 35, SANDBOX_FULL.height)
     } else if fits(SANDBOX_COMPACT) {
-        (120, 25)
+        (120, 25, SANDBOX_COMPACT.height)
     } else {
         return None;
     };
+    let (area, next, keys) = with_next(area, area.height > minimum, next);
     let [main, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let footer = keys.unwrap_or(footer);
     let [_, column, _] = Layout::horizontal([
         Constraint::Fill(1),
         Constraint::Length(width),
@@ -203,7 +251,7 @@ pub fn sandbox(area: Rect) -> Option<Sandbox> {
         Constraint::Fill(1),
     ])
     .areas(column);
-    Some(Sandbox { dsky, footer })
+    Some(Sandbox { dsky, footer, next })
 }
 
 /// The screen shown when the terminal is too small: the current size, the minimum and the full
@@ -328,7 +376,7 @@ mod tests {
     #[test]
     fn full_layout_matches_the_mock_up() {
         for view in [View::Window, View::Dsky] {
-            let c = cockpit(Rect::new(0, 0, 160, 48), view).unwrap();
+            let c = cockpit(Rect::new(0, 0, 160, 48), view, false).unwrap();
             assert_eq!(
                 c,
                 Cockpit {
@@ -341,6 +389,7 @@ mod tests {
                     propulsion: Rect::new(68, 36, 36, 11),
                     log: Rect::new(104, 36, 56, 11),
                     footer: Rect::new(0, 47, 160, 1),
+                    next: None,
                 }
             );
         }
@@ -348,7 +397,7 @@ mod tests {
 
     #[test]
     fn larger_terminals_grow_the_window_and_the_log() {
-        let c = cockpit(Rect::new(0, 0, 200, 60), View::Window).unwrap();
+        let c = cockpit(Rect::new(0, 0, 200, 60), View::Window, false).unwrap();
         assert_eq!(c.dsky.unwrap().width, 61);
         assert_eq!(c.fdai.height, 11);
         assert_eq!(c.window.unwrap().width, 139);
@@ -360,12 +409,12 @@ mod tests {
     fn compact_layout_shows_one_main_view() {
         let area = Rect::new(0, 0, 120, 36);
         let main = Rect::new(0, 1, 120, 25);
-        let w = cockpit(area, View::Window).unwrap();
+        let w = cockpit(area, View::Window, false).unwrap();
         assert_eq!(
             (w.mode, w.window, w.dsky),
             (Mode::Compact, Some(main), None)
         );
-        let d = cockpit(area, View::Dsky).unwrap();
+        let d = cockpit(area, View::Dsky, false).unwrap();
         assert_eq!((d.window, d.dsky), (None, Some(main)));
         assert_eq!(
             (d.header, d.fdai, d.tapes, d.propulsion, d.log, d.footer),
@@ -379,7 +428,7 @@ mod tests {
             )
         );
         for (w, h) in [(159, 48), (160, 47)] {
-            let c = cockpit(Rect::new(0, 0, w, h), View::Window).unwrap();
+            let c = cockpit(Rect::new(0, 0, w, h), View::Window, false).unwrap();
             assert_eq!((c.mode, c.dsky), (Mode::Compact, None), "{w}×{h}");
         }
     }
@@ -391,7 +440,7 @@ mod tests {
                 for view in [View::Window, View::Dsky] {
                     // An offset area, as a screen inside a larger one would be.
                     let area = Rect::new(3, 2, w, h);
-                    let c = cockpit(area, view).unwrap();
+                    let c = cockpit(area, view, false).unwrap();
                     let all = rects(&c);
                     for (i, a) in all.iter().enumerate() {
                         assert!(
@@ -409,7 +458,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cockpit(Rect::new(0, 0, 119, 48), View::Window), None);
+        assert_eq!(cockpit(Rect::new(0, 0, 119, 48), View::Window, false), None);
     }
 
     fn too_small(w: u16, h: u16) -> Buffer {
@@ -458,7 +507,7 @@ mod tests {
             (200, 26, (120, 25)),
         ] {
             let area = Rect::new(0, 0, w, h);
-            let s = sandbox(area).unwrap_or_else(|| panic!("{w}×{h}"));
+            let s = sandbox(area, false).unwrap_or_else(|| panic!("{w}×{h}"));
             assert_eq!((s.dsky.width, s.dsky.height), panel, "{w}×{h}");
             assert_eq!(s.footer, Rect::new(0, h - 1, w, 1), "{w}×{h}");
             assert!(area.contains(s.dsky.as_position()) && s.dsky.bottom() <= s.footer.top());
@@ -472,10 +521,10 @@ mod tests {
             assert!(top.abs_diff(below) <= 1, "{w}×{h}");
         }
         for (w, h) in [(60, 36), (61, 35), (119, 35), (120, 25), (100, 30), (0, 0)] {
-            assert!(sandbox(Rect::new(0, 0, w, h)).is_none(), "{w}×{h}");
+            assert!(sandbox(Rect::new(0, 0, w, h), false).is_none(), "{w}×{h}");
         }
         // An offset area.
-        let s = sandbox(Rect::new(10, 5, 61, 36)).unwrap();
+        let s = sandbox(Rect::new(10, 5, 61, 36), false).unwrap();
         assert_eq!(s.dsky, Rect::new(10, 5, 61, 35));
         assert_eq!(
             (SANDBOX_FULL, SANDBOX_COMPACT),
@@ -505,5 +554,52 @@ mod tests {
         assert_eq!(side(Rect::new(5, 3, 120, 36)), Rect::new(75, 4, 50, 34));
         assert_eq!(side(Rect::new(0, 0, 0, 0)), Rect::new(0, 0, 0, 0));
         assert_eq!(side(Rect::new(0, 0, 10, 1)), Rect::new(0, 1, 10, 0));
+    }
+
+    #[test]
+    fn without_hints_the_layouts_are_unchanged() {
+        for (w, h) in [(120, 36), (160, 48), (200, 60)] {
+            let area = Rect::new(0, 0, w, h);
+            let c = cockpit(area, View::Window, false).unwrap();
+            assert_eq!(c.next, None);
+            assert_eq!(c.footer, Rect::new(0, h - 1, w, 1));
+        }
+        assert_eq!(sandbox(Rect::new(0, 0, 120, 36), false).unwrap().next, None);
+    }
+
+    #[test]
+    fn a_taller_terminal_gives_the_hint_its_own_row() {
+        for (w, h) in [(120, 37), (160, 49)] {
+            let area = Rect::new(0, 0, w, h);
+            let without = cockpit(Rect::new(0, 0, w, h - 1), View::Window, false).unwrap();
+            let c = cockpit(area, View::Window, true).unwrap();
+            assert_eq!(c.next, Some(Rect::new(0, h - 2, w, 1)), "{w}×{h}");
+            assert_eq!(c.footer, Rect::new(0, h - 1, w, 1));
+            // The rest is laid out as in a terminal one row shorter.
+            assert_eq!(
+                (c.header, c.window, c.fdai, c.log),
+                (without.header, without.window, without.fdai, without.log)
+            );
+        }
+        let s = sandbox(Rect::new(0, 0, 120, 40), true).unwrap();
+        assert_eq!(s.next, Some(Rect::new(0, 38, 120, 1)));
+        assert_eq!(s.footer, Rect::new(0, 39, 120, 1));
+        assert!(s.dsky.bottom() <= 38);
+    }
+
+    #[test]
+    fn at_the_minimum_height_the_hint_shares_the_footer_row() {
+        for (w, h) in [(120, 36), (160, 48)] {
+            let c = cockpit(Rect::new(0, 0, w, h), View::Dsky, true).unwrap();
+            let next = c.next.unwrap();
+            assert_eq!((next.x, next.y, next.height), (0, h - 1, 1));
+            assert!(next.width <= w * NEXT_SHARE / 100, "{next:?}");
+            assert_eq!(c.footer, Rect::new(next.width, h - 1, w - next.width, 1));
+            let without = cockpit(Rect::new(0, 0, w, h), View::Dsky, false).unwrap();
+            assert_eq!((c.dsky, c.fdai), (without.dsky, without.fdai));
+        }
+        let s = sandbox(Rect::new(0, 0, 61, 36), true).unwrap();
+        assert_eq!(s.next.unwrap().y, 35);
+        assert_eq!(s.footer.y, 35);
     }
 }

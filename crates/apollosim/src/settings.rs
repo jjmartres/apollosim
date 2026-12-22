@@ -7,6 +7,7 @@
 //! theme = "latte"
 //! nerd_font = false   # plain glyphs instead of the Nerd Font pill caps
 //! colors = "256"      # auto (default), truecolor or 256
+//! hints = false       # no NEXT line (h toggles it in the simulator)
 //! ```
 //!
 //! Loading never fails: a missing file gives the defaults, a damaged one gives the defaults and a
@@ -68,6 +69,17 @@ pub struct Settings {
     pub nerd_font: Option<bool>,
     /// The colour mode (key `colors`, edited by hand).
     pub colors: Option<ColorMode>,
+    /// Whether the NEXT hints show (key `hints`, saved by `h`).
+    pub hints: Option<bool>,
+}
+
+/// A setting changed in the simulator, to be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// The flavor chosen with `t`.
+    Theme(Flavor),
+    /// The NEXT hints, on or off with `h`.
+    Hints(bool),
 }
 
 /// The choices made on the command line; each wins over the settings file.
@@ -79,6 +91,8 @@ pub struct Options {
     pub nerd_font: Option<bool>,
     /// `--colors <mode>`.
     pub colors: Option<ColorMode>,
+    /// `Some(false)` for `--no-hints`.
+    pub hints: Option<bool>,
     /// The screen to open: the cockpit, or the DSKY sandbox (`apollosim dsky`).
     pub screen: Screen,
     /// `--apollo11-alarms`: the computer carries Apollo 11's descent workload and radar load.
@@ -179,9 +193,9 @@ impl Store {
         }
     }
 
-    /// Saves `flavor` as the theme, keeping the other keys of the file, and replacing the file in
-    /// one step. Returns a one-line message on failure.
-    pub fn save(&self, flavor: Flavor) -> Result<(), String> {
+    /// Saves `setting` (`theme` or `hints`), keeping the other keys of the file, and replacing the
+    /// file in one step. Returns a one-line message on failure.
+    pub fn save(&self, setting: Setting) -> Result<(), String> {
         let Some(path) = &self.path else {
             return Err(
                 "could not save settings: no configuration folder (HOME or APPDATA is not set)"
@@ -193,7 +207,10 @@ impl Store {
             .ok()
             .and_then(|text| text.parse::<toml::Table>().ok())
             .unwrap_or_default();
-        table.insert("theme".into(), flavor.slug().into());
+        match setting {
+            Setting::Theme(flavor) => table.insert("theme".into(), flavor.slug().into()),
+            Setting::Hints(on) => table.insert("hints".into(), on.into()),
+        };
         replace(path, &table.to_string())
             .map_err(|e| format!("could not save settings to {}: {e}", path.display()))
     }
@@ -216,6 +233,11 @@ fn parse(text: &str) -> Result<Settings, String> {
         Some(toml::Value::Boolean(on)) => Some(*on),
         Some(_) => return Err("nerd_font must be true or false".into()),
     };
+    let hints = match table.get("hints") {
+        None => None,
+        Some(toml::Value::Boolean(on)) => Some(*on),
+        Some(_) => return Err("hints must be true or false".into()),
+    };
     let colors = match table.get("colors") {
         None => None,
         Some(value) => Some(
@@ -229,6 +251,7 @@ fn parse(text: &str) -> Result<Settings, String> {
         theme,
         nerd_font,
         colors,
+        hints,
     })
 }
 
@@ -257,13 +280,13 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
 /// after `play` returns.
 ///
 /// Each part of the look comes from `options`, else the settings file, else the default (Mocha,
-/// Nerd Font glyphs, auto colours); auto colours mean the `detected` depth.
+/// Nerd Font glyphs, auto colours, hints on); auto colours mean the `detected` depth.
 pub fn session<E>(
     options: Options,
     detected: ColorDepth,
     store: &Store,
     err: &mut dyn Write,
-    play: impl FnOnce(Look, &mut dyn FnMut(Flavor)) -> Result<(), E>,
+    play: impl FnOnce(Look, &mut dyn FnMut(Setting)) -> Result<(), E>,
 ) -> Result<(), E> {
     let (settings, warning) = store.load();
     let look = Look {
@@ -274,10 +297,11 @@ pub fn session<E>(
             .or(settings.colors)
             .unwrap_or_default()
             .depth(detected),
+        hints: options.hints.or(settings.hints).unwrap_or(true),
     };
     let mut failure = None;
-    let result = play(look, &mut |flavor| {
-        if let Err(e) = store.save(flavor) {
+    let result = play(look, &mut |setting| {
+        if let Err(e) = store.save(setting) {
             failure.get_or_insert(e);
         }
     });
@@ -464,10 +488,10 @@ mod tests {
     fn save_creates_the_folder_and_round_trips() {
         let path = scratch("save-new").join("deep").join("er").join(FILE);
         let store = Store::new(Some(path.clone()));
-        store.save(Flavor::Frappe).unwrap();
+        store.save(Setting::Theme(Flavor::Frappe)).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "theme = \"frappe\"\n");
         assert_eq!(store.load().0.theme, Some(Flavor::Frappe));
-        store.save(Flavor::Latte).unwrap();
+        store.save(Setting::Theme(Flavor::Latte)).unwrap();
         assert_eq!(
             store.load(),
             (
@@ -489,13 +513,13 @@ mod tests {
     fn save_keeps_unknown_keys_and_replaces_a_damaged_file() {
         let (store, path) =
             store_with("save-keep", Some("units = \"metric\"\ntheme = \"mocha\"\n"));
-        store.save(Flavor::Latte).unwrap();
+        store.save(Setting::Theme(Flavor::Latte)).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("units = \"metric\""), "{text}");
         assert!(text.contains("theme = \"latte\""), "{text}");
 
         let (store, path) = store_with("save-damaged", Some("theme = = ="));
-        store.save(Flavor::Mocha).unwrap();
+        store.save(Setting::Theme(Flavor::Mocha)).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "theme = \"mocha\"\n");
     }
 
@@ -506,7 +530,7 @@ mod tests {
         fs::write(&blocker, "").unwrap();
         let path = blocker.join(FILE);
         let message = Store::new(Some(path.clone()))
-            .save(Flavor::Latte)
+            .save(Setting::Theme(Flavor::Latte))
             .unwrap_err();
         assert!(
             message.starts_with(&format!("could not save settings to {}: ", path.display())),
@@ -514,7 +538,9 @@ mod tests {
         );
         assert!(!message.contains('\n'));
         assert_eq!(
-            Store::new(None).save(Flavor::Latte).unwrap_err(),
+            Store::new(None)
+                .save(Setting::Theme(Flavor::Latte))
+                .unwrap_err(),
             "could not save settings: no configuration folder (HOME or APPDATA is not set)"
         );
     }
@@ -544,7 +570,7 @@ mod tests {
             let mut f = look.flavor;
             for _ in 0..presses {
                 f = f.next();
-                save(f);
+                save(Setting::Theme(f));
             }
             Ok::<(), ()>(())
         })
@@ -622,6 +648,7 @@ mod tests {
                     theme: Some(Flavor::Latte),
                     nerd_font: Some(false),
                     colors: Some(ColorMode::Palette256),
+                    hints: None,
                 },
                 None
             )
@@ -655,13 +682,14 @@ mod tests {
     #[test]
     fn saving_the_theme_keeps_the_display_keys() {
         let (store, _) = store_with("display-keep", Some("nerd_font = false\ncolors = \"256\""));
-        store.save(Flavor::Frappe).unwrap();
+        store.save(Setting::Theme(Flavor::Frappe)).unwrap();
         assert_eq!(
             store.load().0,
             Settings {
                 theme: Some(Flavor::Frappe),
                 nerd_font: Some(false),
                 colors: Some(ColorMode::Palette256),
+                hints: None,
             }
         );
     }
@@ -676,6 +704,7 @@ mod tests {
                 flavor: Flavor::Mocha,
                 nerd_font: true,
                 depth: ColorDepth::Palette256,
+                hints: true,
             }
         );
         let (look, _) = play_with(Options::default(), ColorDepth::TrueColor, &empty, 0);
@@ -692,6 +721,7 @@ mod tests {
             theme: None,
             nerd_font: Some(true),
             colors: Some(ColorMode::Palette256),
+            hints: None,
             screen: Screen::Missions,
             apollo11_alarms: false,
         };
@@ -708,5 +738,36 @@ mod tests {
             ColorDepth::Palette256,
             "auto on the command line wins"
         );
+    }
+
+    #[test]
+    fn hints_are_parsed_saved_and_on_by_default() {
+        let (store, _) = store_with("hints-file", Some("hints = false\nnerd_font = false"));
+        assert_eq!(store.load().0.hints, Some(false));
+        let (bad, _) = store_with("hints-bad", Some("hints = \"no\""));
+        let (settings, warning) = bad.load();
+        assert_eq!(settings, Settings::default());
+        assert!(warning.unwrap().ends_with("hints must be true or false"));
+        // Saving the hints keeps the other keys, and the theme keeps the hints.
+        store.save(Setting::Hints(true)).unwrap();
+        store.save(Setting::Theme(Flavor::Latte)).unwrap();
+        let settings = store.load().0;
+        assert_eq!(
+            (settings.hints, settings.nerd_font, settings.theme),
+            (Some(true), Some(false), Some(Flavor::Latte))
+        );
+        // The session: on by default, the file next, the option first.
+        let (empty, _) = store_with("hints-empty", None);
+        let (look, _) = play_with(Options::default(), ColorDepth::TrueColor, &empty, 0);
+        assert!(look.hints);
+        let (off, _) = store_with("hints-off", Some("hints = false"));
+        let (look, _) = play_with(Options::default(), ColorDepth::TrueColor, &off, 0);
+        assert!(!look.hints);
+        let no_hints = Options {
+            hints: Some(false),
+            ..Options::default()
+        };
+        let (look, _) = play_with(no_hints, ColorDepth::TrueColor, &store, 0);
+        assert!(!look.hints);
     }
 }

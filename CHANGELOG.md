@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Next-action hints (APS-115): a NEXT line above the key bar suggests the next expected action
+  with its exact keys, in every phase of every mission, on the simplified computers and the
+  emulators alike. It reads only what the player sees and never changes the flight; it explains
+  an operator error or a program alarm, and points to the debrief at the end. `h` turns it on or
+  off, `hints` in the settings file keeps the choice, and `--no-hints` wins over the file. At the
+  minimum terminal sizes it shares the key bar's row.
+
 ## [0.2.1] - 2026-12-22
 
 ### Changed

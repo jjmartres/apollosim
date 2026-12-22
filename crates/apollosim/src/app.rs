@@ -18,6 +18,7 @@ use apollosim_sim::{
     cruise::Cruise,
     debrief::{Debrief, fuel_profile_of},
     dps::RATED_THRUST,
+    hints::{Guide, Situation},
     math::Vec3,
     mission::{ASCENT, ENTRY, FIRST, RENDEZVOUS, TRANSLUNAR},
     moon::sun,
@@ -35,14 +36,15 @@ use apollosim_tui::{
         ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, CruiseDebriefView, CruiseMap,
         CruisePanel, CruiseReading, CruiseScene, DebriefView, DebuggerPanel, Dsky, Entry, EntryMap,
         EntryPanel, EntryReading, EntryScene, Fdai, FdaiReading, HelpOverlay, Hint, KeyHints,
-        MissionSelect, ModeSelect, OpticsScene, OpticsView, Panel, Pill, Pixels, PointerScale,
-        PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale, ReferencePanel, TapeMeter,
-        TapeReading, Timeline, ascent_log_lines, blink_on, key_at, log_lines,
+        MissionSelect, ModeSelect, NextLine, OpticsScene, OpticsView, Panel, Pill, Pixels,
+        PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
+        ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on, key_at,
+        log_lines,
     },
 };
 
 use crate::keys::{self, Action, Control, OpticsKey};
-use crate::settings::{self, Screen};
+use crate::settings::{self, Screen, Setting};
 use color_eyre::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -67,6 +69,8 @@ pub struct Look {
     pub nerd_font: bool,
     /// The terminal's colour depth.
     pub depth: ColorDepth,
+    /// Whether the NEXT hints show; `h` toggles them (APS-115).
+    pub hints: bool,
 }
 
 /// Where a run starts: the screen, and the alarms option's first setting.
@@ -91,7 +95,8 @@ pub struct Stats {
 
 /// Runs the simulator until a quit key (`q` or `Esc`) or an error.
 ///
-/// - `look` is how to draw; `t` switches to the next flavor and hands it to `save`.
+/// - `look` is how to draw; `t` switches to the next flavor and `h` turns the hints on or off,
+///   each handing the new setting to `save`.
 /// - `start` is the screen (the mission select screen, the cockpit or the DSKY sandbox, where the
 ///   DSKY always has the focus) and the Apollo 11 alarms option's first setting.
 /// - `agc` is the computer: DSKY keys go to it, each simulation step steps it (with neutral
@@ -115,7 +120,7 @@ pub fn run<B, S, C, E>(
 where
     B: Backend,
     B::Error: Send + Sync + 'static,
-    S: FnMut(Flavor),
+    S: FnMut(Setting),
     C: FnMut() -> Duration,
     E: FnMut(Duration) -> io::Result<Option<Event>>,
 {
@@ -179,6 +184,7 @@ where
                 app.tables = agc.reference();
             }
         }
+        app.advise();
         let completed = terminal.draw(|frame| draw(frame, &app))?;
         app.area = completed.area;
         frames += 1;
@@ -198,7 +204,7 @@ where
                         steps: app.steps,
                     });
                 }
-                Flow::Themed => save(app.look.flavor),
+                Flow::Save(setting) => save(setting),
                 Flow::Keypad(input) => match (&mut app.flight, &mut app.cruise) {
                     (Some(flight), _) => flight.key(input),
                     (None, Some(cruise)) => cruise.key(input),
@@ -216,8 +222,8 @@ where
 #[derive(Debug, PartialEq, Eq)]
 enum Flow {
     Continue,
-    /// The flavor changed and is to be saved.
-    Themed,
+    /// A setting changed and is to be saved.
+    Save(Setting),
     /// A DSKY key was pressed: this goes to the computer.
     Keypad(Input),
     Quit,
@@ -279,6 +285,8 @@ struct App {
     area: Rect,
     /// What the cruise's window shows (APS-112).
     window: CruiseWindow,
+    /// The NEXT hints of the flight flown, or of the DSKY (APS-115).
+    guide: Guide,
 }
 
 /// What the translunar cruise's window shows (APS-112).
@@ -388,7 +396,11 @@ impl App {
             Some(Action::Slower) => self.time.slower(),
             Some(Action::Theme) => {
                 self.look.flavor = self.look.flavor.next();
-                return Flow::Themed;
+                return Flow::Save(Setting::Theme(self.look.flavor));
+            }
+            Some(Action::Hints) => {
+                self.look.hints = !self.look.hints;
+                return Flow::Save(Setting::Hints(self.look.hints));
             }
             Some(Action::View) if self.screen == Screen::Cockpit => self.view = self.view.toggle(),
             Some(Action::View) => {}
@@ -502,6 +514,25 @@ impl App {
         self.flight.is_some() || self.cruise.is_some()
     }
 
+    /// Whether the NEXT line is drawn: hints on, in the cockpit or the sandbox, debrief closed.
+    fn hints_shown(&self) -> bool {
+        self.look.hints && self.screen != Screen::Missions && !self.debrief
+    }
+
+    /// Brings the NEXT hint up to date with what the player sees (APS-115). Hints only read the
+    /// flight: they never change it.
+    fn advise(&mut self) {
+        if !self.hints_shown() {
+            return;
+        }
+        let situation = match (&self.flight, &self.cruise) {
+            (Some(flight), _) => flight.situation(),
+            (None, Some(cruise)) => cruise.situation(),
+            (None, None) => Situation::sandbox(self.dsky),
+        };
+        self.guide.update(&situation);
+    }
+
     /// Jumps the cruise to its next event (APS-104), or says why it cannot.
     fn jump(&mut self) {
         let Some(cruise) = &mut self.cruise else {
@@ -565,6 +596,7 @@ impl App {
             self.debrief = false;
             self.debriefed = cruise.outcome().is_some();
             self.notice = Some(format!("flight resumed at GET {}", cruise.get()));
+            self.guide = Guide::default();
             self.cruise = Some(Box::new(cruise));
             self.flight = None;
             self.screen = Screen::Cockpit;
@@ -584,6 +616,7 @@ impl App {
         self.debrief = false;
         self.debriefed = flight.at_rest().is_some_and(|rest| rest >= DEBRIEF_AFTER);
         self.notice = Some(format!("flight resumed at GET {}", flight.get()));
+        self.guide = Guide::default();
         self.flight = Some(Box::new(flight));
         self.cruise = None;
         self.screen = Screen::Cockpit;
@@ -628,11 +661,13 @@ impl App {
         match code {
             KeyCode::Char('r') if !self.help => {
                 if let Some(flight) = &self.flight {
+                    self.guide = Guide::default();
                     self.flight = Some(Box::new(Flight::replaying(flight.recording())));
                     self.debrief = false;
                     self.debriefed = false;
                 }
                 if let Some(cruise) = &self.cruise {
+                    self.guide = Guide::default();
                     self.cruise = Some(Box::new(Cruise::replaying(cruise.recording())));
                     self.debrief = false;
                     self.debriefed = false;
@@ -645,7 +680,11 @@ impl App {
                 Some(Action::Help) => self.help = !self.help,
                 Some(Action::Theme) => {
                     self.look.flavor = self.look.flavor.next();
-                    return Flow::Themed;
+                    return Flow::Save(Setting::Theme(self.look.flavor));
+                }
+                Some(Action::Hints) => {
+                    self.look.hints = !self.look.hints;
+                    return Flow::Save(Setting::Hints(self.look.hints));
                 }
                 _ => {}
             },
@@ -672,6 +711,7 @@ impl App {
                     _ => None,
                 };
                 if let (true, Some(phase)) = (phases[self.chosen].flyable(), cruise) {
+                    self.guide = Guide::default();
                     self.cruise = Some(Box::new(Cruise::new(Options {
                         phase,
                         ..self.options
@@ -692,6 +732,7 @@ impl App {
                         ..self.options
                     });
                     flight.crew_mut().mode_select_pgncs = self.switches.mode == ModeSelect::Pgncs;
+                    self.guide = Guide::default();
                     self.flight = Some(Box::new(flight));
                     self.cruise = None;
                     self.debrief = false;
@@ -717,7 +758,11 @@ impl App {
                 Some(Action::Help) => self.help = !self.help,
                 Some(Action::Theme) => {
                     self.look.flavor = self.look.flavor.next();
-                    return Flow::Themed;
+                    return Flow::Save(Setting::Theme(self.look.flavor));
+                }
+                Some(Action::Hints) => {
+                    self.look.hints = !self.look.hints;
+                    return Flow::Save(Setting::Hints(self.look.hints));
                 }
                 _ => {}
             },
@@ -857,8 +902,8 @@ impl App {
             return None;
         }
         let dsky = match self.screen {
-            Screen::Cockpit => layout::cockpit(self.area, self.view)?.dsky?,
-            Screen::Dsky => layout::sandbox(self.area)?.dsky,
+            Screen::Cockpit => layout::cockpit(self.area, self.view, self.hints_shown())?.dsky?,
+            Screen::Dsky => layout::sandbox(self.area, self.hints_shown())?.dsky,
             Screen::Missions => return None,
         };
         let inner = Panel::new(&Theme::default(), "").block().inner(dsky);
@@ -1068,12 +1113,15 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
 /// The DSKY sandbox: one DSKY panel, centred, and the key hints (without the view switch, which
 /// does nothing here).
 fn sandbox(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
-    let Some(s) = layout::sandbox(area) else {
+    let Some(s) = layout::sandbox(area, app.hints_shown()) else {
         TooSmall::sandbox(t).render(area, buf);
         return;
     };
     let hints: Vec<_> = footer(app).into_iter().filter(|h| h.key != "tab").collect();
     KeyHints::new(t, &hints).render(s.footer, buf);
+    if let Some(next) = s.next {
+        NextLine::new(t, app.guide.hint()).render(next, buf);
+    }
     // No header here: the pause shows in the title, in words.
     let title = if app.time.is_paused() {
         "DSKY SANDBOX · LGC · PAUSED"
@@ -1107,12 +1155,15 @@ fn phase_name(flight: &Flight) -> &'static str {
 
 /// The cockpit for the terminal size, or the too-small message.
 fn cockpit(buf: &mut Buffer, t: &Theme, area: Rect, app: &App) {
-    match layout::cockpit(area, app.view) {
+    match layout::cockpit(area, app.view, app.hints_shown()) {
         None => TooSmall::new(t).render(area, buf),
         Some(c) => {
             header(buf, t, &c, app);
             let hints = footer(app);
             KeyHints::new(t, &hints).render(c.footer, buf);
+            if let Some(next) = c.next {
+                NextLine::new(t, app.guide.hint()).render(next, buf);
+            }
             if let Some(flight) = &app.flight {
                 instruments(buf, t, &c, app, flight);
                 return;
@@ -1793,6 +1844,7 @@ mod tests {
             flavor,
             nerd_font: true,
             depth: ColorDepth::TrueColor,
+            hints: false,
         };
         run_look(look, script)
     }
@@ -1881,7 +1933,11 @@ mod tests {
             &mut terminal,
             look,
             start,
-            |f| saved.push(f),
+            |setting| {
+                if let Setting::Theme(f) = setting {
+                    saved.push(f);
+                }
+            },
             agc,
             || now.get(),
             |wait| match script.front() {
@@ -2174,6 +2230,7 @@ mod tests {
                 flavor: Flavor::Latte,
                 nerd_font,
                 depth,
+                hints: false,
             };
             let (terminal, _, _) = run_look(look, vec![(secs(0.1), press(KeyCode::Char('q')))]);
             assert!(screen(&terminal).contains(line), "{}", screen(&terminal));
@@ -2824,7 +2881,7 @@ mod tests {
 
     /// The DSKY's area inside the sandbox panel for a terminal of `size`.
     fn sandbox_dsky((w, h): (u16, u16)) -> Rect {
-        let panel = layout::sandbox(Rect::new(0, 0, w, h)).unwrap().dsky;
+        let panel = layout::sandbox(Rect::new(0, 0, w, h), false).unwrap().dsky;
         Panel::new(&Theme::default(), "").block().inner(panel)
     }
 
@@ -3026,7 +3083,7 @@ mod tests {
         let footer = rows(&terminal).pop().unwrap();
         assert_eq!(
             footer.trim_end(),
-            " ↑↓ select   ⏎ launch   t theme   ? help   q quit"
+            " ↑↓ select   ⏎ launch   t theme   h hints   ? help   q quit"
         );
         // Nothing flies here.
         assert_eq!(stats.unwrap().steps, 0);
@@ -3576,7 +3633,10 @@ mod tests {
             PointerScale::default(),
             "no crew key here"
         );
-        assert_eq!(app.type_key(KeyCode::Char('t')), Flow::Themed);
+        assert_eq!(
+            app.type_key(KeyCode::Char('t')),
+            Flow::Save(Setting::Theme(app.look.flavor))
+        );
         app.type_key(KeyCode::Esc);
         assert!(!app.debrief && app.flight.is_some());
         assert_eq!(app.type_key(KeyCode::Char('d')), Flow::Continue);
@@ -4084,5 +4144,106 @@ mod tests {
         app.type_key(KeyCode::Char(' '));
         app.type_key(KeyCode::Esc);
         assert!(!app.flight().halted());
+    }
+
+    /// The app launched on `chosen` with hints on, drawn once on a `size` terminal.
+    fn hinted(chosen: usize, size: (u16, u16)) -> (App, Terminal<TestBackend>) {
+        let mut app = App {
+            chosen,
+            look: Look {
+                hints: true,
+                ..Look::default()
+            },
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        app.dsky = *app
+            .cruise
+            .as_ref()
+            .map_or_else(|| app.flight.as_ref().unwrap().display(), |c| c.display());
+        app.advise();
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        (app, terminal)
+    }
+
+    #[test]
+    fn a_fresh_tli_says_to_watch_the_burn_on_v16n62() {
+        // At the minimum height the hint shares the footer row.
+        let (_, terminal) = hinted(TRANSLUNAR, (160, 48));
+        let last = rows(&terminal).pop().unwrap();
+        assert!(last.starts_with("  NEXT  "), "{last}");
+        assert!(last.contains("V16N62E"), "{last}");
+        // One row taller: a row of its own, the key bar below it untouched.
+        let (_, terminal) = hinted(TRANSLUNAR, (160, 49));
+        let mut rows = rows(&terminal);
+        let footer = rows.pop().unwrap();
+        let next = rows.pop().unwrap();
+        assert!(
+            next.starts_with("  NEXT  ") && next.contains("V16N62E"),
+            "{next}"
+        );
+        assert!(!footer.contains("NEXT"), "{footer}");
+    }
+
+    #[test]
+    fn h_turns_the_hints_off_and_on_and_saves_the_choice() {
+        let (mut app, _) = hinted(TRANSLUNAR, (160, 49));
+        assert_eq!(
+            app.key(KeyCode::Char('h')),
+            Flow::Save(Setting::Hints(false))
+        );
+        let mut terminal = Terminal::new(TestBackend::new(160, 49)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        assert!(!screen(&terminal).contains(" NEXT "));
+        assert_eq!(
+            app.key(KeyCode::Char('h')),
+            Flow::Save(Setting::Hints(true))
+        );
+        // On the mission select screen too, and never a hint there.
+        let mut app = App::default();
+        assert_eq!(
+            app.key(KeyCode::Char('h')),
+            Flow::Save(Setting::Hints(true))
+        );
+        assert!(!app.hints_shown());
+    }
+
+    #[test]
+    fn an_operator_error_is_explained() {
+        let (mut app, _) = hinted(TRANSLUNAR, (160, 49));
+        // V99E: no such verb.
+        for code in [
+            KeyCode::Char('v'),
+            KeyCode::Char('9'),
+            KeyCode::Char('9'),
+            KeyCode::Enter,
+        ] {
+            if let Flow::Keypad(input) = app.key(code) {
+                app.cruise.as_mut().unwrap().key(input);
+            }
+            for _ in 0..20 {
+                app.cruise.as_mut().unwrap().step();
+            }
+        }
+        app.dsky = *app.cruise.as_ref().unwrap().display();
+        app.advise();
+        let mut terminal = Terminal::new(TestBackend::new(160, 49)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let next = rows(&terminal)[47].clone();
+        assert!(
+            next.starts_with("  FIX  ") && next.contains("r (RSET)"),
+            "{next}"
+        );
+    }
+
+    #[test]
+    fn every_phase_shows_a_hint_at_launch() {
+        for chosen in [FIRST, ASCENT, RENDEZVOUS, TRANSLUNAR, ENTRY] {
+            let (app, terminal) = hinted(chosen, (120, 37));
+            assert!(!app.guide.hint().text.is_empty(), "phase {chosen}");
+            let next = rows(&terminal)[35].clone();
+            assert!(next.starts_with("  NEXT  "), "phase {chosen}: {next}");
+        }
     }
 }

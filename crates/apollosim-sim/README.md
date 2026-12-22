@@ -77,6 +77,12 @@ It holds:
   14 lights, the descent engine, the DES QTY light, lunar contact); `EventLog` records each change
   once with its mission elapsed time and keeps the last 256 events; `record` adds the CAPCOM
   call-outs.
+- **Next-action hints** (`hints`, APS-115): `Flight::situation()` and `Cruise::situation()` give
+  what the player sees (the DSKY display, program, latest alarm, GET, the PAD's loads, whether a
+  jump is open, a few events); `hints::hint` turns it into the next expected action with its keys
+  (`Hint`, of `Kind` Act, Watch, Fix or Done). A `Guide` keeps the little memory some answers need
+  (the P41 burns flown, the PAD loaded in P30). Pure functions of the situation: they never change
+  the flight, and answer alike for the simplified computers and the emulators.
 - **CAPCOM** (`capcom`): Mission Control's call-outs triggered by the vehicle's state (alarms,
   throttle down, burn time, P64, DES QTY, shutdown after contact) with the delays of the Apollo 11
   transcript, or Apollo 12's or Apollo 14's (`Capcom::new(mission)`), each said once; Apollo 14's

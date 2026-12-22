@@ -1,0 +1,15 @@
+---
+source: crates/apollosim-tui/src/widgets/mod.rs
+expression: "format!(\"{buf:?}\")"
+---
+Buffer {
+    area: Rect { x: 0, y: 0, width: 60, height: 1 },
+    content: [
+        "  DONE  p (PRO) at the flashing V06N61 — confirm the site   ",
+    ],
+    styles: [
+        x: 0, y: 0, fg: Rgb(202, 211, 245), bg: Rgb(36, 39, 58), underline: Reset, modifier: NONE,
+        x: 1, y: 0, fg: Rgb(24, 25, 38), bg: Rgb(139, 213, 202), underline: Reset, modifier: BOLD,
+        x: 7, y: 0, fg: Rgb(202, 211, 245), bg: Rgb(36, 39, 58), underline: Reset, modifier: NONE,
+    ]
+}

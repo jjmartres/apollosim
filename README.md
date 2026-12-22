@@ -223,13 +223,23 @@ point, in P65 ATT HOLD and a rate-of-descent click start P66. Ten seconds after 
 rest, the debrief opens: altitude, altitude rate and propellant against Apollo 11's, and a score
 out of 100; `r` replays the flight exactly, `Esc` goes back to it (`d` opens it at any time).
 `w` saves the flight; on the mission select screen, `l` resumes it exactly where it was saved, to
-practise a phase again and again. `Esc` leaves the flight for the mission select screen. In the cockpit:
+practise a phase again and again. `Esc` leaves the flight for the mission select screen.
+
+A **NEXT** line above the key bar suggests what to do next, with the exact keys: `p (PRO) at the
+flashing V06N61`, `Load the ascent PAD: V25N76E +55349E +00322E +00017E`, `j jumps to the next
+event`. It covers every phase on every computer, reads only what you see (the DSKY, the program,
+the PAD in hand), and never touches the flight. When OPR ERR lights it says how to recover, and at
+the end of a flight it points to the debrief. `h` hides or shows it, and the choice is saved. At
+the minimum terminal size it shares the key bar's row; one row more gives it its own.
+
+In the cockpit:
 
 | Key | Action |
 | --- | --- |
 | `space` | Pause or resume the mission clock |
 | `+` (or `=`) / `-` | Time warp up or down: ×1, ×2, ×5, ×10, ×50, ×100 (when the window has the focus) |
 | `t` | Next colour theme: Latte → Frappé → Macchiato → Mocha |
+| `h` | NEXT hints on or off, remembered for the next start |
 | `tab` | Window or DSKY: which one is shown (compact layout) or focused (full layout) |
 | `?` | Show or hide the help: every key, by context. `Esc` closes it |
 | `v` `n` `0`–`9` `Enter` `c` `p` `k` `r` | DSKY keys: VERB, NOUN, digits, ENTR, CLR, PRO, KEY REL, RSET |
@@ -287,7 +297,7 @@ screen redraws about 60 times per second.
 
 ## Settings
 
-The theme you pick with `t` is remembered. It is saved in `settings.toml` in your configuration
+The theme you pick with `t` and the hints turned on or off with `h` are remembered. It is saved in `settings.toml` in your configuration
 folder:
 
 | System | File |
@@ -302,11 +312,12 @@ The file is plain text, and you can edit it by hand:
 theme = "latte"   # latte, frappe, macchiato or mocha
 nerd_font = false # plain glyphs, for fonts without Nerd Font symbols
 colors = "256"    # auto (detected, the default), truecolor or 256
+hints = false     # no NEXT line (h shows it again)
 ```
 
 - `apollosim --theme <flavor>` (or `--theme=<flavor>`) uses a flavor for one session without
-  saving it. `--no-nerd-font` and `--colors <mode>` also win over the file.
-- `t` only writes `theme`; you set `nerd_font` and `colors` by hand.
+  saving it. `--no-nerd-font`, `--colors <mode>` and `--no-hints` also win over the file.
+- `t` only writes `theme` and `h` only `hints`; you set `nerd_font` and `colors` by hand.
 - Without a file, the theme is Mocha.
 - A damaged file is ignored, with a warning after you quit.
 - Saving keeps any other key in the file, but not its comments.

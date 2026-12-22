@@ -1,5 +1,7 @@
 //! Luminary099, the Apollo 11 flight software on the emulator, flies the descent (APS-87).
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -27,6 +29,7 @@ struct Crew {
     maneuvered: bool,
     p66: bool,
     p68: bool,
+    hints: common::Hints,
 }
 
 impl Crew {
@@ -35,10 +38,12 @@ impl Crew {
             maneuvered: false,
             p66: false,
             p68: false,
+            hints: common::Hints::default(),
         }
     }
 
     fn act(&mut self, flight: &mut Flight, step: u64, log: &mut Log) {
+        self.hints.see(&flight.situation());
         let d = *flight.display();
         let (verb, noun) = (d.verb.text(), d.noun.text());
         log.programs.insert(flight.program());
@@ -55,9 +60,19 @@ impl Crew {
                 ("50", "18") if self.maneuvered => Key::Entr,
                 _ => Key::Pro,
             };
+            let said = if key == Key::Entr {
+                "⏎ (ENTR)"
+            } else {
+                "p (PRO)"
+            };
+            // A PRO into the V37 being keyed after the landing is the crew's own haste.
+            if verb != "37" {
+                self.hints.expect(&flight.situation(), said);
+            }
             flight.key(key.input());
         }
         if !self.p66 && flight.program() == 65 {
+            self.hints.expect(&flight.situation(), "a (ATT HOLD)");
             flight.crew_mut().mode_control = ModeControl::AttitudeHold;
             flight.rod(1);
             self.p66 = true;
@@ -90,6 +105,7 @@ impl Crew {
                 .at_rest()
                 .is_some_and(|r| r >= Duration::from_secs(2))
         {
+            self.hints.expect(&flight.situation(), "V37E68E");
             let v37e68e = [Key::Verb, Key::Digit(3), Key::Digit(7), Key::Entr];
             for key in v37e68e
                 .into_iter()
@@ -130,6 +146,11 @@ fn luminary099_flies_p63_p64_p66_and_p68_to_a_landing() {
     }
     let assessment = flight.sim.touchdown().assessment().unwrap();
     assert_eq!(assessment.outcome, Outcome::Nominal, "{assessment:?}");
+    assert!(
+        crew.hints.checked >= 5,
+        "{} hints checked",
+        crew.hints.checked
+    );
     for program in [63, 64, 65, 66, 68] {
         assert!(log.programs.contains(&program), "{:?}", log.programs);
     }

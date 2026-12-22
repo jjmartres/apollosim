@@ -3,6 +3,8 @@
 //! brakes on the radar's gates; each computer brings Eagle to station-keeping before 128:15:00,
 //! its burns near Apollo 11's [SRC-08 §5.7].
 
+mod common;
+
 use std::time::Duration;
 
 use apollosim_agc::dsky::{Display, Key};
@@ -123,10 +125,12 @@ struct Crew {
     braking: bool,
     p20_due: bool,
     last_pro: u64,
+    hints: common::Hints,
 }
 
 impl Crew {
     fn act(&mut self, flight: &mut Flight, step: u64) {
+        self.hints.see(&flight.situation());
         if flight.program() != self.program {
             self.program = flight.program();
             self.maneuver_asked = 0;
@@ -183,6 +187,12 @@ impl Crew {
                         self.maneuver_asked += 1;
                         Key::Pro
                     };
+                    let said = if key == Key::Entr {
+                        "⏎ (ENTR)"
+                    } else {
+                        "p (PRO)"
+                    };
+                    self.hints.expect(&flight.situation(), said);
                     flight.key(key.input());
                 }
                 ("50", "18") => {}
@@ -200,20 +210,25 @@ impl Crew {
                     let words: Vec<String> = (0..3)
                         .map(|k| values[k].map_or_else(|| d.r[k].text(), str::to_owned))
                         .collect();
+                    self.hints
+                        .expect(&flight.situation(), &format!("V25E {}E", words.join("E ")));
                     self.queue = keys(&format!("V25E{}E", words.join("E")));
                 }
                 ("16", "85") if self.burn_pending => self.nulling = true,
                 ("16", "45") if self.program != 41 => {
+                    self.hints.expect(&flight.situation(), "p (PRO)");
                     flight.key(Key::Pro.input());
                 }
                 ("37", _) => {
                     let p = if self.burn_pending { "41E" } else { "00E" };
+                    self.hints.expect(&flight.situation(), p);
                     self.queue = keys(p);
                 }
                 // PRO's discrete is held a quarter second; pressed again too soon, Luminary
                 // sees it held.
                 _ if step >= self.last_pro + PRO_EVERY => {
                     self.last_pro = step;
+                    self.hints.expect(&flight.situation(), "p (PRO)");
                     flight.key(Key::Pro.input());
                 }
                 _ => {}
@@ -226,15 +241,18 @@ impl Crew {
         if self.program == 0 || (self.program == 20 && !d.flashing) {
             let now = flight.get().elapsed();
             if self.burn_pending && self.program == 0 {
+                self.hints.expect(&flight.situation(), "V37E41E");
                 self.queue = keys("V37E41E");
             } else if let Some(&(at, p)) = schedule().get(self.next)
                 && now >= at
             {
                 self.next += 1;
                 self.burn_pending = true;
+                self.hints.expect(&flight.situation(), &format!("V37E{p}E"));
                 self.queue = keys(&format!("V37E{p}E"));
             } else if self.program == 0 && self.p20_due {
                 self.p20_due = false;
+                self.hints.expect(&flight.situation(), "V37E20E");
                 self.queue = keys("V37E20E");
             }
         }
@@ -265,6 +283,7 @@ impl Crew {
             self.p20_due = true;
             self.pulse = [(0, 0); 3];
             flight.crew_mut().thc = Translation::default();
+            self.hints.expect(&flight.situation(), "p (PRO)");
             flight.key(Key::Pro.input());
             if self.burns_done == 5 {
                 self.braking = true;

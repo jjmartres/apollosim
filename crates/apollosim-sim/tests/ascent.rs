@@ -2,6 +2,8 @@
 //! and PRO at the flashing V99, as on Apollo 11, the computer flies the LM to the mission
 //! report's insertion [SRC-08 table 5-V].
 
+mod common;
+
 use std::time::Duration;
 
 use apollosim_agc::dsky::Key;
@@ -50,9 +52,11 @@ fn fly(flight: &mut Flight) -> (Insertion, f64) {
     let mut queue: Vec<Key> = vec![];
     let mut loaded = false;
     let mut step = 0u64;
+    let mut hints = common::Hints::default();
     while flight.insertion().is_none() {
         flight.step();
         step += 1;
+        hints.see(&flight.situation());
         if step.is_multiple_of(KEY_EVERY) {
             if !queue.is_empty() {
                 flight.key(queue.remove(0).input());
@@ -61,14 +65,19 @@ fn fly(flight: &mut Flight) -> (Insertion, f64) {
                 if d.flashing {
                     match (d.verb.text().as_str(), d.noun.text().as_str()) {
                         ("06", "76") if !loaded => {
+                            hints.expect(&flight.situation(), "V25N76E +55349E +00322E +00017E");
                             loaded = true;
                             queue = N76.chars().map(key).collect();
                         }
                         ("99", _) => {
+                            hints.expect(&flight.situation(), "S (ABORT STAGE)");
                             flight.crew_mut().abort_stage = true;
                             flight.key(Key::Pro.input());
                         }
-                        _ => flight.key(Key::Pro.input()),
+                        _ => {
+                            hints.expect(&flight.situation(), "p (PRO)");
+                            flight.key(Key::Pro.input());
+                        }
                     }
                 }
             }

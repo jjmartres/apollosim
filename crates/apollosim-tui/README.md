@@ -69,15 +69,18 @@ Help and footer (`widgets`):
   the matching verbs, nouns (one line per register: layout, unit, name) and programs, scrolled.
 - `HelpOverlay` is a centred panel listing key bindings by `Section`, cleared beneath and clipped to its area; taller than the area, it lays the sections out in two columns, the actions wrapped.
 - `KeyHints` is a one-row footer of `Hint`s. It drops whole entries, lowest priority first, when the row is too narrow.
+- `NextLine` is the NEXT hint row (APS-115): a `NEXT`, `FIX` or `DONE` badge on the kind's colour,
+  then the text, cut with `…` when too long.
 
 Layout (`layout`):
-- `cockpit(area, view)` gives the cockpit regions:
+- `cockpit(area, view, next)` gives the cockpit regions (with `next`, a NEXT row above the footer
+  when the terminal is taller than the layout's minimum, else the left 60% of the footer row):
   - full at 160×48 or more, as in the mock-ups;
   - compact at 120×36 or more, with one main view;
   - `None` below that.
 - `side(area)` gives a side panel docked on the right: 50 columns, between the header and the
   footer.
-- `sandbox(area)` gives the DSKY sandbox regions:
+- `sandbox(area, next)` gives the DSKY sandbox regions (and the NEXT rect, as for the cockpit):
   - a centred DSKY panel, full (61×35) from 61×36, else side by side (120×25) from 120×26;
   - the footer;
   - `None` when neither fits.
