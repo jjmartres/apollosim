@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
+### Changed
+
+- README: the outdated notes (pre-flight status, demo recording, mock-ups) are gone, and the
+  vision says Comanche055 flies the CM.
+- Website: the status says the project is released, the screens are no longer called mock-ups,
+  and the download block shows the Homebrew and cargo install commands.
+- Dependencies: `sha2` 0.11 for the rope checksum tests; CI actions `taiki-e/install-action`
+  2.91.3, `actions/upload-pages-artifact` 5.0.1 and `github/codeql-action` 4.39.7.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
