@@ -19,7 +19,7 @@ in the four flavors:
 | `Pill` | Rounded label |
 | `StatusLight` | DSKY indicator: unlit (dim), lit (bold), lit as a warning |
 | `Register` | Seven-segment digits with faint unlit segments |
-| `HalfBlocks` | Canvas of two square pixels per cell from a pixel function, four samples a pixel (`canvas` also has `bitmap`, `overlay`, `under`) |
+| `HalfBlocks` | Canvas of two pixels per cell (square at the default cell ratio, see `Theme::pixel_aspect`) from a pixel function, four samples a pixel (`canvas` also has `bitmap`, `overlay`, `under`) |
 | `Pixels` | Raster a view draws into at 2×4 samples a cell, drawn as half-block pixels by a rounded 2×2 average; reused frame after frame without allocating |
 | `TerrainView` | The lunar surface seen from the LM into a `Pixels` raster: horizon dip from altitude, craters lit by the Sun, prefiltered by pixel footprint; with a sky, the Earth lit on the Sun's side and the stars when no ground is in view; near the ground, the LM's shadow and, below 100 ft, the blowing dust |
 | `CommanderWindow` | The commander's forward window: `TerrainView` through the window outline seen from the design eye, the cabin around it, the LPD scale (degrees below the body Z axis, as N64 shows), the designated site and, with a sky, the Earth and the stars through the window; the shadow and the dust passed through; in the rendezvous, Columbia as a dot growing to its 11 m apparent size |
@@ -33,10 +33,10 @@ in the four flavors:
 | `Fdai` | The flight director attitude indicator into a `Pixels` raster: the ball from the IMU gimbal angles, error needles (full scale 5 1/16°) over it, rate needles (5 or 25°/s) on the scales around it, roll/pitch/yaw read-outs |
 | `Gauge` | Labelled bar with a percentage |
 | `MissionSelect` | The mission select screen's body: Earthrise art (kept in an `ArtCache`), pixel-font title, phase list from `apollosim_sim::mission::PHASES` with the chosen one highlighted and the others "coming soon", briefing with difficulty, duration and alarm pills; the art goes below 160 columns, the list tightens below 46 rows |
-| `PropulsionPanel` | DPS FUEL and OXID of the tank set the PRPLNT QTY MON switch selects (blank at OFF), THRUST CMD and ENG, RCS A and B, DES QTY warning light; `log_lines` turns the simulation's event log, CAPCOM call-outs included ("CAPCOM: …"), into `Timeline` entries |
+| `PropulsionPanel` | DPS FUEL and OXID of the tank set the PRPLNT QTY MON switch selects (blank at OFF), THRUST CMD and ENG, RCS A and B, DES QTY warning light; `log_lines` (`ascent_log_lines`, `cruise_log_lines` naming the S-IVB then the SPS) turns the simulation's event log, CAPCOM call-outs included ("CAPCOM: …"), into `Timeline` entries |
 | `Tape` | Scrolling scale with the current value highlighted |
 | `TapeMeter` | The ALT and ALT RATE indicators into a `Pixels` raster: tapes moving by a quarter of a cell, graduation step changing with the value, altitude to 400 nmi, rate pinned at ±700 ft/s, MODE SEL source (landing radar, computer, AGS), read-outs, OFF flag; in the rendezvous the rendezvous radar's RNG and RNG RT |
-| `Timeline` | Timestamped entries, coloured by `tone::Tone` |
+| `Timeline` | Timestamped entries, coloured by `tone::Tone`; long entries wrap under their text and the newest entries that fit are shown |
 
 Rendering budget: `cargo bench -p apollosim-tui --bench half_blocks` renders the 100×36-cell
 window with a procedural image through `HalfBlocks` and through `Pixels`; the budget is 8 ms a
@@ -91,6 +91,10 @@ Display fallbacks:
 
 - **Glyphs**: `Theme::with_nerd_font(false)` makes every pill end with plain half blocks (`▐`
   `▌`) instead of the Nerd Font caps, at the same width.
+- **Cell shape**: `Theme::with_cell_ratio(r)` gives the height of a terminal cell over its width
+  (2 by default, so that half-block pixels are square); the art scales its rows by
+  `Theme::pixel_aspect` so that the Moon, the Earth and the window stay round on any font. The
+  application measures it from the terminal's size in pixels.
 - **Colours**: `color::reduce(buffer, ColorDepth::Palette256)`, applied after drawing a frame,
   maps every RGB colour to the nearest xterm palette entry from 16 to 255.
 - **Status**: lights are bold when lit and dim when unlit, and focused panels show `◆`, so no

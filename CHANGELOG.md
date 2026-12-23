@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Round art on any font (APS-116): the Moon and the Earth of the Earthrise art, the trajectory
+  map, the sextant view and the commander's window were stretched on terminals whose cells are
+  more than twice as tall as wide; the cell ratio is now read from the terminal at start and on
+  resize (unchanged when the terminal does not report its size in pixels).
+- The mission log wraps long entries, CAPCOM's call-outs included, under their text and keeps the
+  newest entries whole instead of cutting them at the panel's edge.
+- The translunar and entry logs name the S-IVB for the TLI burn and the SPS for later burns
+  instead of the lunar module's descent engine.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

@@ -69,7 +69,10 @@ fn main() -> ExitCode {
                     let start = Instant::now();
                     let result = app::run(
                         &mut terminal,
-                        look,
+                        app::Look {
+                            measure_cells: true,
+                            ..look
+                        },
                         launch,
                         save,
                         &mut lgc,
