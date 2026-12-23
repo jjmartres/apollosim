@@ -699,3 +699,73 @@ fn the_surface_flies_p57_with_the_aot_and_jumps_between_alignments() {
     s.display = display(6, 34, true, ["+00123", "+00031", "+00000"]);
     assert!(text(&s).starts_with("V25E +00124E +00022E +00000E"));
 }
+
+#[test]
+fn the_launch_is_watched_then_the_orbit_checked_and_the_platform_aligned() {
+    // On the pad, then the boost: watched; P02 still after 10 s asks for the backup.
+    let pad = at(Context::Launch, 2, idle());
+    assert!(text(&pad).contains("lift-off discrete"), "{}", text(&pad));
+    let late = Situation {
+        get: get(0, 0, 12),
+        ..pad.clone()
+    };
+    assert!(text(&late).starts_with("V75E"), "{}", text(&late));
+    let boost = at(
+        Context::Launch,
+        11,
+        display(6, 62, false, ["+09683", "+01972", "+00518"]),
+    );
+    assert_eq!(kind(&boost), Kind::Watch);
+    assert!(text(&boost).contains("Saturn V flies itself"));
+    // In orbit: V82 first, PRO on its flashing V16N44.
+    let inserted = Events {
+        inserted: true,
+        tli_over: true,
+        ..Events::default()
+    };
+    let orbit = Situation {
+        events: inserted,
+        ..boost.clone()
+    };
+    assert!(text(&orbit).starts_with("V82E"), "{}", text(&orbit));
+    let r30 = Situation {
+        display: display(16, 44, true, ["+01031", "+01017", "-5959"]),
+        ..orbit.clone()
+    };
+    assert!(
+        text(&r30).contains("PRO") || text(&r30).starts_with("p (PRO)"),
+        "{}",
+        text(&r30)
+    );
+    // Checked: the jumps, then the P52 on Menkent and Nunki once due.
+    let checked = Situation {
+        events: Events {
+            orbit_checked: true,
+            ..inserted
+        },
+        jump: true,
+        ..orbit.clone()
+    };
+    assert!(text(&checked).starts_with("j jumps"), "{}", text(&checked));
+    let due = Situation {
+        events: Events {
+            p52_due: true,
+            ..checked.events
+        },
+        ..checked.clone()
+    };
+    assert_eq!(
+        text(&due),
+        "V37E52E — align the platform on Menkent and Nunki (P52)"
+    );
+    let star = Situation {
+        display: display(1, 70, true, ["+00000", "", ""]),
+        program: 52,
+        ..due.clone()
+    };
+    assert!(
+        text(&star).starts_with("V21E30E for Menkent"),
+        "{}",
+        text(&star)
+    );
+}

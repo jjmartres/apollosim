@@ -2022,6 +2022,9 @@ Rules for every story:
 
 Suggested order, easiest first: APS-122, APS-123, APS-124, APS-121.
 
+**Delivered** (2026-12-23): the four stories, in the suggested order. Every phase of Apollo 11 can
+be flown, from the launch pad to splashdown.
+
 ### APS-121 · [Story] Launch and Earth orbit
 
 | Field | Value |
@@ -2045,6 +2048,21 @@ where it really started.
 - In orbit the crew checks the orbit (V82: apogee and perigee) and realigns the platform (P52),
   as in the flight plan; `j` jumps between the events.
 - The end state matches phase 02's start.
+
+**Delivered** (specs/121-launch-earth-orbit): phase 01 starts at GET 000:00:00 on pad 39A, the CMC
+in P02, and ends at 2:34:00, where phase 02 starts. The Saturn V flies itself: thrust, flow and
+masses per stage, a drag table, the roll and pitch programmes and an iterative (linear tangent)
+guidance from 204 s to the insertion in phase 02's plane; the events come at the flight evaluation
+report's times and the insertion within 1 n.mi., 15 ft/s and 0.1° of Apollo 11's [SRC-51]. The
+lift-off discrete starts P11 on both computers (V06N62 every 2 s, V75 as the backup):
+Comanche055 runs its own P01, P02 and P11 on the emulator from the pad loads (latitude, azimuths,
+longitude). V82 (R30) shows V16N44 in orbit. CAPCOM's and the crew's calls and the stations' AOS
+and LOS come at Apollo 11's times [SRC-50]. The platform starts with the gyrocompassing's error,
+calibrated so that the P52 on Menkent and Nunki at 0:45 measures Apollo 11's N93 (+0.016 +0.033
++0.152 within 0.02°). The S-IVB's venting is four constant accelerations solved at the cutoff (at
+most 2.7 mm/s²) so that the coast reaches phase 02's start; the full-flight tests end 0.2 km and
+0.3 m/s from it. The prelaunch countdown, aborts and the escape tower's use, the S-IVB's takeover
+by the CMC, the ΔAZ's use, the TLI and abort PADs and the SM RCS hot fire are left out.
 
 ### APS-122 · [Story] Lunar orbit insertion
 

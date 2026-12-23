@@ -99,7 +99,8 @@ No state is shown by colour alone:
 ## Controls
 
 The simulator starts on the mission select screen: `↑`/`↓` (or `k`/`j`) choose a phase of
-Apollo 11 and `Enter` launches it. Phases not built yet are marked "coming soon". Before launching it, `a` turns the Apollo 11 program alarms on or off,
+Apollo 11 and `Enter` launches it; every phase of Apollo 11 can be flown (Apollo 12 and 14 fly
+their descents, their other phases are marked "coming soon"). Before launching it, `a` turns the Apollo 11 program alarms on or off,
 `b` the boulder fields around the site, `f` cycles the fuel margin (Apollo 11's load, 300 lb
 or 600 lb less), and `c` chooses the computer: the simplified one, or *Luminary099*, the Apollo 11
 flight software itself, on the AGC emulator.
@@ -144,6 +145,19 @@ the surface and arms the ascent engine, which has no throttle. P12 rises vertica
 pitches over and steers to 60,000 ft; at insertion the engine cuts off and the debrief gives the
 insertion and the orbit against Apollo 11's (60,300 ft, 32 ft/s, 5,537 ft/s; 47.3 by 9.5 n.mi.).
 Without ABORT STAGE the ascent engine stays disarmed and the LM stays on the surface.
+
+Phase 01 of Apollo 11, the launch and the Earth orbit, starts at GET 000:00:00 on pad 39A with
+the CMC in P02 (Comanche055 runs its own prelaunch programs, P01 then P02). The Saturn V flies
+itself: at lift-off, 0.6 s, the computer starts P11 and shows V06N62 (speed, altitude rate,
+altitude) every 2 s; the window shows the boost (the stage, the acceleration, the abort mode, the
+next event) as the S-IC, the S-II and the S-IVB burn at the flight evaluation report's times to
+the insertion at 11:49, 103.2 n.mi. and 25,568 ft/s. CAPCOM's and the crew's calls follow the
+Flight Journal ("Tower's gone", Go for staging, Mode IV, "SECO. We are showing…"). In orbit
+`V82E` shows V16N44, the apogee, the perigee and the time of free fall; `j` jumps to the ΔAZ call
+at 0:18:30 and to the night pass at 0:45:00, where the spacecraft is turned for the P52: realign
+the platform, which kept the gyrocompassing's error (about 0.16°), on Menkent (30) and Nunki
+(37) as Apollo 11 did, then `j` jumps to the state vector uplink, Go for TLI and phase 02's start
+at 2:34:00, where the debrief compares the insertion and the P52 with Apollo 11's.
 
 Phase 02 of Apollo 11, translunar injection, starts at GET 2:34:00 in the parking orbit, Columbia
 and Eagle on the S-IVB. Key V16N62 to watch the TLI: the S-IVB lights at 2:44:16 and burns six

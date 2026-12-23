@@ -103,6 +103,12 @@ impl Computer {
         self.spacecraft.set_imu_cdus(&mut self.cpu, cdu);
     }
 
+    /// The IMU CDU counters' angles, rad (APS-121: after the computer's coarse alignment).
+    #[must_use]
+    pub fn imu_cdus(&self) -> crate::io::Cdu {
+        self.spacecraft.imu_cdus()
+    }
+
     /// Makes the rendezvous radar CDUs steal memory cycles, as they did on Apollo 11, or stops
     /// them (see [`Spacecraft::jitter`]).
     pub fn set_radar_cdu_jitter(&mut self, on: bool) {

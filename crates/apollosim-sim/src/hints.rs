@@ -29,6 +29,8 @@ pub enum Context {
     Ascent,
     /// Phase 08, the rendezvous with Columbia.
     Rendezvous,
+    /// Phase 01, the launch and the Earth orbit (APS-121).
+    Launch,
     /// Phase 02, translunar injection and the midcourse corrections.
     Translunar,
     /// Phase 03, lunar orbit insertion (APS-122).
@@ -56,6 +58,10 @@ pub struct Events {
     pub p52_due: bool,
     /// Entry: the service module is gone.
     pub separated: bool,
+    /// The launch: the S-IVB has inserted the stack into orbit.
+    pub inserted: bool,
+    /// The launch: the crew has looked at the orbit with V82.
+    pub orbit_checked: bool,
     /// Descent: the LM rests on the surface.
     pub landed: bool,
     /// Apollo 12: the ground will uplink the landing site update, not done yet.
@@ -311,6 +317,7 @@ pub fn hint(s: &Situation, guide: &Guide) -> Hint {
         Context::Descent(mission) => descent(s, mission),
         Context::Ascent => ascent(s),
         Context::Rendezvous => rendezvous(s, guide),
+        Context::Launch => launch(s, guide),
         Context::Translunar => translunar(s, guide),
         Context::LunarOrbit => lunar_orbit(s, guide),
         Context::Undocking => undocking(s, guide),
@@ -794,9 +801,56 @@ fn lunar_orbit(s: &Situation, guide: &Guide) -> Hint {
     }
 }
 
+/// The launch (APS-121): the pad, the boost watched, V82 in orbit, the P52 on Menkent and Nunki
+/// (its displays as in [`translunar`]), then the jumps to phase 02.
+fn launch(s: &Situation, guide: &Guide) -> Hint {
+    let d = &s.display;
+    let (verb, noun, _) = shown(d);
+    if !s.events.inserted {
+        return if s.program == 2 && s.get > Duration::from_secs(10) {
+            act("V75E — the backup lift-off: P02 missed the lift-off discrete")
+        } else if s.program == 2 {
+            watch("On pad 39A, the CMC in P02: the lift-off discrete starts P11 by itself")
+        } else {
+            watch("The Saturn V flies itself: P11's V06N62 shows speed, altitude rate, altitude")
+        };
+    }
+    if d.flashing && verb == "16" && noun == "44" {
+        return pro("the orbit: apogee, perigee (n.mi. ×10) and the time of free fall — ends R30");
+    }
+    if d.flashing || s.program == 52 {
+        return translunar(s, guide);
+    }
+    let idle = s.program == 0 || s.program == 11;
+    if !s.events.orbit_checked && s.program == 11 {
+        return act("V82E — check the orbit: V16N44 shows apogee, perigee, time of free fall");
+    }
+    if s.events.p52_due && idle {
+        return act("V37E52E — align the platform on Menkent and Nunki (P52)");
+    }
+    if s.jump {
+        watch(
+            "j jumps to the next event (ΔAZ, the P52's night pass, the uplink, Go for TLI, phase 02) · + warps",
+        )
+    } else {
+        watch("In Earth orbit — + warps time")
+    }
+}
+
+/// The P52's two stars for the context, by code and name: Menkent (30) and Nunki (37) in Earth
+/// orbit, Vega (36) and Nunki (37) on the way to the Moon.
+fn p52_stars(context: Context) -> [(&'static str, &'static str); 2] {
+    if context == Context::Launch {
+        [("30", "Menkent"), ("37", "Nunki")]
+    } else {
+        [("36", "Vega"), ("37", "Nunki")]
+    }
+}
+
 fn translunar(s: &Situation, guide: &Guide) -> Hint {
     let d = &s.display;
     let (verb, noun, r1) = shown(d);
+    let [(code_a, name_a), (code_b, name_b)] = p52_stars(s.context);
     if !s.events.tli_over {
         return if verb == "16" && noun == "62" {
             watch(
@@ -826,9 +880,9 @@ fn translunar(s: &Situation, guide: &Guide) -> Hint {
                 _ => pro("ΔV is loaded"),
             },
             ("37", _) if guide.loaded(s) => act("V37E40E — fly the burn in P40 with the SPS"),
-            ("37", _) if s.events.p52_due => {
-                act("V37E52E — align the platform on Vega and Nunki (P52)")
-            }
+            ("37", _) if s.events.p52_due => act(format!(
+                "V37E52E — align the platform on {name_a} and {name_b} (P52)"
+            )),
             ("37", _) if s.pad.is_some() => act("V37E30E — load CAPCOM's PAD in P30"),
             ("37", _) => act("00E — done, back to P00"),
             ("50", "18") => maneuver("the burn attitude"),
@@ -844,11 +898,15 @@ fn translunar(s: &Situation, guide: &Guide) -> Hint {
                 act(format!("⏎ (ENTR) at V50N25 {r1}"))
             }
             ("50", "25") => pro(&format!("V50N25 {r1}")),
-            ("01", "70") if r1 == "00036" || r1 == "00037" => act(format!(
-                "y (optics CMC), then p (PRO) — the sextant turns to star {}",
-                &r1[3..]
+            ("01", "70") if r1 == format!("000{code_a}") || r1 == format!("000{code_b}") => {
+                act(format!(
+                    "y (optics CMC), then p (PRO) — the sextant turns to star {}",
+                    &r1[3..]
+                ))
+            }
+            ("01", "70") => act(format!(
+                "V21E{code_a}E for {name_a} (star {code_a}) first, then V21E{code_b}E for {name_b} ({code_b})"
             )),
-            ("01", "70") => act("V21E36E for Vega (star 36) first, then V21E37E for Nunki (37)"),
             ("51", _) => act(
                 "e sextant, y MANUAL, centre the star: B/N shaft, G/T trunnion, F speed — then M (MARK)",
             ),
@@ -865,7 +923,9 @@ fn translunar(s: &Situation, guide: &Guide) -> Hint {
         return watch("The SPS burns: watch V16N40 and the EMS ΔV");
     }
     if s.events.p52_due && s.program == 0 {
-        return act("V37E52E — align the platform on Vega and Nunki (P52)");
+        return act(format!(
+            "V37E52E — align the platform on {name_a} and {name_b} (P52)"
+        ));
     }
     if let Some(pad) = s.pad.as_ref().filter(|_| s.program == 0) {
         if guide.loaded(s) {

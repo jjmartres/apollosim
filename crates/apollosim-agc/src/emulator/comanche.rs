@@ -61,6 +61,24 @@ const UNITW: u16 = 3 << 8 | 0o313;
 const RN: u16 = 2 << 8 | 0o170;
 /// RN1, VN1, PIPTIME1, unswitched 1231: average-G's next state.
 const RN1: u16 = 2 << 8 | 0o231;
+/// AZIMUTH, E5,1400: the vehicle's body Z axis (ZNB) azimuth on the pad, revolutions B0
+/// (APS-121) [SRC-02 `IMU_CALIBRATION_AND_ALIGNMENT.agc` "AZIMUTH-DP-OF ZNB OF VEHICLE"].
+const AZIMUTH: u16 = 5 << 8;
+/// LATITUDE, E5,1402: the pad's geodetic latitude, revolutions B0.
+const LATITUDE: u16 = 5 << 8 | 0o002;
+/// LAUNCHAZ, E5,1633: the stable member X axis's azimuth, revolutions B0 ("NOM=.2").
+const LAUNCHAZ: u16 = 5 << 8 | 0o233;
+/// PADLONG, unswitched 1263: the pad's longitude, revolutions B0 [SRC-02 `P11.agc`].
+const PADLONG: u16 = 2 << 8 | 0o263;
+/// PGNCSALT, unswitched 1272: the guidance system's altitude, m B29.
+const PGNCSALT: u16 = 2 << 8 | 0o272;
+/// MODREG, unswitched 1011: the major mode, octal; 77777 when none.
+const MODREG: u16 = 0o1011;
+/// The crew's pace on the keyboard, s a key.
+const KEY_PACE: f64 = 0.5;
+/// The time P01 takes to coarse-align and settle into P02 on the pad, s (about 25 s, APS-121
+/// research R6).
+const PRELAUNCH: f64 = 40.0;
 /// The Earth's gravitational parameter, m³/s².
 const MU_EARTH: f64 = 3.986_004_418e14;
 /// The Moon's, m³/s² [SRC-02 MUM] (APS-122).
@@ -122,9 +140,28 @@ pub struct Setup {
     pub ephemeris: Ephemeris,
     /// The entry's pad loads, for phase 09 (APS-105).
     pub entry: Option<EntryPad>,
+    /// The launch's pad loads, for phase 01 (APS-121).
+    pub launch: Option<LaunchPad>,
     /// Whether the state vector is Moon-centred (phase 03, APS-122): `position` and `velocity`
     /// are then relative to the Moon.
     pub moon: bool,
+}
+
+/// The launch's pad loads (APS-121) [SRC-02 `P11.agc`, `IMU_CALIBRATION_AND_ALIGNMENT.agc`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaunchPad {
+    /// LATITUDE: the pad's geodetic latitude, degrees.
+    pub latitude: f64,
+    /// PADLONG: the pad's longitude, degrees east.
+    pub longitude: f64,
+    /// PGNCSALT: the guidance system's altitude, m.
+    pub altitude: f64,
+    /// LAUNCHAZ: the stable member X axis's azimuth, degrees.
+    pub launch_azimuth: f64,
+    /// AZIMUTH: the vehicle's body Z axis's azimuth on the pad, degrees.
+    pub azimuth: f64,
+    /// AZO: the Earth's angle at GET 0, revolutions.
+    pub azo: f64,
 }
 
 /// The entry's pad loads (APS-105, research R10) [SRC-02 `ERASABLE_ASSIGNMENTS.agc`,
@@ -162,6 +199,64 @@ impl Comanche {
         comanche.load(setup);
         comanche.zero_optics();
         comanche
+    }
+
+    /// Comanche055 on the pad (APS-121): started and loaded with `setup` and its launch pad
+    /// loads, the optics zeroed, then V37E01E: P01 coarse-aligns the stable member from the
+    /// vehicle's gimbal angles `cdu` and goes to P02, gyrocompassing, on the pad (the lift-off
+    /// discrete absent), where it waits for the lift-off.
+    ///
+    /// The clock runs from zero through P01 and P02 (set back, it would upset the servicer's
+    /// timing), and TEPHEM is set back by as long, so that the clock reads the setup's time
+    /// (GET 0) from TEPHEM; P11 adds the clock's reading at lift-off to TEPHEM and zeroes the
+    /// clock [SRC-02 `P11.agc`].
+    #[must_use]
+    pub fn apollo11_launch(setup: &Setup, cdu: crate::io::Cdu) -> Self {
+        let mut comanche = Self::started();
+        comanche.dap_data(setup);
+        comanche.load(setup);
+        comanche.zero_optics();
+        let lead = 7.0 * KEY_PACE + PRELAUNCH;
+        comanche.write_clock(0.0);
+        let tephem = setup.ephemeris.tephem + setup.get - lead;
+        comanche.write_tp(TEPHEM, tephem * 100.0 / 2f64.powi(42));
+        comanche.keys("V37E01E");
+        comanche.prelaunch(cdu, PRELAUNCH);
+        comanche
+    }
+
+    /// Runs `seconds` on the pad: the lift-off discrete absent, the IMU CDUs from `cdu` moved by
+    /// the computer's coarse alignment.
+    fn prelaunch(&mut self, cdu: crate::io::Cdu, seconds: f64) {
+        let mut angles = [cdu.outer, cdu.inner, cdu.middle];
+        for _ in 0..(seconds / 0.02).round() as u32 {
+            let sensors = Sensors {
+                crew: crate::io::Crew {
+                    on_pad: true,
+                    ..crate::io::Crew::default()
+                },
+                imu: crate::io::Imu {
+                    cdu: crate::io::Cdu {
+                        outer: angles[0],
+                        inner: angles[1],
+                        middle: angles[2],
+                    },
+                    ..crate::io::Imu::default()
+                },
+                ..Sensors::default()
+            };
+            let commands = self.computer.step(Duration::from_millis(20), &sensors);
+            for (angle, turn) in angles.iter_mut().zip(commands.coarse) {
+                *angle += turn;
+            }
+        }
+    }
+
+    /// The major mode Comanche runs (MODREG), `None` when none.
+    #[must_use]
+    pub fn major_mode(&self) -> Option<u16> {
+        let m = self.read(MODREG);
+        (m != 0o77777).then_some(m)
     }
 
     /// Whether the optics were zeroed since the last fresh start (OPTMODES bit 10).
@@ -233,7 +328,7 @@ impl Comanche {
                 d => Key::Digit(d.to_digit(10).unwrap_or(0) as u8),
             };
             self.computer.key(key.input());
-            self.idle(0.5);
+            self.idle(KEY_PACE);
         }
     }
 
@@ -294,6 +389,15 @@ impl Comanche {
         self.set_sphere(setup.moon);
         self.write_states(setup.get, setup.position, setup.velocity);
         self.write_clock(setup.get);
+        if let Some(pad) = setup.launch {
+            self.write_dp(LATITUDE, pad.latitude / 360.0);
+            self.write_dp(PADLONG, pad.longitude / 360.0);
+            self.write_dp(PGNCSALT, pad.altitude / 2f64.powi(29));
+            self.write_dp(LAUNCHAZ, pad.launch_azimuth / 360.0);
+            self.write_dp(AZIMUTH, pad.azimuth / 360.0);
+            self.write_dp(AZO, pad.azo.rem_euclid(1.0));
+            self.write_vector(UNITW, [0.0, 0.0, 1.0 - 2f64.powi(-28)]);
+        }
         if let Some(pad) = setup.entry {
             self.write(LADPAD, Self::words::<1>(pad.lad)[0]);
             self.write(LODPAD, Self::words::<1>(pad.lod)[0]);
@@ -565,6 +669,7 @@ mod tests {
                 sun_velocity: [0.0, 29_800.0, 0.0],
             },
             entry: None,
+            launch: None,
             moon: false,
         }
     }
@@ -685,5 +790,54 @@ mod tests {
             let back = value(h) / 16384.0 + value(l) / 16384.0 / 16384.0;
             assert!((back - f).abs() < 1e-8, "{f} {back}");
         }
+    }
+
+    #[test]
+    fn on_the_pad_p01_goes_to_p02_and_the_lift_off_starts_p11() {
+        let pad = LaunchPad {
+            latitude: 28.6084,
+            longitude: -80.6041,
+            altitude: 0.0,
+            launch_azimuth: 72.058,
+            azimuth: 90.0,
+            azo: 0.25,
+        };
+        let mut c = Comanche::apollo11_launch(
+            &Setup {
+                get: 0.0,
+                launch: Some(pad),
+                ..setup()
+            },
+            crate::io::Cdu::default(),
+        );
+        assert_eq!(c.major_mode(), Some(2), "P02 on the pad");
+        assert!((c.read_dp(LAUNCHAZ) * 360.0 - 72.058).abs() < 1e-6);
+        assert!((c.read_dp(PADLONG) * 360.0 + 80.6041).abs() < 1e-6);
+        // The lift-off discrete: P11 by itself, V06N62.
+        let cdu = c.computer.imu_cdus();
+        let sensors = Sensors {
+            imu: crate::io::Imu {
+                cdu,
+                ..crate::io::Imu::default()
+            },
+            ..Sensors::default()
+        };
+        for _ in 0..150 {
+            c.step(Duration::from_millis(20), &sensors);
+        }
+        assert_eq!(c.major_mode(), Some(0o13), "P11");
+        for _ in 0..400 {
+            c.step(Duration::from_millis(20), &sensors);
+        }
+        let d = c.display();
+        assert_eq!((d.verb.text(), d.noun.text()), ("06".into(), "62".into()));
+        // The coarse alignment from the vehicle up, its Z axis east, to the stable member's X
+        // at 72.058° and Z down: outer −17.9°, inner 90°, middle 0.
+        let deg = |a: f64| a.to_degrees().rem_euclid(360.0);
+        assert!((deg(cdu.outer) - (360.0 - 17.942)).abs() < 0.3, "{cdu:?}");
+        assert!(
+            (deg(cdu.inner) - 90.0).abs() < 0.3
+                && deg(cdu.middle).min(360.0 - deg(cdu.middle)) < 0.3
+        );
     }
 }

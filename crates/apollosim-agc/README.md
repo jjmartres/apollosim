@@ -45,6 +45,13 @@ AGC emulator (`emulator`, APS-80, in progress):
   16 bits 6 and 7 with KEYRUPT2; gyro torquing from GYROCMD on channel 14 bits 6 to 10, 3,200
   pulses a second of 2^-21 revolution. The set-up zeroes the optics (ZERO 16 s, then CMC), and
   `place` turns the IMU CDUs and THETAD to an attitude set outside the simulation.
+  `Comanche::apollo11_launch(&Setup, cdu)` (APS-121) puts it on the pad: the pad loads
+  (LATITUDE, PADLONG, PGNCSALT, LAUNCHAZ, AZIMUTH, AZO, UNITW), the optics zeroed, then V37E01E:
+  P01 coarse-aligns the stable member through the IMU coarse alignment now wired on the CSM
+  (CDUXCMD to CDUZCMD under channel 12 bits 4 and 6, released by channel 14 bits 15 to 13) and
+  goes to P02, gyrocompassing; the lift-off discrete (channel 30 bit 5, absent while
+  `Crew.on_pad`) starts its own P11, which computes the REFSMMAT and the state vector, zeroes the
+  clock and shows V06N62.
 - `luminary::Luminary` (APS-87): Luminary099 from `apollosim-rope`, started, its DAP data loaded
   (V48), then LM-5's prelaunch erasable load (SRC-26, IMU compensation left out), the LM and CSM
   state vectors, the landing REFSMMAT, mass, TLAND and clock written from a `Descent`. The
@@ -119,6 +126,10 @@ translunar cruise, and P52 option 3 (`simplified::p52`, APS-112) on the same DSK
 Comanche055's: the star codes keyed (octal), the auto optics driving the sextant every 480 ms
 as OPTDRIVE does, the marks, the star angle difference (N05), the torquing angles (N93) found
 from the two stars (TRIAD) and the gyros torqued at 3,200 pulses a second.
+On the pad (APS-121, `Cmc::launch`) it shows P02; the lift-off discrete (or V75, the backup)
+starts P11, whose V06N62 (inertial velocity, altitude rate, altitude above the pad radius) is
+recomputed every 2 s; V82 (R30) flashes V16N44, the apogee, the perigee and the time of free fall
+to 300,000 ft, and PRO ends it.
 In lunar orbit (APS-122) it navigates about the Moon (`Primary::Moon`, `uplink_about`): lunar
 gravity, P30's local vertical axes and N42's apolune and perilune about the Moon. P40 turns the
 external ΔV forward by half the angle swept during the burn, as Comanche's S40.1 does

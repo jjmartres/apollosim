@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Launch and Earth orbit (APS-121): Apollo 11's phase 01 is flyable in the command module, so
+  every phase of Apollo 11 can now be flown. It starts at GET 000:00:00 on pad 39A, the computer
+  in P02. The Saturn V flies itself: the S-IC, S-II and S-IVB burns with their thrust, flow and
+  masses, the hold-down, drag, the roll and pitch programmes and an iterative guidance, its events
+  at the flight evaluation report's times, to the insertion at 11:49 within 1 n.mi., 15 ft/s and
+  0.1° of Apollo 11's (103.2 n.mi., 25,567.9 ft/s). The lift-off discrete starts P11 on both
+  computers (V06N62 every 2 s; V75 is the backup): the simplified CMC shows P02 and P11, and
+  Comanche055 runs its own P01, P02 and P11 on the emulator from the pad loads, its IMU coarse
+  alignment now wired on the CSM. The window shows the boost (stage, engines, acceleration,
+  altitude, velocity, the abort mode, the next event). CAPCOM's and the crew's calls and the
+  stations' AOS and LOS follow the Flight Journal, with the flight's own figures where they were
+  read out ("SECO. We are showing…"). In orbit V82 (R30) shows V16N44, the apogee, the perigee
+  and the time of free fall; `j` jumps to the ΔAZ call, the night pass, the uplink, Go for TLI
+  and the end, never during the boost or a P52. At the night pass the P52 realigns the platform,
+  which keeps the gyrocompassing's error, on Menkent and Nunki: it measures Apollo 11's torquing
+  angles (N93 +0.016 +0.033 +0.152). The S-IVB's venting carries the stack to phase 02's start
+  state at 2:34:00, where the debrief compares the insertion, the orbit and the P52 with Apollo
+  11's. Save, resume and replay work as in the other phases.
+
 - Lunar surface (APS-124): Apollo 11's phase 06 is flyable in the lunar module. It starts at GET
   102:46:00, Eagle at rest at Tranquility Base just after touchdown, the computer in P00; CAPCOM's
   calls follow the Lunar Surface Journal (Stay for T1 and T2, Stay for T3, the EVA's milestones,

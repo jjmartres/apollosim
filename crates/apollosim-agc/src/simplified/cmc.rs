@@ -63,6 +63,9 @@ use crate::dsky::{Digit, Display, Input, Light, Pair, Register, Sign};
 use crate::io::{Commands, Engine, Jets, Sensors};
 use crate::reference::{Base, Component, Format, Noun, Program, Reference, Verb};
 
+#[path = "p11.rs"]
+mod p11;
+
 /// The Earth's gravitational parameter, m³/s² (WGS 84).
 pub const MU_EARTH: f64 = 3.986_004_418e14;
 
@@ -287,6 +290,13 @@ pub struct Cmc {
     pub reentry: Option<Reentry>,
     /// The body the state vector is centred on (APS-122).
     pub primary: Primary,
+    /// The pad's radius, m, from P11 on (APS-121): the launch's altitudes count from it.
+    pad_radius: Option<f64>,
+    /// R30 (V82) shows V16N44 (APS-121).
+    r30: bool,
+    /// When P11's and R30's displays are next recomputed, and their last registers (N62, N44).
+    cycle_at: Option<Duration>,
+    cycled: [Option<[Register; 3]>; 2],
 }
 
 impl Default for Cmc {
@@ -318,6 +328,10 @@ impl Default for Cmc {
             entry_pad: entry::Pad::apollo11(),
             reentry: None,
             primary: Primary::Earth,
+            pad_radius: None,
+            r30: false,
+            cycle_at: None,
+            cycled: [None; 2],
         }
     }
 }
@@ -887,6 +901,8 @@ impl Cmc {
             }
             33 => self.proceed(),
             34 => self.terminate(),
+            75 => self.backup_liftoff(),
+            82 => self.v82(),
             37 => {
                 self.display.verb = Pair::number(37).unwrap_or(Pair::BLANK);
                 self.display.noun = Pair::BLANK;
@@ -1045,6 +1061,7 @@ impl Cmc {
     }
 
     fn terminate(&mut self) {
+        self.r30 = false;
         if self.burn.is_some_and(|b| b.phase == Phase::Burning) {
             self.cutoff();
         }
@@ -1054,6 +1071,9 @@ impl Cmc {
     }
 
     fn proceed(&mut self) {
+        if std::mem::take(&mut self.r30) {
+            return;
+        }
         if self.reentry.is_some() {
             if self.shown.is_some() {
                 self.error();
@@ -1194,6 +1214,7 @@ impl Cmc {
                     register(norm(t.dv) / FT * 10.0),
                 ]
             }
+            44 => self.n44()?,
             62 => {
                 let n = nav?;
                 let r = norm(n.position);
@@ -1292,6 +1313,13 @@ impl Cmc {
             .p52
             .map(|p| p.request())
             .or_else(|| self.reentry.as_ref().map(Reentry::request));
+        let own = own.or(if self.r30 {
+            Some((16, 44, true))
+        } else if self.program == 11 && self.request.is_none() {
+            Some((6, 62, false))
+        } else {
+            None
+        });
         let (verb, noun, flashing) = match (self.shown, self.request, own) {
             (Some((v, n)), _, _) => (v, n, false),
             (None, _, Some(r)) => r,
@@ -1310,7 +1338,7 @@ impl Cmc {
             self.display.r = [Register::BLANK; 3];
             return;
         }
-        if let Some(r) = self.noun_values(noun) {
+        if let Some(r) = self.cycled(noun).or_else(|| self.noun_values(noun)) {
             self.display.r = r;
         }
     }
@@ -1525,6 +1553,7 @@ impl Agc for Cmc {
             self.sense_attitude(sensors, h);
         }
         self.navigate(h, sensors);
+        self.launch_step(sensors);
         let (engine, tvc) = self.guide();
         let burning = engine == Engine::On;
         let entry_jets = if self.reentry.is_some() {
@@ -1620,6 +1649,14 @@ pub const REFERENCE: Reference = Reference {
         Verb {
             number: 51,
             name: "PLEASE MARK",
+        },
+        Verb {
+            number: 75,
+            name: "BACKUP LIFTOFF",
+        },
+        Verb {
+            number: 82,
+            name: "REQUEST ORBIT PARAM DISPLAY (R30)",
         },
         Verb {
             number: 99,
@@ -1782,6 +1819,26 @@ pub const REFERENCE: Reference = Reference {
                 Component {
                     name: "DELTA V",
                     format: Format::Vel3,
+                },
+            ],
+            base: Base::Decimal,
+            loadable: false,
+        },
+        Noun {
+            number: 44,
+            name: "HAPO, HPER, TFF",
+            components: [
+                Component {
+                    name: "APOGEE",
+                    format: Format::Pos7,
+                },
+                Component {
+                    name: "PERIGEE",
+                    format: Format::Pos7,
+                },
+                Component {
+                    name: "TIME OF FREE FALL",
+                    format: Format::MinSec,
                 },
             ],
             base: Base::Decimal,
@@ -2132,6 +2189,14 @@ pub const REFERENCE: Reference = Reference {
         Program {
             number: 0,
             name: "CMC IDLING",
+        },
+        Program {
+            number: 2,
+            name: "GYROCOMPASSING",
+        },
+        Program {
+            number: 11,
+            name: "EARTH ORBIT INSERTION MONITOR",
         },
         Program {
             number: 30,

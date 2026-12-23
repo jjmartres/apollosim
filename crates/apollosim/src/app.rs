@@ -20,7 +20,9 @@ use apollosim_sim::{
     dps::RATED_THRUST,
     hints::{Guide, Situation},
     math::Vec3,
-    mission::{ASCENT, ENTRY, FIRST, LUNAR_ORBIT, RENDEZVOUS, SURFACE, TRANSLUNAR, UNDOCKING},
+    mission::{
+        ASCENT, ENTRY, FIRST, LAUNCH, LUNAR_ORBIT, RENDEZVOUS, SURFACE, TRANSLUNAR, UNDOCKING,
+    },
     moon::sun,
     rcs,
     scenario::{AotAct, Flight, FlightPhase, Options, Recording},
@@ -33,13 +35,13 @@ use apollosim_tui::{
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{DEFAULT_CELL_RATIO, Flavor, Theme},
     widgets::{
-        AotScene, AotView, ArtCache, CommanderWindow, CrossPointer, CrossPointerReading,
-        CruiseDebriefView, CruiseMap, CruisePanel, CruiseReading, CruiseScene, DebriefView,
-        DebuggerPanel, Dsky, Entry, EntryMap, EntryPanel, EntryReading, EntryScene, Fdai,
-        FdaiReading, HelpOverlay, Hint, KeyHints, LunarMap, LunarScene, MissionSelect, ModeSelect,
-        NextLine, OpticsScene, OpticsView, Panel, Pill, Pixels, PointerScale, PropulsionPanel,
-        PropulsionReading, QuantityMonitor, RateScale, ReferencePanel, TapeMeter, TapeReading,
-        Timeline, ascent_log_lines, blink_on, cruise_log_lines, key_at, log_lines,
+        AotScene, AotView, ArtCache, BoostPanel, BoostReading, CommanderWindow, CrossPointer,
+        CrossPointerReading, CruiseDebriefView, CruiseMap, CruisePanel, CruiseReading, CruiseScene,
+        DebriefView, DebuggerPanel, Dsky, Entry, EntryMap, EntryPanel, EntryReading, EntryScene,
+        Fdai, FdaiReading, HelpOverlay, Hint, KeyHints, LunarMap, LunarScene, MissionSelect,
+        ModeSelect, NextLine, OpticsScene, OpticsView, Panel, Pill, Pixels, PointerScale,
+        PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale, ReferencePanel, TapeMeter,
+        TapeReading, Timeline, ascent_log_lines, blink_on, cruise_log_lines, key_at, log_lines,
     },
 };
 
@@ -775,6 +777,7 @@ impl App {
             }
             KeyCode::Enter if !self.help => {
                 let cruise = match self.chosen {
+                    LAUNCH => Some(FlightPhase::Launch),
                     TRANSLUNAR => Some(FlightPhase::Translunar),
                     LUNAR_ORBIT => Some(FlightPhase::LunarOrbit),
                     ENTRY => Some(FlightPhase::Entry),
@@ -1243,6 +1246,7 @@ fn phase_name(flight: &Flight) -> &'static str {
         FlightPhase::LunarOrbit => "lunar orbit insertion",
         FlightPhase::Undocking => "undocking and DOI",
         FlightPhase::Surface => "lunar surface",
+        FlightPhase::Launch => "launch and Earth orbit",
     }
 }
 
@@ -1474,6 +1478,31 @@ fn cruise_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, cruis
             apollo: reentry::APOLLO_11_LANDING,
         };
         EntryMap::new(t, scene).render(inner, buf, &mut pixels);
+    } else if let (Some(window), true) = (c.window, cruise.is_launch()) {
+        let panel = Panel::new(t, "SATURN V · boost and orbit")
+            .accent(t.peach)
+            .focused(app.view == View::Window);
+        let inner = panel.block().inner(window);
+        panel.render(window, buf);
+        if let Some(r) = apollosim_sim::cruise::launch::reading(world) {
+            let orbit = world.saturn.as_ref().and_then(|s| s.cutoff).map(|_| {
+                let s = &world.state;
+                let (ha, hp) = apollosim_sim::cruise::launch::apsides(s.position, s.velocity);
+                (ha / NM, hp / NM)
+            });
+            let reading = BoostReading {
+                stage: r.stage.name(),
+                engines: r.engines,
+                altitude: r.altitude / NM,
+                velocity: r.velocity / 0.3048,
+                altitude_rate: r.altitude_rate / 0.3048,
+                acceleration: r.acceleration,
+                abort_mode: r.abort_mode,
+                next: r.next.map(|(event, at)| (event.name(), at - get)),
+                orbit,
+            };
+            BoostPanel::new(t, reading).render(inner, buf);
+        }
     } else if let (Some(window), true) = (c.window, cruise.is_lunar()) {
         use apollosim_sim::cruise::lunar;
         let panel = Panel::new(t, "LUNAR ORBIT · from the orbit's pole")
@@ -1594,9 +1623,16 @@ fn cruise_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, cruis
         } else {
             100.0
         },
-        engine: world.burning(),
+        // In the launch the S-IVB burns only after the S-II's cutoff, and the EMS waits for TLI.
+        engine: world.burning()
+            && !(cruise.is_launch()
+                && cruise.get().elapsed().as_secs_f64() < apollosim_sim::saturn::S2_CUTOFF),
         sivb: !docked,
-        ems: cruise.ems(),
+        ems: if cruise.is_launch() {
+            0.0
+        } else {
+            cruise.ems()
+        },
         earth: earth / NM,
         moon: moon / NM,
         speed: world.state.velocity.norm() / 0.3048,
@@ -1708,6 +1744,8 @@ fn cruise_debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, cruise: &C
     .alignment(cruise.alignment());
     let view = if cruise.is_entry() {
         view.entry(cruise.world.reentry)
+    } else if cruise.is_launch() {
+        view.launch(cruise.insertion())
     } else if cruise.is_lunar() {
         view.lunar(cruise.orbits())
     } else {
@@ -1726,6 +1764,8 @@ fn cruise_debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, cruise: &C
 fn cruise_phase_name(cruise: &Cruise) -> &'static str {
     if cruise.is_entry() {
         "entry"
+    } else if cruise.is_launch() {
+        "launch and Earth orbit"
     } else if cruise.is_lunar() {
         "lunar orbit insertion"
     } else {
@@ -4166,13 +4206,83 @@ mod tests {
 
     #[test]
     fn enter_on_a_phase_coming_soon_does_nothing() {
-        let after = missions_after("↑↑↑↑⏎");
+        // Apollo 12 flies its descent only: its phase 01 is coming soon.
+        let after = missions_after("m↑↑↑↑⏎");
         assert!(screen(&after).contains("Mission phases"));
         assert!(chosen_row(&after).contains("01  Launch & Earth orbit"));
         assert_eq!(
             after.backend().buffer(),
-            missions_after("↑↑↑↑").backend().buffer()
+            missions_after("m↑↑↑↑").backend().buffer()
         );
+    }
+
+    #[test]
+    fn apollo_11_s_launch_is_launched_from_phase_01() {
+        let mut app = App {
+            chosen: LAUNCH,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        let cruise = app.cruise.as_ref().expect("the launch");
+        assert_eq!(cruise.options().phase, FlightPhase::Launch);
+        assert_eq!(cruise.get().to_string(), "000:00:00");
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        for part in [
+            "Apollo 11 · launch and Earth orbit · P02",
+            "SATURN V",
+            "ABORT MODE I-A",
+            "NEXT LIFT-OFF",
+            "DSKY · CMC",
+        ] {
+            assert!(content.contains(part), "{part}\n{content}");
+        }
+        // No jump during the boost.
+        app.key(KeyCode::Char('j'));
+        assert!(app.notice.as_deref().unwrap().starts_with("no jump now"));
+        // Through the boost: P11, then in orbit, a jump to the ΔAZ call.
+        let cruise = app.cruise.as_mut().unwrap();
+        while cruise.insertion().is_none() {
+            cruise.step();
+        }
+        assert_eq!(cruise.program(), 11);
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(
+            content.contains("ORBIT 10") && content.contains("Columbia: Shutdown."),
+            "{content}"
+        );
+        app.key(KeyCode::Char('j'));
+        assert!(
+            app.notice
+                .as_deref()
+                .unwrap()
+                .starts_with("jumped to GET 000:18:30")
+        );
+        // Its debrief: the insertion against Apollo 11's.
+        app.key(KeyCode::Char('d'));
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        for part in [
+            "launch and Earth orbit · debrief",
+            "ALTITUDE",
+            "INSERTION",
+            "103.2",
+            "SRC-51",
+        ] {
+            assert!(content.contains(part), "{part}\n{content}");
+        }
+        // Apollo 12 does not fly it.
+        let mut app = App {
+            chosen: LAUNCH,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Char('m'));
+        app.select_key(KeyCode::Enter);
+        assert!(app.cruise.is_none());
     }
 
     #[test]

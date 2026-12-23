@@ -19,11 +19,15 @@ use crate::{
     imu::Imu,
     math::{Quat, Vec3},
     optics::{self, Optics},
+    saturn::Saturn,
     state::State,
     time::{STEP, SimClock},
 };
 
-use super::reentry::{self, Reentry};
+use super::{
+    launch::{self, Venting},
+    reentry::{self, Reentry},
+};
 
 /// The phase's start, 2:34:00 GET, ten minutes before the S-IVB's second ignition.
 pub const START: Duration = Duration::from_secs(2 * 3600 + 34 * 60);
@@ -78,15 +82,27 @@ pub fn gravity(get: f64, position: Vec3) -> Vec3 {
 pub struct Cruising {
     /// The spacecraft.
     pub csm: Csm,
+    /// In the launch phase's parking orbit (APS-121): J2 and the S-IVB's venting.
+    pub parking: Option<Venting>,
+}
+
+impl Cruising {
+    /// The spacecraft under the bodies' gravity, outside the launch phase.
+    pub fn new(csm: Csm) -> Self {
+        Cruising { csm, parking: None }
+    }
 }
 
 impl Model for Cruising {
     fn derivative(&self, met: Duration, state: &State) -> Derivative {
         let d = self.csm.derivative(met, state);
+        let get = met.as_secs_f64();
+        let venting = self.parking.map_or(Vec3::ZERO, |v| v.at(get));
         Derivative {
             acceleration: d.acceleration
-                + gravity(met.as_secs_f64(), state.position)
-                + self.flattening(state.position),
+                + gravity(get, state.position)
+                + self.flattening(state.position)
+                + venting,
             ..d
         }
     }
@@ -97,10 +113,10 @@ impl Model for Cruising {
 }
 
 impl Cruising {
-    /// J2 for the CSM alone and the CM (the entry, APS-105); none before, as the translunar
-    /// cruise was built on a point-mass Earth.
+    /// J2 for the CSM alone and the CM (the entry, APS-105) and in the launch phase (APS-121);
+    /// none in between, as the translunar cruise was built on a point-mass Earth.
     fn flattening(&self, position: Vec3) -> Vec3 {
-        if matches!(self.csm.stage, Stage::Csm | Stage::Cm { .. }) {
+        if matches!(self.csm.stage, Stage::Csm | Stage::Cm { .. }) || self.parking.is_some() {
             earth::j2(position)
         } else {
             Vec3::ZERO
@@ -108,9 +124,11 @@ impl Cruising {
     }
 }
 
-/// Gravity alone, for coasts; with J2 for the entry's.
+/// Gravity alone, for coasts; with J2 for the entry's; with J2 and the venting in the launch
+/// phase's parking orbit.
 struct Coasting {
     j2: bool,
+    venting: Option<Venting>,
 }
 
 impl Model for Coasting {
@@ -120,8 +138,10 @@ impl Model for Coasting {
         } else {
             Vec3::ZERO
         };
+        let get = met.as_secs_f64();
+        let venting = self.venting.map_or(Vec3::ZERO, |v| v.at(get));
         Derivative {
-            acceleration: gravity(met.as_secs_f64(), state.position) + flattening,
+            acceleration: gravity(get, state.position) + flattening + venting,
             ..Derivative::default()
         }
     }
@@ -193,16 +213,27 @@ fn coast_step(get: f64, position: Vec3) -> f64 {
 
 /// `state` coasted from `from` to `to` (GET) under gravity alone, its attitude held.
 pub fn coast(state: &State, from: Duration, to: Duration) -> State {
-    coast_with(state, from, to, false)
+    coast_with(state, from, to, false, None)
 }
 
-/// `state` coasted from `from` to `to`, with J2 if `j2` (the entry's coasts).
-fn coast_with(state: &State, from: Duration, to: Duration, j2: bool) -> State {
+/// `state` coasted in the launch phase's parking orbit (APS-121): with J2 and `venting`.
+pub fn parking_coast(state: &State, from: Duration, to: Duration, venting: Venting) -> State {
+    coast_with(state, from, to, true, Some(venting))
+}
+
+/// `state` coasted from `from` to `to`, with J2 if `j2` (the entry's coasts) and the venting.
+fn coast_with(
+    state: &State,
+    from: Duration,
+    to: Duration,
+    j2: bool,
+    venting: Option<Venting>,
+) -> State {
     let mut s = *state;
     let mut t = from;
     while t < to {
         let h = Duration::from_secs_f64(coast_step(t.as_secs_f64(), s.position)).min(to - t);
-        s = rk4(&Coasting { j2 }, t, &s, h);
+        s = rk4(&Coasting { j2, venting }, t, &s, h);
         t += h;
     }
     State {
@@ -221,7 +252,15 @@ pub fn pericynthion(state: &State, from: Duration, until: Duration) -> (f64, Dur
     let mut best = (distance(&s, t), t);
     while t < until {
         let h = Duration::from_secs_f64(coast_step(t.as_secs_f64(), s.position)).min(until - t);
-        s = rk4(&Coasting { j2: false }, t, &s, h);
+        s = rk4(
+            &Coasting {
+                j2: false,
+                venting: None,
+            },
+            t,
+            &s,
+            h,
+        );
         t += h;
         let d = distance(&s, t);
         if d < best.0 {
@@ -265,6 +304,8 @@ pub struct World {
     pub crew: Crew,
     /// The entry, in phase 09 (APS-105).
     pub reentry: Reentry,
+    /// The Saturn V, in phase 01 (APS-121).
+    pub saturn: Option<Box<Saturn>>,
 }
 
 impl World {
@@ -274,9 +315,7 @@ impl World {
         World {
             met: SimClock::at(START),
             state: start_state(),
-            model: Cruising {
-                csm: Csm::sivb(TLI_IGNITION),
-            },
+            model: Cruising::new(Csm::sivb(TLI_IGNITION)),
             platform,
             refsmmat: platform,
             drift: Vec3::ZERO,
@@ -294,6 +333,7 @@ impl World {
                 ..Crew::default()
             },
             reentry: Reentry::default(),
+            saturn: None,
         }
     }
 
@@ -303,7 +343,7 @@ impl World {
         World {
             met: SimClock::at(reentry::START),
             state: reentry::start_state(),
-            model: Cruising { csm: Csm::alone() },
+            model: Cruising::new(Csm::alone()),
             optics: Optics::default(),
             ..Self::new(platform)
         }
@@ -316,9 +356,38 @@ impl World {
         World {
             met: SimClock::at(super::lunar::START),
             state: super::lunar::start_state(),
-            model: Cruising { csm: Csm::docked() },
+            model: Cruising::new(Csm::docked()),
             ..Self::new(platform)
         }
+    }
+
+    /// The world at the launch (APS-121): the Saturn V on pad 39A at GET 0, the stable member
+    /// on P11's launch orientation (`platform`, the REFSMMAT without the misalignment
+    /// `misalignment`, rad about the stable member's axes), the lift-off discrete absent until
+    /// 0.6 s, the parking orbit's J2 (the venting solved at the cutoff).
+    pub fn launch(misalignment: Vec3) -> Self {
+        let saturn = launch::saturn();
+        let refsmmat = saturn.frame.platform();
+        let mut world = World {
+            met: SimClock::at(launch::START),
+            state: saturn.pad_state(),
+            model: Cruising {
+                csm: Csm::sivb(TLI_IGNITION),
+                parking: Some(Venting::default()),
+            },
+            saturn: Some(Box::new(saturn)),
+            drift: drift(),
+            ..Self::new(refsmmat)
+        };
+        world.refsmmat = refsmmat;
+        world.turn_platform(misalignment);
+        world.sensors.crew.on_pad = true;
+        world
+    }
+
+    /// Whether the Saturn V is on the pad or boosting (APS-121).
+    pub fn boosting(&self) -> bool {
+        self.saturn.as_ref().is_some_and(|s| s.cutoff.is_none())
     }
 
     /// CM/SM separation: the service module goes, the command module flies alone.
@@ -472,7 +541,16 @@ impl World {
             *lit = true;
         }
         let before = self.state;
-        if self.splashed() {
+        if self.boosting() {
+            let saturn = self.saturn.as_mut().expect("boosting");
+            let get = now.as_secs_f64();
+            if saturn.step(&mut self.state, get, STEP.as_secs_f64(), &launch::gravity) {
+                // The S-IVB cut off: the stack phase 02 starts with, venting so as to reach
+                // phase 02's start.
+                self.state.masses = csm::sivb_masses();
+                self.model.parking = Some(launch::venting(&self.state, now + STEP));
+            }
+        } else if self.splashed() {
             // On the water: carried round by the Earth.
             let turn = optics::turn(Vec3::new(0.0, 0.0, earth::ROTATION * STEP.as_secs_f64()));
             self.state.position = turn.rotate(self.state.position);
@@ -499,6 +577,11 @@ impl World {
         let (mark, reject) = std::mem::take(&mut self.buttons);
         self.sensors.optics = self.optics.reading(mark, reject);
         self.sensors.crew = self.crew;
+        // The lift-off discrete (APS-121): the umbilical still in until 0.6 s.
+        self.sensors.crew.on_pad = self
+            .saturn
+            .as_ref()
+            .is_some_and(|_| self.get() < crate::saturn::LIFTOFF - 1e-9);
         let g = (
             gravity(now.as_secs_f64(), before.position) + self.flattening(before.position),
             gravity(self.get(), self.state.position) + self.flattening(self.state.position),
@@ -529,7 +612,15 @@ impl World {
             let burnt = STEP.mul_f64(fraction);
             let mut s = rk4(&self.model, now, before, burnt);
             self.cutoff_state(&mut s);
-            self.state = rk4(&Coasting { j2: false }, now + burnt, &s, STEP - burnt);
+            self.state = rk4(
+                &Coasting {
+                    j2: false,
+                    venting: None,
+                },
+                now + burnt,
+                &s,
+                STEP - burnt,
+            );
             return;
         }
         let t = (now + STEP).saturating_sub(ignition).as_secs_f64();
@@ -552,6 +643,11 @@ impl World {
 
     /// Whether an engine burns: the J-2 or the SPS.
     pub fn burning(&self) -> bool {
+        if let Some(saturn) = &self.saturn
+            && saturn.cutoff.is_none()
+        {
+            return saturn.burning(self.get());
+        }
         match self.model.csm.stage {
             Stage::Sivb { lit, .. } => lit,
             Stage::Docked | Stage::Csm => self.model.csm.sps,
@@ -566,7 +662,7 @@ impl World {
             return;
         }
         let j2 = self.flattening(self.state.position) != Vec3::ZERO;
-        self.state = coast_with(&self.state, from, to, j2);
+        self.state = coast_with(&self.state, from, to, j2, self.model.parking);
         self.turn_platform(self.drift * (to - from).as_secs_f64());
         self.met = SimClock::at(to);
     }
@@ -618,7 +714,15 @@ mod tests {
         let mut stepped = state;
         let mut t = from;
         while t < to {
-            stepped = rk4(&Coasting { j2: false }, t, &stepped, STEP);
+            stepped = rk4(
+                &Coasting {
+                    j2: false,
+                    venting: None,
+                },
+                t,
+                &stepped,
+                STEP,
+            );
             t += STEP;
         }
         assert!((jumped.position - stepped.position).norm() < 1e-3);

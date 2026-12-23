@@ -89,7 +89,10 @@ pub mod window;
 pub use aot::{AotScene, AotView};
 pub use canvas::{HalfBlocks, Pixels};
 pub use cross_pointer::{CrossPointer, CrossPointerReading, PointerScale, pointer_deflection};
-pub use cruise::{CruiseMap, CruisePanel, CruiseReading, CruiseScene, LunarMap, LunarScene};
+pub use cruise::{
+    BoostPanel, BoostReading, CruiseMap, CruisePanel, CruiseReading, CruiseScene, LunarMap,
+    LunarScene,
+};
 pub use debrief::{CruiseDebriefView, DebriefView, outcome_name};
 pub use debugger::DebuggerPanel;
 pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};

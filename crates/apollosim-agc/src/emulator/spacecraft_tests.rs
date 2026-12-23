@@ -523,6 +523,36 @@ fn the_csm_senses_channels_30_and_31_from_its_switches() {
 }
 
 #[test]
+fn on_the_pad_the_csm_has_no_lift_off_discrete_and_coarse_aligns() {
+    let mut agc = csm();
+    let sensors = Sensors {
+        crew: Crew {
+            on_pad: true,
+            ..Crew::default()
+        },
+        ..Sensors::default()
+    };
+    sense(&mut agc, &sensors);
+    assert_eq!(
+        agc.cpu().channel(0o30) & 0o20,
+        0o20,
+        "lift-off absent (inverted)"
+    );
+    sense(&mut agc, &Sensors::default());
+    assert_eq!(agc.cpu().channel(0o30) & 0o20, 0, "lift-off present");
+    // Coarse alignment: channel 12 bits 4 and 6, CDUXCMD and CDUZCMD while channel 14 bits 15
+    // and 13 drive them, four CDU counts a pulse.
+    let commands = commanded(
+        &mut agc,
+        &[(0o12, 0o50), (0o14, 0o50000)],
+        &[(CDUXCMD, 3), (CDUXCMD + 2, !2 & 0o77777)],
+    );
+    assert!((commands.coarse[0] - 3.0 * COARSE_PULSE).abs() < 1e-12);
+    assert!((commands.coarse[2] + 2.0 * COARSE_PULSE).abs() < 1e-12);
+    assert_eq!(agc.cpu().channel(0o14) & 0o70000, 0, "drive bits released");
+}
+
+#[test]
 fn the_csm_fires_its_sps_jets_and_tvc() {
     let mut agc = csm();
     let commands = commanded(&mut agc, &[(0o11, 0o10000), (0o5, 0o201), (0o6, 0o1)], &[]);

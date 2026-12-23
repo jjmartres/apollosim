@@ -164,6 +164,7 @@ impl Options {
             (FlightPhase::LunarOrbit, _, _) => crate::cruise::lunar::START,
             (FlightPhase::Undocking, _, _) => crate::doi::START,
             (FlightPhase::Surface, _, _) => crate::surface::START,
+            (FlightPhase::Launch, _, _) => crate::cruise::launch::START,
             _ => self.mission.descent().start(),
         }
     }
@@ -178,6 +179,7 @@ impl Options {
             | FlightPhase::LunarOrbit
             | FlightPhase::Undocking
             | FlightPhase::Surface
+            | FlightPhase::Launch
             | FlightPhase::Entry => None,
         }
     }
@@ -192,6 +194,7 @@ impl Options {
             | FlightPhase::LunarOrbit
             | FlightPhase::Undocking
             | FlightPhase::Surface
+            | FlightPhase::Launch
             | FlightPhase::Entry => None,
         }
     }
@@ -230,6 +233,9 @@ pub enum FlightPhase {
     Undocking,
     /// Phase 06: the stay on the lunar surface, in the lunar module (APS-124).
     Surface,
+    /// Phase 01: the launch and Earth orbit, in the command module (APS-121), flown by
+    /// [`crate::cruise::Cruise`].
+    Launch,
 }
 
 impl FlightPhase {
@@ -237,7 +243,10 @@ impl FlightPhase {
     pub fn command_module(self) -> bool {
         matches!(
             self,
-            FlightPhase::Translunar | FlightPhase::LunarOrbit | FlightPhase::Entry
+            FlightPhase::Translunar
+                | FlightPhase::LunarOrbit
+                | FlightPhase::Entry
+                | FlightPhase::Launch
         )
     }
 }
@@ -591,6 +600,7 @@ impl Recording {
             FlightPhase::LunarOrbit => Some("loi"),
             FlightPhase::Undocking => Some("doi"),
             FlightPhase::Surface => Some("surface"),
+            FlightPhase::Launch => Some("launch"),
         };
         if let Some(phase) = phase {
             text = text.replacen(" site_update=", &format!(" phase={phase} site_update="), 1);
@@ -682,6 +692,7 @@ impl Recording {
             Some((_, "loi")) if mission == Mission::Apollo11 => FlightPhase::LunarOrbit,
             Some((_, "doi")) if mission == Mission::Apollo11 => FlightPhase::Undocking,
             Some((_, "surface")) if mission == Mission::Apollo11 => FlightPhase::Surface,
+            Some((_, "launch")) if mission == Mission::Apollo11 => FlightPhase::Launch,
             Some((_, v)) => return Err(format!("line {n}: phase={v}")),
         };
         let options = Options {
@@ -758,6 +769,8 @@ fn crew_text(c: &Crew) -> String {
         rhc,
         thc,
         throttle,
+        // Set by the simulation each step, not by the crew (APS-121).
+        on_pad: _,
     } = *c;
     let bit = u8::from;
     let mode = match mode_control {
@@ -861,6 +874,7 @@ fn crew_from(text: &str, n: usize) -> Result<Crew, String> {
             yaw: rhc[2],
         },
         thc,
+        on_pad: false,
     })
 }
 
@@ -2967,6 +2981,25 @@ mod tests {
         };
         let text = recording.to_text();
         assert!(text.contains(" phase=loi "), "{text}");
+        assert_eq!(Recording::from_text(&text), Ok(recording));
+    }
+
+    #[test]
+    fn the_launch_saves_and_reads_back_as_phase_01() {
+        let options = Options {
+            phase: FlightPhase::Launch,
+            ..Options::default()
+        };
+        assert!(FlightPhase::Launch.command_module());
+        assert_eq!(options.start(), Duration::ZERO);
+        let recording = Recording {
+            options,
+            seed: 0,
+            steps: 3,
+            acts: vec![(1, Act::Jump)],
+        };
+        let text = recording.to_text();
+        assert!(text.contains(" phase=launch "), "{text}");
         assert_eq!(Recording::from_text(&text), Ok(recording));
     }
 
