@@ -21,6 +21,7 @@
 //! | [`TapeMeter`] | The ALT and ALT RATE indicators: moving tapes, MODE SEL source, read-outs |
 //! | [`CruiseMap`] | The translunar trajectory: the Earth, the Moon, the path flown, into a [`Pixels`] raster |
 //! | [`LunarMap`] | The orbit about the Moon (APS-122): the Moon to scale, the path flown, the Earth's side |
+//! | [`AotView`] | The LM's alignment optical telescope on the surface (APS-124): the detent's field, its stars, the cursor and spiral, the counters |
 //! | [`OpticsView`] | The CM telescope or sextant: stars with their codes, the Earth, the Moon, the Sun, the reticle, the optics angles |
 //! | [`CruisePanel`] | The SPS and SM RCS propellant, the engine, the EMS ΔV counter, the distances |
 //! | [`NextLine`] | The next expected action after a NEXT, FIX or DONE badge |
@@ -58,6 +59,7 @@
 //! assert!(screen.contains("PROPULSION") && screen.contains("21%") && screen.contains("P64 approach"));
 //! ```
 
+mod aot;
 pub mod canvas;
 mod cross_pointer;
 mod cruise;
@@ -84,6 +86,7 @@ mod terrain_view;
 mod timeline;
 pub mod window;
 
+pub use aot::{AotScene, AotView};
 pub use canvas::{HalfBlocks, Pixels};
 pub use cross_pointer::{CrossPointer, CrossPointerReading, PointerScale, pointer_deflection};
 pub use cruise::{CruiseMap, CruisePanel, CruiseReading, CruiseScene, LunarMap, LunarScene};

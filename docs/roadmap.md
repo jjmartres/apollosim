@@ -2132,3 +2132,15 @@ side, so that the landing and the lift-off are joined.
   passes and the ascent preparations are flown on both computers; the EVA is a timeline of events
   that `j` jumps through.
 - The end state matches phase 07's start.
+
+**Delivered** (specs/124-lunar-surface): phase 06 starts at 102:46:00, Eagle at rest at
+Tranquility Base, and ends at 124:18:00, where phase 07 starts; CAPCOM's calls, the EVA's timeline
+and the ascent and CSI PADs come at Apollo 11's times [SRC-49], `j` jumping between them. The three
+P57s of the mission report's table 9.6-I are flown on both computers with the alignment optical
+telescope, a new instrument (six detents, the reticle's cursor and spiral, MARK X and Y): two stars,
+the drift check on one star and gravity, and the lift-off alignment. The platform is inertial and
+drifts with the gyros (Apollo 11's 0.7° per axis over 18 h). In the full-flight tests both reach
+star angle differences under 0.1°, torque the drift within 0.1° of Apollo 11's, and end within 0.1°
+of the lift-off orientation. The stay/no-stay choice (Houston always says Stay), the CSM tracking
+passes and the LM's P22, the AGS alignment, the self-test, the EVA itself (only its timeline) and
+the gravity-only and Rigel-plus-gravity P57s are left out.

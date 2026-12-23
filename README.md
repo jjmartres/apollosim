@@ -197,6 +197,21 @@ where phase 05 starts. The debrief compares the burn with Apollo 11's (76.4 ft/s
 gives the distance and speed from phase 05's start. Without DOI Eagle stays in Columbia's orbit
 ("No DOI").
 
+Phase 06 of Apollo 11, the lunar surface, starts at GET 102:46:00 in the lunar module, Eagle at
+rest at Tranquility Base just after touchdown. CAPCOM calls Stay for T1 and T2; `j` jumps to each
+next event. Align the platform in P57 (`V37E57E`): option 3 on V04N06 (`V22E3E`), technique 2 on
+V05N06 (two stars), then for each star key its code at V01N70 and read R59's aid on V06N79. `e`
+turns the window to the alignment optical telescope: `y` turns it to the next detent (six, at 45°
+elevation), `B`/`N` turn the reticle's cursor line and `G`/`T` its spiral (`F` coarse or fine) until
+both cross the star, then `M` marks (MARK X; `Y` is MARK Y, `R` rejects). Load the cursor and spiral
+in V06N79 with `V24E`, PRO, and after the second star V06N05 gives the star angle difference and
+V06N93 the torquing angles: PRO torques the gyros, ENTR at V50N25 ends. Apollo 11 marked Rigel and
+Navi. `j` then jumps over the moonwalk and the rest to the drift check: technique 3, one star
+(Capella) and gravity, which shows the gyros' drift of about 0.7° per axis. Last, option 4 aligns
+the platform to the lift-off orientation at TIG 124:22:00. The phase ends at 124:18:00, where phase
+07 starts: ready for lift-off within 0.1° of that orientation. The debrief shows each P57 beside
+Apollo 11's.
+
 Phase 09 of Apollo 11, the entry, starts at GET 194:40:00 on the coast home (the transearth
 injection and coast are not flown), Columbia's CSM on the state that reaches table 7-VII's entry
 interface. `j` jumps to two minutes before Apollo 11's CM/SM separation. Key P61 (`V37E61E`) and
@@ -274,6 +289,11 @@ In the cockpit:
 | `/` | Verb, noun and program reference, drawn from the computer's own tables: type to filter, arrows and page keys to scroll, `Esc` to close |
 | `g` | AGC debugger, with Luminary099: halted or running, the registers and banks, the listing around the instruction about to run (file and line). `s` single-steps, `space` halts or runs, `b` sets or removes a breakpoint on the current instruction, `:` one at an address (`32,2776`, `4020`) or a label (`P63LM`), `x` clears them, `Esc` closes and lets the computer run. A halted computer holds the flight still; a breakpoint opens the debugger |
 | `a` | Mode control: AUTO or ATT HOLD |
+| `e` | In the cruise, the window: map, telescope or sextant; on the lunar surface, the window or the AOT |
+| `y` / `F` | Optics mode (ZERO, CMC, MANUAL) / hand rate; on the lunar surface, the AOT's next detent / coarse or fine steps |
+| `B` `N` / `G` `T` | Optics shaft / trunnion in MANUAL; on the lunar surface, the AOT's cursor / spiral |
+| `M` / `Y` / `R` | MARK (MARK X in P57) / MARK Y / MARK REJECT |
+| `j` | Jump to the next event: in the cruise, in lunar orbit, in undocking and DOI, on the lunar surface and in the entry |
 | `]` / `[` | Rate-of-descent switch: one DESCENT+ (1 ft/s slower) or DESCENT− click; in undocking and DOI, the throttle up or down 10% |
 | arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |
 | `U` `O` / `L` `J` / `I` `K` | THC translation, half a second a press (repeat to hold longer): up/down (±X), right/left (±Y), forward/aft (±Z) |

@@ -263,6 +263,31 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
   `[SRC-48 GET 100:20:32]`.
 - **Epics**: APS-120.
 
+#### SRC-49 · Apollo Lunar Surface Journal, Apollo 11 from touchdown to lift-off
+
+- **What**: the annotated transcript of Eagle's stay at Tranquility Base: the end of the landing
+  and the stay/no-stay calls (Stay for T1 at 102:47:06, T2 at 102:51:45), the post-landing
+  activities and P57s (Rigel and Navi, Stay for T3 at 104:21:16), the EVA preparations, the first
+  step (109:24:17), the closeout and the hatch closed (111:39:13), the rest, and the return to
+  orbit: the drift check on Capella, the ascent PAD read up at 122:51:36 (TIG 124:22:00, N76 55349
+  00322 +0017), the CSI PAD and the lift-off alignment. CAPCOMs Charlie Duke, Bruce McCandless,
+  Owen Garriott and Ron Evans.
+- **Author**: Eric M. Jones and Ken Glover (Apollo Lunar Surface Journal), from the NASA
+  transcripts.
+- **Version**: exact (the flight's transcript, corrected times; the journal warns they are good to
+  2–3 s).
+- **Link**: <https://apollojournals.org/alsj/a11/a11.landing.html>,
+  <https://apollojournals.org/alsj/a11/a11.postland.html>,
+  <https://apollojournals.org/alsj/a11/a11.evaprep.html>,
+  <https://apollojournals.org/alsj/a11/a11.step.html>,
+  <https://apollojournals.org/alsj/a11/a11.posteva.html>,
+  <https://apollojournals.org/alsj/a11/a11.launch.html> (links checked 2026-12-23).
+- **Rights**: NASA transcripts in the public domain; the commentary is the journal's, quoted
+  briefly.
+- **Usage**: the times, calls, stars and detents of the lunar surface stay (APS-124); cite as
+  `[SRC-49 GET 104:21:16]`.
+- **Epics**: APS-120.
+
 #### SRC-31 · yaAGC emulator engine (Virtual AGC)
 
 - **What**: `agc_engine.c`, the instruction-level engine of the yaAGC emulator, which runs the
@@ -701,7 +726,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
 | APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-39, SRC-40, SRC-41, SRC-42, SRC-43, SRC-44, SRC-45, SRC-46, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 11 rendezvous (APS-103): orbits and burns from SRC-08; PAD, call-outs and calls from SRC-39; P20, P32–P35, P41 and the rendezvous radar interface from SRC-01 (`P20-P25.agc`, `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`, `LEM_GEOMETRY.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Command module (APS-114): the rope SRC-40 and its source map; the CSM wiring from SRC-02 (ADR 0003). Translunar cruise (APS-104): trajectory, burns and masses from SRC-08 tables 7-II, 7-III and B-1; PADs, calls and crew actions from SRC-41; P30, P40 (the SPS mechanical bias PBIAS and YBIAS, impulsive burns unsteered), the CSM channels and the ephemeris padload from SRC-02. CM navigation (APS-112): the P52s, stars and torquing angles from SRC-41; P51-P53, R52–R55, the optics geometry (SXTNB, NB1NB2), OPTDRIVE, MARKRUPT and the gyro torquing from SRC-02; the background stars from SRC-42. Entry (APS-105): the entry interface, the landing, the masses and inertias from SRC-08 (table 7-VII, §7.5, §8.6.7); the Entry PAD, times and calls from SRC-43; the landing system from SRC-44; the trim aerodynamics from SRC-45 and the reference area from SRC-46; P61–P67, the entry guidance, the entry DAP and the pad loads from SRC-02 (`P61-P67.agc`, `REENTRY_CONTROL.agc`, `CM_ENTRY_DIGITAL_AUTOPILOT.agc`, `ENTRY_LEXICON.agc`). Later phases need their own sources (see Gaps). |
-| APS-120 Remaining Apollo 11 phases | SRC-47, SRC-48, SRC-08, SRC-02 | Lunar orbit insertion (APS-122): the LOI ignition state, the burns and the orbits from SRC-08 (1971 edition, tables 7-II and 7-V) and the masses from table B-1; the PADs, times and calls from SRC-47; P30, P40 (the external ΔV's VGTIG turn, S40.1 in `P40-P47.agc`), the lunar state vector (CMOONFLG, MOONFLAG and its scaling) from SRC-02. Undocking and DOI (APS-123): the undocking time, DOI's burn (table 7-V) and the descent orbit from SRC-08; the PADs, times and calls from SRC-48; Luminary099's P30 and P40 from SRC-02, their displays checked on the emulator. |
+| APS-120 Remaining Apollo 11 phases | SRC-47, SRC-48, SRC-49, SRC-08, SRC-01, SRC-02 | Lunar orbit insertion (APS-122): the LOI ignition state, the burns and the orbits from SRC-08 (1971 edition, tables 7-II and 7-V) and the masses from table B-1; the PADs, times and calls from SRC-47; P30, P40 (the external ΔV's VGTIG turn, S40.1 in `P40-P47.agc`), the lunar state vector (CMOONFLG, MOONFLAG and its scaling) from SRC-02. Undocking and DOI (APS-123): the undocking time, DOI's burn (table 7-V) and the descent orbit from SRC-08; the PADs, times and calls from SRC-48; Luminary099's P30 and P40 from SRC-02, their displays checked on the emulator. Lunar surface (APS-124): the times, calls, stars and detents from SRC-49; the P57 results (star angle differences, torquing angles, the gyro drift; table 9.6-I) from SRC-08; P57, R59 and the AOT marks from SRC-01 (`P51-P53.agc`, `AOTMARK.agc`), their displays checked on the emulator. |
 
 ## Gaps
 

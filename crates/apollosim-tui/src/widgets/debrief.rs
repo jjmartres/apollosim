@@ -22,6 +22,7 @@ use apollosim_sim::{
     mission::Mission,
     rendezvous::{BRAKING, BurnRecord},
     scenario::Sample,
+    surface::{APOLLO_11, Alignment as SurfaceAlignment},
     time::SimClock,
     touchdown::Outcome,
     undocking::DoiBurn,
@@ -54,6 +55,8 @@ pub struct DebriefView<'a> {
     burns: Option<&'a [BurnRecord]>,
     /// Undocking and DOI (APS-123): the burn flown and the end state's misses (m, m/s).
     doi: Option<DoiFlown>,
+    /// The lunar surface (APS-124): the alignments flown and the final misalignment, degrees.
+    surface: Option<(&'a [SurfaceAlignment], Option<f64>)>,
 }
 
 /// DOI as flown (APS-123): the burn, and the end state's misses from phase 05's start (m, m/s).
@@ -82,6 +85,16 @@ impl<'a> DebriefView<'a> {
             ascent: false,
             burns: None,
             doi: None,
+            surface: None,
+        }
+    }
+
+    /// Says that the flight debriefed is the lunar surface (APS-124), which flew `alignments`
+    /// and ended `misalignment` degrees off the lift-off orientation.
+    pub fn surface(self, alignments: &'a [SurfaceAlignment], misalignment: Option<f64>) -> Self {
+        Self {
+            surface: Some((alignments, misalignment)),
+            ..self
         }
     }
 
@@ -134,7 +147,15 @@ pub fn outcome_name(outcome: Option<Outcome>) -> &'static str {
         Some(Outcome::MissedRendezvous) => "Missed rendezvous",
         Some(Outcome::DescentOrbit) => "Descent orbit",
         Some(Outcome::NoDoi) => "No DOI",
+        Some(Outcome::ReadyForLiftOff) => "Ready for lift-off",
+        Some(Outcome::NotAligned) => "Not aligned",
     }
+}
+
+/// An angle in degrees as `+.08` or `-1.17`: signed, two decimals, no leading zero.
+fn short(v: f64) -> String {
+    let s = format!("{:+.2}", v);
+    s.replacen("+0.", "+.", 1).replacen("-0.", "-.", 1)
 }
 
 /// `hhh:mm` of a GET in seconds.
@@ -172,11 +193,12 @@ impl Widget for DebriefView<'_> {
             ]
         };
         // No Apollo 11 points for the DOI coast: the flight alone.
-        let (reference_altitude, reference_rate): (Points, Points) = if self.doi.is_some() {
-            (&[], &[])
-        } else {
-            (profile.altitude, profile.rate)
-        };
+        let (reference_altitude, reference_rate): (Points, Points) =
+            if self.doi.is_some() || self.surface.is_some() {
+                (&[], &[])
+            } else {
+                (profile.altitude, profile.rate)
+            };
         let first = self
             .trace
             .first()
@@ -300,7 +322,11 @@ impl DebriefView<'_> {
         let (outcome, tone) = match d.outcome {
             None => (outcome_name(None), t.sky),
             Some(
-                Outcome::Nominal | Outcome::Orbit | Outcome::StationKeeping | Outcome::DescentOrbit,
+                Outcome::Nominal
+                | Outcome::Orbit
+                | Outcome::StationKeeping
+                | Outcome::DescentOrbit
+                | Outcome::ReadyForLiftOff,
             ) => (outcome_name(d.outcome), t.green),
             Some(Outcome::HardLanding) => (outcome_name(d.outcome), t.yellow),
             Some(_) => (outcome_name(d.outcome), t.red),
@@ -313,6 +339,21 @@ impl DebriefView<'_> {
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.1} ft/s"));
         let from = format!("FROM {}", d.target.to_uppercase());
         let rows = match (self.ascent, d.insertion) {
+            _ if self.surface.is_some() => {
+                let off = self.surface.and_then(|(_, m)| m);
+                [
+                    ("OUTCOME", outcome.to_owned(), tone),
+                    ("SCORE", score, t.mauve),
+                    (
+                        &*from,
+                        off.map_or_else(|| "—".to_owned(), |m| format!("{m:.3}°")),
+                        t.text,
+                    ),
+                    ("ASCENT PROPELLANT", format!("{:.1} %", d.fuel), t.text),
+                    ("", String::new(), t.text),
+                    ("", String::new(), t.text),
+                ]
+            }
             _ if self.doi.is_some() => {
                 let miss = self.doi.and_then(|(_, m)| m);
                 [
@@ -400,6 +441,9 @@ impl DebriefView<'_> {
         if let Some((burn, _)) = self.doi {
             y = self.doi_table(buf, inner, x, y, burn);
         }
+        if let Some((alignments, _)) = self.surface {
+            y = self.surface_table(buf, inner, x, y, alignments);
+        }
         put(
             buf,
             inner,
@@ -424,6 +468,7 @@ impl DebriefView<'_> {
             match self.mission {
                 Mission::Apollo11 if self.burns.is_some() => "   SRC-08, SRC-39",
                 Mission::Apollo11 if self.doi.is_some() => "   SRC-08, SRC-48",
+                Mission::Apollo11 if self.surface.is_some() => "   SRC-08, SRC-49",
                 Mission::Apollo11 if self.ascent => "   SRC-08, SRC-38",
                 Mission::Apollo11 => "   SRC-06, SRC-08",
                 Mission::Apollo12 => "   SRC-32, SRC-33",
@@ -435,6 +480,55 @@ impl DebriefView<'_> {
 }
 
 impl DebriefView<'_> {
+    /// Each P57 beside Apollo 11's (APS-124): option and technique, N05 and N93 (degrees)
+    /// [SRC-08 table 9.6-I]; green under 0.1° of star angle difference. Returns the row after.
+    fn surface_table(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        x: u16,
+        y: u16,
+        flown: &[SurfaceAlignment],
+    ) -> u16 {
+        let t = self.theme;
+        let dim = Style::new().fg(t.subtext0);
+        put(buf, area, x, y, "P57    N05  N93 X  Y   Z °", dim);
+        let mut y = y.saturating_add(1);
+        for (k, (_, _, n05, n93)) in APOLLO_11.iter().enumerate() {
+            let line = match flown.get(k) {
+                Some(a) => {
+                    let n05_text = a.n05.map_or("  — ".to_owned(), |v| format!("{v:4.2}"));
+                    let n93_text = a
+                        .n93
+                        .map_or_else(|| "—".to_owned(), |v| v.map(short).join(" "));
+                    let good = a.n05.is_some_and(|v| v < 0.1);
+                    (
+                        format!(
+                            "#{} {}/{} {n05_text} {n93_text}",
+                            k + 1,
+                            a.option,
+                            a.technique
+                        ),
+                        if good { t.green } else { t.yellow },
+                    )
+                }
+                None => (format!("#{} —", k + 1), t.subtext0),
+            };
+            put(buf, area, x, y, &line.0, Style::new().fg(line.1));
+            let theirs = format!("A11    {n05:4.2} {}", n93.map(short).join(" "));
+            put(
+                buf,
+                area,
+                x,
+                y.saturating_add(1),
+                &theirs,
+                Style::new().fg(t.yellow),
+            );
+            y = y.saturating_add(2);
+        }
+        y.saturating_add(1)
+    }
+
     /// DOI flown beside Apollo 11's (APS-123): ΔV and firing time [SRC-08 table 7-V], the orbit
     /// against the PAD's [SRC-48]; green within the full-flight test's tolerance. Returns the row
     /// after.
@@ -1272,6 +1366,49 @@ mod tests {
             "Apollo 14",
             "SRC-35, SRC-36",
             "107:5",
+        ] {
+            assert!(s.contains(part), "{part}\n{s}");
+        }
+    }
+
+    #[test]
+    fn the_surface_lists_each_p57_beside_apollo_11_s() {
+        let t = Theme::default();
+        let trace = trace();
+        let area = Rect::new(0, 0, 160, 46);
+        let mut buf = Buffer::empty(area);
+        let debrief = Debrief {
+            target: "lift-off orientation",
+            outcome: Some(Outcome::ReadyForLiftOff),
+            distance: 0.0,
+            fuel: 100.0,
+            speed: None,
+            score: Some(100),
+            insertion: None,
+        };
+        let flown = [SurfaceAlignment {
+            option: 3,
+            technique: 2,
+            n05: Some(0.01),
+            n93: Some([-0.059, 0.081, -0.037]),
+            torqued: true,
+            at: std::time::Duration::from_secs(370_359),
+        }];
+        DebriefView::new(&t, &trace, debrief, &[])
+            .surface(&flown, Some(0.05))
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for part in [
+            "Ready for lift-off",
+            "100 / 100",
+            "FROM LIFT-OFF ORIENTATION",
+            "0.050°",
+            "P57    N05",
+            "#1 3/2 0.01 -.06 +.08 -.04",
+            "A11    0.09 -.17 +.19 +.01",
+            "#2 —",
+            "A11    0.07 -.70 +.69 -.63",
+            "SRC-08, SRC-49",
         ] {
             assert!(s.contains(part), "{part}\n{s}");
         }

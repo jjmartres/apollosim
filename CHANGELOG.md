@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Lunar surface (APS-124): Apollo 11's phase 06 is flyable in the lunar module. It starts at GET
+  102:46:00, Eagle at rest at Tranquility Base just after touchdown, the computer in P00; CAPCOM's
+  calls follow the Lunar Surface Journal (Stay for T1 and T2, Stay for T3, the EVA's milestones,
+  the ascent and CSI PADs). The player aligns the platform three times in P57 as the crew did: two
+  stars (Rigel and Navi, option 3, technique 2), then after `j` jumps over the moonwalk and the rest
+  the drift check on Capella and gravity (option 3, technique 3), which shows the gyros' drift of
+  about 0.7° per axis, then the lift-off alignment (option 4, technique 3) to the orientation at
+  TIG 124:22:00. The alignment optical telescope is a new instrument in place of the window (`e`):
+  six detents at 45° elevation (`y`), a 60° field with the computer's stars and the bright stars,
+  the reticle's cursor line and spiral turned with `B`/`N` and `G`/`T` (`F` coarse or fine), MARK X
+  (`M`), MARK Y (`Y`) and MARK REJECT (`R`). The platform is inertial and drifts against the site as
+  the Moon turns. Both computers run P57: the simplified LGC on Luminary's displays (V04N06,
+  V05N06, V06N34, V06N04, V01N70, V06N79, V01N71, V54N71, V06N05, V06N93, V50N25, V06N89), and
+  Luminary099 its own on the emulator, with R59's acquisition aid. The phase ends at 124:18:00,
+  where phase 07 starts, ready for lift-off when the platform is within 0.1° of the lift-off
+  orientation; the debrief shows each P57's star angle difference and torquing angles beside
+  Apollo 11's. Save, resume and replay (jumps and the telescope's moves included) work as in the
+  other phases.
+
 - Undocking and descent orbit insertion (APS-123): Apollo 11's phase 04 is flyable in the lunar
   module. It starts at GET 100:12:00, Eagle just undocked 40 ft from Columbia; CAPCOM's calls
   follow the Flight Journal ("Eagle has wings", the DOI and PDI PADs, the state vector uplinks).

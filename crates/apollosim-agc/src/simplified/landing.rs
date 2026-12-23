@@ -470,6 +470,11 @@ pub fn rod_acceleration(
 /// RLS: the Apollo 11 landing site, Moon-fixed, m [SRC-26]; its radius is [`LANDING_SITE`]'s.
 const RLS: Vector = [1_588_471.994, 697_547.495_4, 21_616.999_8];
 
+/// The landing site's radius, m (|RLS|).
+pub fn site_radius() -> f64 {
+    norm(RLS)
+}
+
 /// The latitude and longitude, degrees, of the LM at `position` (LAT-LONG): the site's (from RLS)
 /// moved by the LM's angle from the site, the guidance frame's across axis (Y) taken as north and
 /// downrange (Z) as west, as Apollo 11 approached.

@@ -89,6 +89,10 @@ pub(crate) const PROGRAMS: &[Program] = &[
         name: "RCS THRUSTING",
     },
     Program {
+        number: 57,
+        name: "LUNAR SURFACE ALIGNMENT",
+    },
+    Program {
         number: 63,
         name: "BRAKING PHASE",
     },
@@ -263,6 +267,7 @@ impl Lgc {
                     && !self.p12_proceed()
                     && !self.rendezvous_proceed()
                     && !self.external_proceed()
+                    && !self.p57_proceed()
                 {
                     self.end_load();
                 }
@@ -400,7 +405,7 @@ impl Lgc {
             Entry::Program => self.enter_program(),
             Entry::None | Entry::Verb | Entry::Noun => {
                 if self.pinball.entry == Entry::None
-                    && (self.rendezvous_enter() || self.external_enter())
+                    && (self.rendezvous_enter() || self.external_enter() || self.p57_enter())
                 {
                     return;
                 }
@@ -431,7 +436,9 @@ impl Lgc {
                 let octal = !matches!(verb, 6 | 16 | 21..=25);
                 if (21..=25).contains(&verb) {
                     // "ALL 3 WORDS MUST BE LOADED" for an hours, minutes, seconds noun.
-                    if !noun.loadable || (matches!(noun_number, 11 | 13 | 36 | 37) && verb != 25) {
+                    if !noun.loadable
+                        || (matches!(noun_number, 11 | 13 | 34 | 36 | 37) && verb != 25)
+                    {
                         return self.operator_error();
                     }
                     self.start_load(verb, noun_number);
@@ -453,6 +460,7 @@ impl Lgc {
                 }
             }
             // VBRESEQ: recycle the pending load.
+            32 if self.p57_recycle() => {}
             32 => match self.pinball.load {
                 Some(load) => {
                     self.display.verb = Pair::number(load.verb).unwrap_or(Pair::BLANK);
@@ -465,7 +473,10 @@ impl Lgc {
             33 | 34 => {
                 // V34 at V99 calls the burn off (GOTOPOOH).
                 if verb == 34
-                    && (self.burn_terminate() || self.p68_terminate() || self.external_terminate())
+                    && (self.burn_terminate()
+                        || self.p68_terminate()
+                        || self.external_terminate()
+                        || self.p57_terminate())
                 {
                     return;
                 }
@@ -643,6 +654,7 @@ impl Lgc {
                     && (program != 68 || self.start_p68())
                     && (program != 30 || self.start_p30())
                     && (program != 40 || self.start_p40())
+                    && (program != 57 || self.start_p57())
                     && (!matches!(program, 20 | 32..=35 | 41)
                         || self.start_rendezvous(program)) =>
             {
@@ -664,6 +676,9 @@ impl Lgc {
                     // The program takes the DSKY for its first display.
                     self.pinball.crew = false;
                     self.request_display(6, 61);
+                } else if program == 57 {
+                    // V04N06: the option.
+                    self.p57_first_display();
                 } else if matches!(program, 30 | 40) {
                     // P30's V06N33 or P40's V50N18.
                     self.external_first_display();
@@ -1200,9 +1215,9 @@ pub(crate) mod tests {
         // P12 and P63 need a state vector and a mass (see their tests); P64 and P65 come only
         // from the guidance.
         // The rendezvous programs need both state vectors (see theirs); P30 and P40 a state
-        // vector, P40 a maneuver (see theirs).
-        for program in
-            (0..100u8).filter(|p| !matches!(p, 12 | 20 | 30 | 32..=35 | 40 | 41 | 63..=66 | 68))
+        // vector, P40 a maneuver (see theirs); P57 the Moon's orientation (see its).
+        for program in (0..100u8)
+            .filter(|p| !matches!(p, 12 | 20 | 30 | 32..=35 | 40 | 41 | 57 | 63..=66 | 68))
         {
             let listed = reference.programs.iter().any(|p| p.number == program);
             assert_eq!(

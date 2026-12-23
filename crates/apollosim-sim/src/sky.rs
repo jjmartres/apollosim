@@ -77,6 +77,22 @@ pub fn stars(get: f64) -> [Vec3; 37] {
     CATALOGUE.map(|[x, y, z]| local.turn(Vec3::new(x, y, z)))
 }
 
+/// The turn from the basic reference system to the simulation frame at ground elapsed time
+/// `get` (s): `to_site(get).rotate(v)` is the reference-system direction `v` seen at the site
+/// (APS-124: an inertial stable member under the turning site).
+pub fn to_site(get: f64) -> crate::math::Quat {
+    let local = Local::at(TEPHEM + get);
+    let column = |k: usize| {
+        let pick = |row: Vec3| [row.x, row.y, row.z][k];
+        unit(Vec3::new(
+            pick(local.rows[0]),
+            pick(local.rows[1]),
+            pick(local.rows[2]),
+        ))
+    };
+    crate::csm::from_axes(column(0), column(1), column(2))
+}
+
 /// LSPOS: the unit vectors toward the Moon and the Sun from the Earth, basic reference system, at
 /// `days` from midnight 1 July 1969. Angles in revolutions, as the computer keeps them.
 pub(crate) fn lspos(days: f64) -> (Vec3, Vec3) {

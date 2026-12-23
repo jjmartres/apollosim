@@ -169,14 +169,24 @@ pub const PHASES: [Phase; 9] = [
             alarms: &[1201, 1202],
         }),
     },
-    soon(
-        "06",
-        "Lunar surface",
-        "LM · P68",
-        "Lunar surface — Tranquility Base",
-        "Safe the lander after touchdown, confirm the landing site and stay for the \
-         surface activities.",
-    ),
+    Phase {
+        number: "06",
+        name: "Lunar surface",
+        programs: "LM · P57",
+        heading: "Lunar surface — Tranquility Base",
+        briefing: "Eagle has landed and Houston says Stay. Align the platform three times in \
+                   P57 (V37E57E) with the alignment optical telescope: y turns it to a detent, \
+                   B N and G T set the cursor and the spiral on the star, M marks; load the \
+                   readings in V06N79. Two stars first, then j over the moonwalk and the rest \
+                   to the drift check, then the lift-off alignment to the landing site at TIG \
+                   124:22:00. End within 0.1° of it.",
+        flight: Some(Flight {
+            difficulty: 4,
+            // 102:46:00, just after touchdown, to phase 07's start, 124:18:00 [SRC-49].
+            minutes: 1_292,
+            alarms: &[],
+        }),
+    },
     Phase {
         number: "07",
         name: "Ascent to orbit",
@@ -238,6 +248,18 @@ pub const LUNAR_ORBIT: usize = 2;
 
 /// The index of undocking and DOI (APS-123), flown on Apollo 11 only.
 pub const UNDOCKING: usize = 3;
+
+/// The index of the lunar surface (APS-124), flown on Apollo 11 only.
+pub const SURFACE: usize = 5;
+
+/// The lunar surface as a phase still to come, for the missions that do not fly it yet.
+const SURFACE_SOON: Phase = soon(
+    "06",
+    "Lunar surface",
+    "LM · P57",
+    "Lunar surface — the stay",
+    "Align the platform with the telescope, walk on the Moon and get ready for lift-off.",
+);
 
 /// Undocking and DOI as a phase still to come, for the missions that do not fly it yet.
 const UNDOCKING_SOON: Phase = soon(
@@ -326,6 +348,7 @@ pub const PHASES_12: [Phase; 9] = {
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
     phases[UNDOCKING] = UNDOCKING_SOON;
+    phases[SURFACE] = SURFACE_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases[ENTRY] = ENTRY_SOON;
@@ -352,6 +375,7 @@ pub const PHASES_14: [Phase; 9] = {
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
     phases[UNDOCKING] = UNDOCKING_SOON;
+    phases[SURFACE] = SURFACE_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases[ENTRY] = ENTRY_SOON;
@@ -921,6 +945,7 @@ mod tests {
                 "Lunar orbit insertion",
                 "Undocking & DOI",
                 "Powered descent",
+                "Lunar surface",
                 "Ascent to orbit",
                 "Rendezvous & docking",
                 "Transearth & entry"
@@ -933,6 +958,8 @@ mod tests {
         assert!(PHASES[LUNAR_ORBIT].briefing.contains("V37E30E"));
         assert_eq!(PHASES[UNDOCKING].number, "04");
         assert!(PHASES[UNDOCKING].briefing.contains("V37E40E"));
+        assert_eq!(PHASES[SURFACE].number, "06");
+        assert!(PHASES[SURFACE].briefing.contains("V37E57E"));
         assert_eq!(PHASES[ASCENT].number, "07");
         assert_eq!(PHASES[RENDEZVOUS].number, "08");
         for phases in [&PHASES_12, &PHASES_14] {

@@ -14,6 +14,7 @@
 //! [`Lgc::apollo11_alarms`] carries the landing programs' workload so that the Apollo 11 1202 alarm
 //! can be re-lived.
 
+pub mod aot;
 mod burnbaby;
 pub mod cmc;
 pub mod conic;
@@ -26,6 +27,7 @@ mod nouns;
 mod p12;
 pub mod p40;
 pub mod p52;
+pub mod p57;
 mod pinball;
 mod r10;
 pub mod rendezvous;
@@ -134,6 +136,8 @@ pub struct Lgc {
     pub rendezvous: rendezvous::Rendezvous,
     /// P30 and P40, the external ΔV maneuver with the descent engine (APS-123).
     pub external: p40::External,
+    /// P57, the lunar surface alignment (APS-124).
+    pub surface: p57::Surface,
     /// An ENGINE OFF to send at the next step (a burn called off).
     engine_off: bool,
     display: Display,
@@ -170,6 +174,7 @@ impl Lgc {
             landing_displays: LandingDisplays::default(),
             rendezvous: rendezvous::Rendezvous::default(),
             external: p40::External::default(),
+            surface: p57::Surface::default(),
             engine_off: false,
             display,
             pinball: pinball::Pinball::default(),
@@ -295,6 +300,7 @@ impl Agc for Lgc {
             burn.thrust = external.thrust;
         }
         burn.ullage |= external.ullage;
+        let gyro = self.p57_step(dt, sensors);
         let (mut jets, trim) = self.dap.step(
             sensors,
             &self.navigation.body_to_stable(),
@@ -339,7 +345,8 @@ impl Agc for Lgc {
             rendezvous_radar: self.rendezvous.drive,
             tvc: [0.0; 2],
             optics: [0.0; 2],
-            gyro: [0.0; 3],
+            gyro,
+            coarse: [0.0; 3],
         }
     }
 
@@ -404,14 +411,16 @@ mod tests {
         assert_eq!(
             nouns,
             [
-                1, 7, 9, 11, 13, 18, 33, 36, 37, 40, 42, 43, 45, 54, 55, 58, 59, 60, 61, 62, 63,
-                64, 68, 72, 74, 75, 76, 81, 82, 85
+                1, 4, 5, 6, 7, 9, 11, 13, 18, 22, 25, 33, 34, 36, 37, 40, 42, 43, 45, 54, 55, 58,
+                59, 60, 61, 62, 63, 64, 68, 70, 71, 72, 74, 75, 76, 79, 81, 82, 85, 89, 93
             ]
         );
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
         assert_eq!(
             programs,
-            [0, 12, 20, 30, 32, 33, 34, 35, 40, 41, 63, 64, 65, 66, 68]
+            [
+                0, 12, 20, 30, 32, 33, 34, 35, 40, 41, 57, 63, 64, 65, 66, 68
+            ]
         );
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
         assert!(r.programs.iter().all(|p| !p.name.is_empty()));

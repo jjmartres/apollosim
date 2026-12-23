@@ -20,10 +20,10 @@ use apollosim_sim::{
     dps::RATED_THRUST,
     hints::{Guide, Situation},
     math::Vec3,
-    mission::{ASCENT, ENTRY, FIRST, LUNAR_ORBIT, RENDEZVOUS, TRANSLUNAR, UNDOCKING},
+    mission::{ASCENT, ENTRY, FIRST, LUNAR_ORBIT, RENDEZVOUS, SURFACE, TRANSLUNAR, UNDOCKING},
     moon::sun,
     rcs,
-    scenario::{Flight, FlightPhase, Options, Recording},
+    scenario::{AotAct, Flight, FlightPhase, Options, Recording},
     simulation::Simulation,
     sky::{sky, stars},
     time::TimeControl,
@@ -33,13 +33,13 @@ use apollosim_tui::{
     layout::{self, Cockpit, Mode, TooSmall, View},
     theme::{DEFAULT_CELL_RATIO, Flavor, Theme},
     widgets::{
-        ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, CruiseDebriefView, CruiseMap,
-        CruisePanel, CruiseReading, CruiseScene, DebriefView, DebuggerPanel, Dsky, Entry, EntryMap,
-        EntryPanel, EntryReading, EntryScene, Fdai, FdaiReading, HelpOverlay, Hint, KeyHints,
-        LunarMap, LunarScene, MissionSelect, ModeSelect, NextLine, OpticsScene, OpticsView, Panel,
-        Pill, Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
-        ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on,
-        cruise_log_lines, key_at, log_lines,
+        AotScene, AotView, ArtCache, CommanderWindow, CrossPointer, CrossPointerReading,
+        CruiseDebriefView, CruiseMap, CruisePanel, CruiseReading, CruiseScene, DebriefView,
+        DebuggerPanel, Dsky, Entry, EntryMap, EntryPanel, EntryReading, EntryScene, Fdai,
+        FdaiReading, HelpOverlay, Hint, KeyHints, LunarMap, LunarScene, MissionSelect, ModeSelect,
+        NextLine, OpticsScene, OpticsView, Panel, Pill, Pixels, PointerScale, PropulsionPanel,
+        PropulsionReading, QuantityMonitor, RateScale, ReferencePanel, TapeMeter, TapeReading,
+        Timeline, ascent_log_lines, blink_on, cruise_log_lines, key_at, log_lines,
     },
 };
 
@@ -297,6 +297,8 @@ struct App {
     area: Rect,
     /// What the cruise's window shows (APS-112).
     window: CruiseWindow,
+    /// On the lunar surface, the commander's window shows the AOT (APS-124).
+    aot_view: bool,
     /// The NEXT hints of the flight flown, or of the DSKY (APS-115).
     guide: Guide,
 }
@@ -507,6 +509,24 @@ impl App {
 
     /// Works the command module's optics (APS-112): the cruise only.
     fn optics(&mut self, key: OpticsKey) {
+        // On the lunar surface the same keys work the LM's AOT (APS-124).
+        if let Some(flight) = self.flight.as_mut().filter(|f| f.stay().is_some()) {
+            let act = match key {
+                OpticsKey::View => {
+                    self.aot_view = !self.aot_view;
+                    return;
+                }
+                OpticsKey::Mode => AotAct::Detent,
+                OpticsKey::Rate => AotAct::Step,
+                OpticsKey::Hand(0, d) => AotAct::Cursor(d),
+                OpticsKey::Hand(_, d) => AotAct::Spiral(d),
+                OpticsKey::Mark => AotAct::MarkX,
+                OpticsKey::MarkY => AotAct::MarkY,
+                OpticsKey::Reject => AotAct::Reject,
+            };
+            flight.aot_act(act);
+            return;
+        }
         let Some(cruise) = &mut self.cruise else {
             return;
         };
@@ -522,7 +542,7 @@ impl App {
                 cruise.set_optics(c);
             }
             OpticsKey::Hand(axis, direction) => cruise.press_hand(usize::from(axis), direction),
-            OpticsKey::Mark => cruise.mark(false),
+            OpticsKey::Mark | OpticsKey::MarkY => cruise.mark(false),
             OpticsKey::Reject => cruise.mark(true),
         }
     }
@@ -554,6 +574,18 @@ impl App {
     /// Jumps the cruise (APS-104) or the undocking (APS-123) to its next event, or says why it
     /// cannot.
     fn jump(&mut self) {
+        if let Some(flight) = &mut self.flight
+            && flight.stay().is_some()
+        {
+            self.notice = Some(if flight.is_replay() {
+                "a replay cannot jump".into()
+            } else if flight.jump() {
+                format!("jumped to GET {}", flight.get())
+            } else {
+                "no jump now: during a P57, or an alignment is still to fly".into()
+            });
+            return;
+        }
         if let Some(flight) = &mut self.flight
             && flight.undocking().is_some()
         {
@@ -764,6 +796,7 @@ impl App {
                         ASCENT => FlightPhase::Ascent,
                         RENDEZVOUS => FlightPhase::Rendezvous,
                         UNDOCKING => FlightPhase::Undocking,
+                        SURFACE => FlightPhase::Surface,
                         _ => FlightPhase::Descent,
                     };
                     let mut flight = Flight::new(Options {
@@ -1130,7 +1163,7 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
     let ascent = flight.options().ascent().is_some();
     let rendezvous = flight.options().rendezvous().is_some();
     // No RCS reading was called in Apollo 11's rendezvous.
-    let fuel = if rendezvous || flight.undocking().is_some() {
+    let fuel = if rendezvous || flight.undocking().is_some() || flight.stay().is_some() {
         vec![]
     } else {
         fuel_profile_of(mission, ascent)
@@ -1144,6 +1177,9 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
     }
     if let Some(ground) = flight.undocking() {
         view = view.undocking(ground.burn, ground.end_miss);
+    }
+    if let Some(stay) = flight.stay() {
+        view = view.surface(&stay.alignments, stay.final_misalignment);
     }
     view.render(main, buf);
     let hints = if app.help {
@@ -1206,6 +1242,7 @@ fn phase_name(flight: &Flight) -> &'static str {
         FlightPhase::Entry => "entry",
         FlightPhase::LunarOrbit => "lunar orbit insertion",
         FlightPhase::Undocking => "undocking and DOI",
+        FlightPhase::Surface => "lunar surface",
     }
 }
 
@@ -1276,7 +1313,33 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
         false => dps.thrust() / RATED_THRUST,
     };
     let mut pixels = app.pixels.borrow_mut();
-    if let Some(window) = c.window {
+    if let (Some(window), Some(aot)) = (c.window, flight.aot().filter(|_| app.aot_view)) {
+        let panel = Panel::new(t, "AOT · 60° · LMP's telescope")
+            .accent(t.green)
+            .focused(app.view == View::Window);
+        let inner = panel.block().inner(window);
+        panel.render(window, buf);
+        let field = flight.aot_field();
+        let nearest = field
+            .iter()
+            .filter(|s| s.number.is_some())
+            .min_by(|a, b| a.separation.total_cmp(&b.separation))
+            .and_then(|s| s.number)
+            .map(|n| {
+                let name = apollosim_sim::surface::NAMES[usize::from(n) - 1];
+                format!("{name} ({n})")
+            });
+        let scene = AotScene {
+            detent: (aot.detent, aot.detent_name()),
+            azimuth: aot.axis().0.to_degrees(),
+            cursor: aot.cursor,
+            spiral: aot.spiral,
+            coarse: aot.coarse,
+            stars: &field,
+            nearest: nearest.as_deref(),
+        };
+        AotView::new(t, scene).render(inner, buf, &mut pixels);
+    } else if let Some(window) = c.window {
         let panel = Panel::new(t, "CDR window")
             .accent(t.blue)
             .focused(app.view == View::Window);
@@ -3336,6 +3399,56 @@ mod tests {
     }
 
     #[test]
+    fn apollo_11_s_surface_is_launched_from_phase_06_with_the_aot() {
+        let mut app = App {
+            chosen: SURFACE,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        assert_eq!(app.flight().options().phase, FlightPhase::Surface);
+        assert_eq!(app.flight().get().to_string(), "102:46:00");
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(
+            content.contains("Apollo 11 · lunar surface · P00"),
+            "{content}"
+        );
+        assert!(content.contains("CDR window"), "{content}");
+        // e shows the AOT; y turns it to the next detent, N the cursor by a coarse step, F
+        // makes the steps fine and T turns the spiral.
+        for code in ['e', 'y', 'N', 'F', 'T'] {
+            app.key(KeyCode::Char(code));
+        }
+        let aot = *app.flight().aot().unwrap();
+        assert_eq!((aot.detent, aot.cursor, aot.spiral), (3, 1.0, 0.01));
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(content.contains("DETENT 3 right front"), "{content}");
+        assert!(
+            content.contains("CURSOR   1.00° SPIRAL   0.01° FINE"),
+            "{content}"
+        );
+        // j jumps to just before Stay for T2, then no further before the first alignment.
+        app.key(KeyCode::Char('j'));
+        assert_eq!(app.flight().get().to_string(), "102:51:40");
+        app.key(KeyCode::Char('j'));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.starts_with("no jump"))
+        );
+        // Apollo 12 does not fly it.
+        let mut app = App {
+            chosen: SURFACE,
+            ..App::default()
+        };
+        app.options.mission = apollosim_sim::mission::Mission::Apollo12;
+        app.select_key(KeyCode::Enter);
+        assert!(app.flight.is_none());
+    }
+
+    #[test]
     fn apollo_11_s_ascent_is_launched_from_phase_07() {
         let mut app = App {
             chosen: FIRST,
@@ -4053,12 +4166,12 @@ mod tests {
 
     #[test]
     fn enter_on_a_phase_coming_soon_does_nothing() {
-        let after = missions_after("↓⏎");
+        let after = missions_after("↑↑↑↑⏎");
         assert!(screen(&after).contains("Mission phases"));
-        assert!(chosen_row(&after).contains("06  Lunar surface"));
+        assert!(chosen_row(&after).contains("01  Launch & Earth orbit"));
         assert_eq!(
             after.backend().buffer(),
-            missions_after("↓").backend().buffer()
+            missions_after("↑↑↑↑").backend().buffer()
         );
     }
 

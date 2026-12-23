@@ -271,6 +271,30 @@ pub struct Surface {
     pub mass: f64,
 }
 
+/// Eagle at rest at Tranquility Base (APS-124), in the basic reference system (Moon-centred,
+/// Earth's mean equator and equinox): the frame the flight software's star catalogue, RLS and
+/// lunar rotation use.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stay {
+    /// Ground elapsed time of the states and of the start, seconds.
+    pub get: f64,
+    /// The REFSMMAT: rows, the stable member's axes in the basic reference system.
+    pub refsmmat: [[f64; 3]; 3],
+    /// The LM's position (m) and velocity (m/s), turning with the Moon.
+    pub lm: Vectors,
+    /// The command module's position (m) and velocity (m/s).
+    pub csm: Vectors,
+    /// The whole LM's mass, kg.
+    pub mass: f64,
+}
+
+/// A position (m) and a velocity (m/s).
+pub type Vectors = ([f64; 3], [f64; 3]);
+
+/// SURFFLAG (flag 127, FLAGWRD8 bit 8): the LM on the lunar surface [SRC-01
+/// `FLAGWORD_ASSIGNMENTS.agc`].
+const SURFFLAG: u16 = 0o200;
+
 /// Eagle and Columbia in lunar orbit before the rendezvous (APS-103), in the simulation frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orbit {
@@ -340,6 +364,45 @@ impl Luminary {
         let mut luminary = Self::started();
         luminary.load_ascent(surface);
         luminary
+    }
+
+    /// Luminary099 started and loaded for the stay on the surface (APS-124): the pad loads (RLS,
+    /// the lunar rotation WM, the AOT's detents), the REFSMMAT of `stay` (the real turn from the
+    /// basic reference system to the stable member), SURFFLAG set, the LM's and the CSM's state
+    /// vectors in the basic reference system, the mass and the clock. Unlike the other phases the
+    /// computer's frame is the flight software's own, so that its P57 finds the stars of its
+    /// catalogue and the landing site of RLS where they are.
+    #[must_use]
+    pub fn apollo11_surface(stay: &Stay) -> Self {
+        let mut luminary = Self::started();
+        luminary.pad_load();
+        luminary.write(FLAGWRD8, luminary.read(FLAGWRD8) | SURFFLAG);
+        for (row, axis) in (0u16..).zip(stay.refsmmat) {
+            for (column, value) in (0u16..).zip(axis) {
+                luminary.write_dp(REFSMMAT + 6 * row + 2 * column, value / 2.0);
+            }
+        }
+        luminary.write_state(RRECTLEM, stay.lm.0, stay.lm.1, stay.get);
+        luminary.write_state(RRECTCSM, stay.csm.0, stay.csm.1, stay.get);
+        luminary.write_mass(stay.mass);
+        luminary.write_clock(stay.get);
+        luminary
+    }
+
+    /// The REFSMMAT the computer holds: rows, the stable member's axes in its reference frame.
+    pub fn refsmmat(&self) -> [[f64; 3]; 3] {
+        let mut m = [[0.0; 3]; 3];
+        for (row, axis) in (0u16..).zip(m.iter_mut()) {
+            for (column, value) in (0u16..).zip(axis.iter_mut()) {
+                *value = self.read_dp(REFSMMAT + 6 * row + 2 * column) * 2.0;
+            }
+        }
+        m
+    }
+
+    /// Whether SURFFLAG is set: the computer knows the LM is on the surface.
+    pub fn on_the_surface(&self) -> bool {
+        self.read(FLAGWRD8) & SURFFLAG != 0
     }
 
     /// Luminary099 started and loaded for the rendezvous from `orbit` (APS-103): both state
@@ -422,6 +485,21 @@ impl Luminary {
             get,
         );
         self.write_clock(get);
+    }
+
+    /// The ground's vectors on the surface (APS-124): the LM's and the CSM's states (basic
+    /// reference frame, m and m/s) at `get`, the clock set to `get`. After a jump, so that P00
+    /// has no hours of orbit to integrate before it takes the next program.
+    pub fn uplink_surface(&mut self, get: f64, lm: Vectors, csm: Vectors) {
+        self.write_state(RRECTLEM, lm.0, lm.1, get);
+        self.write_state(RRECTCSM, csm.0, csm.1, get);
+        self.write_clock(get);
+    }
+
+    /// The time of ignition TIG set to `get`, ground elapsed seconds (APS-124: P57's TALIGN
+    /// for the landing site orientation shows it).
+    pub fn set_tig(&mut self, get: f64) {
+        self.write_dp(TIG, get * 100.0 / 268_435_456.0);
     }
 
     /// The clock set to `get`, ground elapsed seconds (a jump, APS-123).

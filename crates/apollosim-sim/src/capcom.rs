@@ -228,6 +228,40 @@ pub enum Callout {
     TwelveMinutes,
     /// Undocking and DOI: Duke before the LOS, 101:25:27 [SRC-48].
     ThreeMinutesToLos,
+    /// The lunar surface (APS-124): Duke's T1, 102:47:06 [SRC-49].
+    EagleStayForT1,
+    /// The lunar surface: Duke's T2, 102:51:45 [SRC-49].
+    StayForT2,
+    /// The lunar surface: Duke on a P57's star angle difference, 103:47:19 [SRC-49].
+    StarAngleDifference,
+    /// The lunar surface: Duke on a P57's torquing angles, 104:16:08 [SRC-49].
+    TorqueThem,
+    /// The lunar surface: Duke's T3, 104:21:16 [SRC-49].
+    StayForT3,
+    /// The lunar surface: McCandless, 108:22:06 [SRC-49].
+    GoForDepress,
+    /// The lunar surface: Armstrong, 109:07:33 [SRC-49].
+    HatchOpen,
+    /// The lunar surface: Armstrong's first step, 109:24:23 [SRC-49].
+    SmallStep,
+    /// The lunar surface: Aldrin back inside, 111:39:13 [SRC-49].
+    HatchClosed,
+    /// The lunar surface: McCandless after the equipment jettison, 112:49:53 [SRC-49].
+    WeightAfterJettison,
+    /// The lunar surface: Garriott at the rest's start, 114:52:51 [SRC-49].
+    FinalGoodNight,
+    /// The lunar surface: Evans' wake-up call, 121:40:36 [SRC-49].
+    WakeUp,
+    /// The lunar surface: Evans before the drift check, 121:43:01 [SRC-49].
+    SomeVectors,
+    /// The lunar surface: Evans on the last P57's time, 122:45:52 [SRC-49].
+    WaitOnThatP57,
+    /// The lunar surface: Evans' ascent PAD, 122:51:36 [SRC-49].
+    AscentPad,
+    /// The lunar surface: Evans' CSI PAD, 122:54:52 [SRC-49].
+    CsiPad,
+    /// The lunar surface: Evans' stars for the last P57, 123:18:43 [SRC-49].
+    SiriusAndRigel,
     /// The entry: Swim 1 at splashdown, 195:18:18 [SRC-43].
     Splashdown,
     /// The entry: Swim 1 on the CM upside down [SRC-43].
@@ -247,6 +281,7 @@ impl Callout {
             Self::Splashdown | Self::StableTwo => "Swim 1",
             Self::TakeCare => "Columbia",
             Self::Wings => "Eagle",
+            Self::HatchOpen | Self::SmallStep | Self::HatchClosed => "Tranquility",
             _ => "CAPCOM",
         }
     }
@@ -402,6 +437,41 @@ impl Callout {
                 (longitude % 100).abs()
             ),
             Self::Splashdown => "Splashdown! Apollo has splashdown.".to_owned(),
+            Self::EagleStayForT1 => "Eagle, you are Stay for T1.".to_owned(),
+            Self::StayForT2 => "Eagle, Houston. You are Stay for T2. Over.".to_owned(),
+            Self::StarAngleDifference => "We see the star-angle difference. Looks good.".to_owned(),
+            Self::TorqueThem => "We copy the Noun 93. You can torque them.".to_owned(),
+            Self::StayForT3 => "You are stay for a T3.".to_owned(),
+            Self::GoForDepress => "You are Go for cabin depressurization.".to_owned(),
+            Self::HatchOpen => "The hatch is coming open.".to_owned(),
+            Self::SmallStep => {
+                "That's one small step for (a) man; one giant leap for mankind.".to_owned()
+            }
+            Self::HatchClosed => {
+                "The hatch is closed and latched, and verified secured.".to_owned()
+            }
+            Self::WeightAfterJettison => "The new LM weight after jettison... is 10837.".to_owned(),
+            Self::FinalGoodNight => {
+                "Thank you, and I hope this will be a final good night.".to_owned()
+            }
+            Self::WakeUp => "Tranquility Base, Tranquility Base, Houston. Over.".to_owned(),
+            Self::SomeVectors => "Before we start here, request P00 and Data, and we'll give \
+                                  you some vectors."
+                .to_owned(),
+            Self::WaitOnThatP57 => {
+                "We want to wait on that P57 until about TIG minus 50 minutes.".to_owned()
+            }
+            Self::AscentPad => "TIG, 124:22:00:00; Noun 76, 55349, 00322, plus 0017; DEDA 47, \
+                                plus 37104, minus 70470, plus 58604, plus 56936. Your LM weight \
+                                10837. Your T14 (is) 126, plus 20, plus 12."
+                .to_owned(),
+            Self::CsiPad => "TIG of CSI 125:19:3470; TIG of TPI 126:57:0000; Noun 81, 0532 plus \
+                             0000; FDAI, NA; DEDA 373, 03196; DEDA 275, 04170; Noun 86 plus 0532, \
+                             plus 0000, plus 0012."
+                .to_owned(),
+            Self::SiriusAndRigel => "It looks like Sirius and Rigel out at detent 6 would be \
+                                     real good on that."
+                .to_owned(),
             Self::Wings => "The Eagle has wings.".to_owned(),
             Self::LoadsForYou => {
                 "Eagle, Houston. If you'll give us P00 and Data, we've got some loads for you."

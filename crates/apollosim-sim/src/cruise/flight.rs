@@ -878,6 +878,7 @@ impl Cruise {
                     (o.mode, o.fast, o.hand) = (c.mode, c.fast, c.hand);
                 }
                 Act::Mark { reject } => self.press_mark(reject),
+                Act::Aot(_) => {}
             }
             next += 1;
         }

@@ -710,25 +710,24 @@ mod tests {
         let buf = draw(160, 46, FIRST);
         let soon = text(&buf).matches(COMING_SOON).count();
         assert_eq!(
-            soon, 2,
-            "one per phase but the translunar injection, lunar orbit insertion, undocking and \
-             DOI, the descent, the ascent, the rendezvous and the entry"
+            soon, 1,
+            "the launch alone: every other phase of Apollo 11 is flown"
         );
         assert!(find(&buf, "CM · P11").is_none());
     }
 
     #[test]
     fn a_coming_soon_briefing_has_no_flight_pills() {
-        let buf = draw(160, 46, 5);
+        let buf = draw(160, 46, 0);
         let screen = text(&buf);
-        assert!(screen.contains("Lunar surface — Tranquility Base"));
+        assert!(screen.contains("Launch & Earth orbit — Kennedy Space Center"));
         assert!(
             !screen.contains("difficulty")
                 && !screen.contains("min ")
                 && !screen.contains("alarms")
         );
-        // Two rows plus the briefing's pill.
-        assert_eq!(screen.matches(COMING_SOON).count(), 3);
+        // Its row plus the briefing's pill.
+        assert_eq!(screen.matches(COMING_SOON).count(), 2);
     }
 
     #[test]

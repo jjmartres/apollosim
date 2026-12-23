@@ -25,6 +25,7 @@
 //! - [`math`]: vectors and quaternions built from exactly rounded operations only, so a run is
 //!   bit-identical on every platform.
 
+pub mod aot;
 pub mod aps;
 pub mod atmosphere;
 pub mod attitude;
@@ -57,6 +58,7 @@ pub mod simulation;
 pub mod sky;
 pub mod stars;
 pub mod state;
+pub mod surface;
 pub mod terrain;
 pub mod time;
 pub mod touchdown;

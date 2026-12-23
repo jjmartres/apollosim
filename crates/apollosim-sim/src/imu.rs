@@ -53,19 +53,79 @@ fn quantize(angle: f64) -> f64 {
 /// axes in stable-member axes, so middle = asin T₀₁, inner = atan2(−T₀₂, T₀₀) and
 /// outer = atan2(−T₂₁, T₁₁).
 pub fn gimbal_angles(attitude: Quat) -> Cdu {
+    let exact = exact_gimbal_angles(attitude);
+    Cdu {
+        outer: quantize(exact.outer),
+        inner: quantize(exact.inner),
+        middle: quantize(exact.middle),
+    }
+}
+
+/// The gimbal angles of `attitude` (body to stable member), unrounded.
+pub fn exact_gimbal_angles(attitude: Quat) -> Cdu {
     let x = attitude.rotate(Vec3::new(1.0, 0.0, 0.0));
     let y = attitude.rotate(Vec3::new(0.0, 1.0, 0.0));
     let z = attitude.rotate(Vec3::new(0.0, 0.0, 1.0));
     Cdu {
-        outer: quantize(atan2(-z.y, y.y)),
-        inner: quantize(atan2(-x.z, x.x)),
-        middle: quantize(atan2(x.y, (x.x * x.x + x.z * x.z).sqrt())),
+        outer: atan2(-z.y, y.y),
+        inner: atan2(-x.z, x.x),
+        middle: atan2(x.y, (x.x * x.x + x.z * x.z).sqrt()),
     }
+}
+
+/// The body-to-stable-member attitude at the gimbal angles `cdu` (APS-124: the coarse
+/// alignment): turning about Y by the inner angle, Z by the middle one, X by the outer one.
+pub fn attitude_at(cdu: Cdu) -> Quat {
+    let about = |axis: Vec3, angle: f64| crate::optics::turn(axis * angle);
+    (about(Vec3::new(0.0, 1.0, 0.0), cdu.inner)
+        * about(Vec3::new(0.0, 0.0, 1.0), cdu.middle)
+        * about(Vec3::new(1.0, 0.0, 0.0), cdu.outer))
+    .normalized()
 }
 
 /// One PIPA pulse of the command module's IMU, 5.85 cm/s, in m/s [SRC-02 `SERVICER207.agc`
 /// KPIP1: "1 PULSE = 5.85 CM/SEC"] (APS-104).
 pub const CM_PULSE: f64 = 0.0585;
+
+/// An inertial stable member (APS-124): on the lunar surface the site turns under the platform
+/// with the Moon. Elsewhere the stable member is the simulation frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Platform {
+    /// The stable member's orientation: stable-member axes to the basic reference system.
+    pub basic: Quat,
+    /// The gyros' drift, rad/s about the stable member's axes.
+    pub drift: Vec3,
+}
+
+impl Platform {
+    /// The stable member in the simulation frame at ground elapsed time `get` (s): stable-member
+    /// axes to simulation axes.
+    pub fn at(&self, get: f64) -> Quat {
+        (crate::sky::to_site(get) * self.basic).normalized()
+    }
+
+    /// Drives the gimbals by `turns` (rad: outer, inner, middle) for the vehicle at `attitude`
+    /// (body to simulation frame) at `get`: the coarse alignment, the stable member turned so
+    /// that the gimbal angles move by `turns`.
+    pub fn coarse(&mut self, turns: [f64; 3], attitude: Quat, get: f64) {
+        let site = crate::sky::to_site(get);
+        let in_sm = ((site * self.basic).conjugate() * attitude).normalized();
+        let now = exact_gimbal_angles(in_sm);
+        let target = attitude_at(Cdu {
+            outer: now.outer + turns[0],
+            inner: now.inner + turns[1],
+            middle: now.middle + turns[2],
+        });
+        let platform = (attitude * target.conjugate()).normalized();
+        self.basic = (site.conjugate() * platform).normalized();
+    }
+
+    /// Turns the stable member by `angles` (rad) about its own axes: the drift over a step and
+    /// the computer's gyro torquing.
+    pub fn turn(&mut self, angles: Vec3) {
+        self.basic = (self.basic * crate::optics::turn(angles)).normalized();
+    }
+}
 
 /// The IMU: its pulse size and the pulse fractions it carries between steps.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -327,5 +387,39 @@ mod tests {
         let r = imu.measure(&State::default(), &after, (Vec3::ZERO, Vec3::ZERO), STEP);
         assert_eq!(r.cdu, gimbal_angles(after.attitude));
         assert_eq!(r.pipa, [0; 3]);
+    }
+
+    #[test]
+    fn the_gimbal_angles_give_back_their_attitude() {
+        let cdu = Cdu {
+            outer: 0.7,
+            inner: -2.1,
+            middle: 0.3,
+        };
+        let back = exact_gimbal_angles(attitude_at(cdu));
+        for (a, b) in [
+            (back.outer, cdu.outer),
+            (back.inner, cdu.inner),
+            (back.middle, cdu.middle),
+        ] {
+            assert!((a - b).abs() < 1e-12, "{back:?}");
+        }
+    }
+
+    #[test]
+    fn the_coarse_alignment_moves_the_gimbals_by_the_turns() {
+        // APS-124: the vehicle still, the stable member driven.
+        let get = 103.0 * 3600.0;
+        let attitude = crate::optics::turn(Vec3::new(0.1, 0.2, -0.3));
+        let mut platform = Platform {
+            basic: crate::sky::to_site(get).conjugate(),
+            drift: Vec3::ZERO,
+        };
+        let before = exact_gimbal_angles((platform.at(get).conjugate() * attitude).normalized());
+        platform.coarse([0.5, -0.4, 0.2], attitude, get);
+        let after = exact_gimbal_angles((platform.at(get).conjugate() * attitude).normalized());
+        assert!((after.outer - before.outer - 0.5).abs() < 1e-12);
+        assert!((after.inner - before.inner + 0.4).abs() < 1e-12);
+        assert!((after.middle - before.middle - 0.2).abs() < 1e-12);
     }
 }
