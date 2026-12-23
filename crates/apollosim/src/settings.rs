@@ -298,6 +298,8 @@ pub fn session<E>(
             .unwrap_or_default()
             .depth(detected),
         hints: options.hints.or(settings.hints).unwrap_or(true),
+        // Measured by the program that draws in the terminal, not by the settings.
+        measure_cells: false,
     };
     let mut failure = None;
     let result = play(look, &mut |setting| {
@@ -705,6 +707,7 @@ mod tests {
                 nerd_font: true,
                 depth: ColorDepth::Palette256,
                 hints: true,
+                measure_cells: false,
             }
         );
         let (look, _) = play_with(Options::default(), ColorDepth::TrueColor, &empty, 0);

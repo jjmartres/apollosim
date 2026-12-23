@@ -4,10 +4,14 @@
 //! Nerd Font glyphs cannot be detected (a program cannot ask which glyphs the font has), so they
 //! are an explicit choice (`--no-nerd-font`, `nerd_font = false`); only the colour depth is
 //! detected.
+//!
+//! The cell ratio (APS-116) is measured: the terminal's window size in pixels over its size in
+//! cells gives the height of a cell over its width, which the half-block art needs to draw round
+//! things round.
 
 use std::ffi::OsString;
 
-use apollosim_tui::color::ColorDepth;
+use apollosim_tui::{color::ColorDepth, theme::DEFAULT_CELL_RATIO};
 
 /// The colour mode asked for: detected, or forced.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,6 +74,28 @@ pub fn detect(var: impl Fn(&str) -> Option<OsString>) -> ColorDepth {
     } else {
         ColorDepth::Palette256
     }
+}
+
+/// The height of a cell over its width, from a window of `columns` × `rows` cells that is
+/// `width` × `height` pixels: [`DEFAULT_CELL_RATIO`] when a size is zero or the ratio is not
+/// between 1 and 4 (a terminal that does not report pixels, or reports nonsense).
+pub fn cell_ratio(columns: u16, rows: u16, width: u16, height: u16) -> f64 {
+    if columns == 0 || rows == 0 || width == 0 || height == 0 {
+        return DEFAULT_CELL_RATIO;
+    }
+    let ratio = (f64::from(height) / f64::from(rows)) / (f64::from(width) / f64::from(columns));
+    if (1.0..=4.0).contains(&ratio) {
+        ratio
+    } else {
+        DEFAULT_CELL_RATIO
+    }
+}
+
+/// The cell ratio of the terminal the program runs in; [`DEFAULT_CELL_RATIO`] if it cannot tell.
+pub fn probe() -> f64 {
+    crossterm::terminal::window_size().map_or(DEFAULT_CELL_RATIO, |w| {
+        cell_ratio(w.columns, w.rows, w.width, w.height)
+    })
 }
 
 #[cfg(test)]
@@ -149,6 +175,32 @@ mod tests {
         ];
         for pairs in cases {
             assert_eq!(detect(env(pairs)), ColorDepth::Palette256, "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn the_cell_ratio_comes_from_the_window_size_in_pixels() {
+        // The reported terminal: 11.1 px wide and 28.5 px tall cells.
+        let ratio = cell_ratio(200, 58, 2220, 1653);
+        assert!((ratio - 2.5676).abs() < 1e-3, "{ratio}");
+        // Cells twice as tall as wide.
+        assert_eq!(cell_ratio(80, 24, 640, 384), 2.0);
+    }
+
+    #[test]
+    fn an_unusable_report_gives_the_default_ratio() {
+        for (c, r, w, h) in [
+            (80, 24, 0, 0),
+            (0, 24, 640, 384),
+            (80, 0, 640, 384),
+            (80, 24, 640, 100),
+            (80, 24, 100, 2000),
+        ] {
+            assert_eq!(
+                cell_ratio(c, r, w, h),
+                DEFAULT_CELL_RATIO,
+                "{c} {r} {w} {h}"
+            );
         }
     }
 }

@@ -40,17 +40,14 @@ impl<'a> CruiseMap<'a> {
         Self { theme, scene }
     }
 
-    /// The metres a displayed pixel spans, so that the Earth, the Moon's two places and the
-    /// spacecraft all fit with a margin.
-    fn scale(&self, width: usize, height: usize) -> f64 {
+    /// The metres a displayed pixel's width spans, so that the Earth, the Moon's two places and
+    /// the spacecraft all fit with a margin; `height` is the drawing's height in pixel widths.
+    fn scale(&self, width: usize, height: f64) -> f64 {
         let s = &self.scene;
         let reach = [s.craft, s.moon, s.moon_at_end]
             .iter()
             .chain(s.trail)
-            .map(|p| {
-                p[0].abs()
-                    .max(p[1].abs() * width as f64 / height.max(1) as f64)
-            })
+            .map(|p| p[0].abs().max(p[1].abs() * width as f64 / height.max(1.0)))
             .fold(7.0e6_f64, f64::max);
         reach * 1.1 / (width as f64 / 2.0).max(1.0)
     }
@@ -62,23 +59,25 @@ impl<'a> CruiseMap<'a> {
         }
         pixels.resize(area.width, area.height);
         let (width, height) = (usize::from(area.width), usize::from(area.height) * 2);
-        let scale = self.scale(width, height);
         let t = self.theme;
+        // A pixel row is `aspect` pixel widths tall on screen (APS-116).
+        let aspect = t.pixel_aspect();
+        let scale = self.scale(width, height as f64 * aspect);
         let background = rgb(t.crust);
         pixels.fill(|_, _| background);
         let at = |p: [f64; 2]| -> (i64, i64) {
             let x = width as f64 / 2.0 + p[0] / scale;
-            let y = height as f64 / 2.0 - p[1] / scale;
+            let y = height as f64 / 2.0 - p[1] / (scale * aspect);
             (x.floor() as i64, y.floor() as i64)
         };
         let s = self.scene;
         // The Moon's place at the end, faint: where the trajectory is aimed.
-        disc(pixels, at(s.moon_at_end), 1, rgb(t.surface1));
+        disc(pixels, at(s.moon_at_end), 1, aspect, rgb(t.surface1));
         for p in s.trail {
             plot(pixels, at(*p), rgb(t.overlay1));
         }
-        disc(pixels, at([0.0, 0.0]), 2, rgb(t.blue));
-        disc(pixels, at(s.moon), 1, rgb(t.subtext1));
+        disc(pixels, at([0.0, 0.0]), 2, aspect, rgb(t.blue));
+        disc(pixels, at(s.moon), 1, aspect, rgb(t.subtext1));
         plot(pixels, at(s.craft), rgb(t.yellow));
         pixels.draw(buf, area.x, area.y);
         let label = Style::new().fg(t.subtext0).bg(t.crust);
@@ -183,11 +182,14 @@ fn plot(pixels: &mut Pixels, (x, y): (i64, i64), c: [u8; 3]) {
     }
 }
 
-/// A disc of radius `r` displayed pixels around `centre`.
-fn disc(pixels: &mut Pixels, centre: (i64, i64), r: i64, c: [u8; 3]) {
-    for dy in -r..=r {
+/// A disc of radius `r` pixel widths around `centre`, round on screen where a pixel row is
+/// `aspect` pixel widths tall.
+fn disc(pixels: &mut Pixels, centre: (i64, i64), r: i64, aspect: f64, c: [u8; 3]) {
+    let rows = (r as f64 / aspect).round() as i64;
+    for dy in -rows..=rows {
+        let y = dy as f64 * aspect;
         for dx in -r..=r {
-            if dx * dx + dy * dy <= r * r {
+            if (dx * dx) as f64 + y * y <= (r * r) as f64 + 1e-9 {
                 plot(pixels, (centre.0 + dx, centre.1 + dy), c);
             }
         }
@@ -204,6 +206,36 @@ fn rgb(c: Color) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The displayed pixels a disc of radius `r` covers at `aspect`: (columns, rows).
+    fn disc_extent(r: i64, aspect: f64) -> (usize, usize) {
+        let mut pixels = Pixels::new();
+        pixels.resize(20, 10);
+        disc(&mut pixels, (10, 10), r, aspect, [255, 255, 255]);
+        let lit: Vec<(usize, usize)> = (0..20)
+            .flat_map(|x| (0..20).map(move |y| (x, y)))
+            .filter(|&(x, y)| pixels.get(2 * x, 2 * y) == Some([255, 255, 255]))
+            .collect();
+        let span = |v: Vec<usize>| v.iter().max().unwrap() - v.iter().min().unwrap() + 1;
+        (
+            span(lit.iter().map(|p| p.0).collect()),
+            span(lit.iter().map(|p| p.1).collect()),
+        )
+    }
+
+    #[test]
+    fn discs_are_round_on_screen_whatever_the_cell_ratio() {
+        // Square pixels: as many rows as columns.
+        assert_eq!(disc_extent(2, 1.0), (5, 5));
+        assert_eq!(disc_extent(1, 1.0), (3, 3));
+        // Cells 2.57 times taller than wide: pixel rows 1.285 widths tall, so fewer rows.
+        assert_eq!(disc_extent(2, 1.285), (5, 3));
+        let (columns, rows) = disc_extent(6, 1.285);
+        assert!(
+            (rows as f64 * 1.285 - columns as f64).abs() <= 1.5,
+            "{columns}×{rows}"
+        );
+    }
 
     fn screen(buf: &Buffer) -> String {
         buf.content().iter().map(|c| c.symbol()).collect()

@@ -84,6 +84,10 @@ pub struct Theme {
     /// Whether the terminal font has the Nerd Font glyphs (the rounded pill caps); when false,
     /// widgets use plain glyphs that every monospace font has. `true` from [`Theme::new`].
     pub nerd_font: bool,
+    /// The height of a terminal cell over its width (APS-116): [`DEFAULT_CELL_RATIO`] unless the
+    /// terminal reported its size in pixels. Half-block art scales its rows by
+    /// [`Theme::pixel_aspect`] so that round things are drawn round.
+    pub cell_ratio: f64,
     // Surfaces, from the deepest to the most raised.
     /// Catppuccin `crust`.
     pub crust: Color,
@@ -139,6 +143,10 @@ pub struct Theme {
     pub lavender: Color,
 }
 
+/// The cell ratio assumed when the terminal does not report its size in pixels: cells twice as
+/// tall as wide, so that a half-block pixel is square.
+pub const DEFAULT_CELL_RATIO: f64 = 2.0;
+
 impl Theme {
     /// Builds the theme of `flavor` from the Catppuccin palette.
     pub fn new(flavor: Flavor) -> Self {
@@ -154,6 +162,7 @@ impl Theme {
             flavor,
             dark: f.dark,
             nerd_font: true,
+            cell_ratio: DEFAULT_CELL_RATIO,
             crust: c(p.crust),
             mantle: c(p.mantle),
             base: c(p.base),
@@ -185,6 +194,17 @@ impl Theme {
     /// The same theme, with Nerd Font glyphs on or off (see [`Theme::nerd_font`]).
     pub fn with_nerd_font(self, nerd_font: bool) -> Self {
         Self { nerd_font, ..self }
+    }
+
+    /// The same theme for cells `cell_ratio` times taller than wide (see [`Theme::cell_ratio`]).
+    pub fn with_cell_ratio(self, cell_ratio: f64) -> Self {
+        Self { cell_ratio, ..self }
+    }
+
+    /// The height of a half-block pixel over its width: half the cell ratio, exactly 1.0 for the
+    /// default cells twice as tall as wide.
+    pub fn pixel_aspect(&self) -> f64 {
+        self.cell_ratio / DEFAULT_CELL_RATIO
     }
 
     /// The darkest ink of the flavor: deep space, shadows.
@@ -281,6 +301,15 @@ mod tests {
         assert_eq!(mix(black, white, 0.5), Color::Rgb(128, 128, 128));
         assert_eq!(mix(black, white, 2.0), white);
         assert_eq!(mix(Color::Reset, white, 0.5), Color::Reset);
+    }
+
+    #[test]
+    fn the_default_cells_make_square_pixels() {
+        let t = Theme::default();
+        assert_eq!(t.cell_ratio, DEFAULT_CELL_RATIO);
+        assert_eq!(t.pixel_aspect(), 1.0);
+        let tall = t.with_cell_ratio(2.5);
+        assert_eq!(tall.pixel_aspect(), 1.25);
     }
 
     #[test]

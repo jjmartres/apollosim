@@ -169,15 +169,26 @@ impl<'a> CommanderWindow<'a> {
         if !through_window(d) {
             return None;
         }
-        let camera = Self::camera(w, h);
+        let camera = self.camera_here(w, h);
         let (x, y) = camera.project(d)?;
         let radius = (CSM_LENGTH / 2.0 / d.norm().max(1.0) * camera.focal).max(0.5);
         Some((x, y, radius))
     }
 
     /// The camera for an image of `w` × `h` displayed pixels: aimed at the outline's centre, the
-    /// whole outline inside.
+    /// whole outline inside; square pixels.
     pub fn camera(w: usize, h: usize) -> Camera {
+        Self::camera_for(w, h, 1.0)
+    }
+
+    /// The camera of this window's theme, whose pixels are [`Theme::pixel_aspect`] times taller
+    /// than wide (APS-116).
+    fn camera_here(&self, w: usize, h: usize) -> Camera {
+        Self::camera_for(w, h, self.theme.pixel_aspect())
+    }
+
+    /// As [`CommanderWindow::camera`], for displayed pixels `aspect` times taller than wide.
+    pub fn camera_for(w: usize, h: usize, aspect: f64) -> Camera {
         let (mut left, mut right, mut top, mut bottom) = (f64::MIN, f64::MAX, f64::MIN, f64::MAX);
         for &(hd, el) in &OUTLINE {
             left = left.max(hd);
@@ -202,10 +213,10 @@ impl<'a> CommanderWindow<'a> {
         }
         // One pixel of margin all round.
         let focal = ((w as f64 / 2.0 - 1.0) / x)
-            .min((h as f64 / 2.0 - 1.0) / y)
+            .min((h as f64 / 2.0 - 1.0) * aspect / y)
             .max(0.1);
         let fov = 2.0 * ((w as f64 / 2.0) / focal).atan();
-        Camera::new(heading, elevation, fov, w, h)
+        Camera::new(heading, elevation, fov, w, h).with_aspect(aspect)
     }
 
     /// Where the designated site appears in an image of `w` × `h` displayed pixels, if it is seen
@@ -213,7 +224,7 @@ impl<'a> CommanderWindow<'a> {
     pub fn marker(&self, w: usize, h: usize) -> Option<(f64, f64)> {
         let d = self.attitude.conjugate().rotate(self.site? - self.position);
         through_window(d)
-            .then(|| Self::camera(w, h).project(d))
+            .then(|| self.camera_here(w, h).project(d))
             .flatten()
     }
 
@@ -226,7 +237,7 @@ impl<'a> CommanderWindow<'a> {
         if w == 0 || h == 0 {
             return;
         }
-        let camera = Self::camera(w, h);
+        let camera = self.camera_here(w, h);
         let fov = 2.0 * ((w as f64 / 2.0) / camera.focal).atan();
         let heading = (-camera.forward.y).atan2(camera.forward.z);
         let elevation = camera.forward.x.asin();
@@ -319,10 +330,12 @@ impl<'a> CommanderWindow<'a> {
         if let Some((x, y, r)) = self.target_marker(w, h) {
             let bright = rgb(self.theme.text);
             let reach = r.ceil() as i32;
+            let aspect = camera.aspect;
             for dy in -reach..=reach {
                 for dx in -reach..=reach {
                     let (cx, cy) = (x.floor() + f64::from(dx), y.floor() + f64::from(dy));
-                    if (f64::from(dx).powi(2) + f64::from(dy).powi(2)).sqrt() <= r.max(0.5) {
+                    let up = f64::from(dy) * aspect;
+                    if (f64::from(dx).powi(2) + up.powi(2)).sqrt() <= r.max(0.5) {
                         dot(cx, cy, bright, pixels);
                     }
                 }
@@ -404,6 +417,25 @@ mod tests {
         assert!(!through_window(lpd_direction(67.0)));
         assert!(!through_window(direction(-20.0 * DEG, -10.0 * DEG)));
         assert!(!through_window(direction(std::f64::consts::PI, 0.0)));
+    }
+
+    #[test]
+    fn the_window_keeps_its_shape_on_tall_pixels() {
+        // The outline's height over its width on screen, at a pixel aspect.
+        let shape = |aspect: f64| {
+            let camera = CommanderWindow::camera_for(100, 72, aspect);
+            let (mut rows, mut columns) = (0, 0);
+            for py in 0..72 {
+                let row = (0..100)
+                    .filter(|&px| through_window(camera.ray(px as f64 + 0.5, py as f64 + 0.5)))
+                    .count();
+                columns = columns.max(row);
+                rows += usize::from(row > 0);
+            }
+            rows as f64 * aspect / columns as f64
+        };
+        let (square, tall) = (shape(1.0), shape(1.285));
+        assert!((tall / square - 1.0).abs() < 0.06, "{square} {tall}");
     }
 
     #[test]
