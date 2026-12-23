@@ -261,6 +261,10 @@ fn lines_of<'a, 'e>(
                 EventKind::Engine(false) => (format!("{engine} engine off"), Tone::Info),
                 EventKind::DescentQuantity => ("DES QTY low level".to_owned(), Tone::Alarm),
                 EventKind::Contact => ("Lunar contact".to_owned(), Tone::Good),
+                EventKind::Signal(true) => ("Acquisition of signal".to_owned(), Tone::Good),
+                EventKind::Signal(false) => {
+                    ("Loss of signal: behind the Moon".to_owned(), Tone::Info)
+                }
                 EventKind::Capcom(callout) => {
                     let tone = match callout {
                         Callout::GoOnThatAlarm
@@ -316,7 +320,12 @@ fn lines_of<'a, 'e>(
                         | Callout::TliThrustGood
                         | Callout::TliThreeAndAHalf
                         | Callout::TliGoAtFive
-                        | Callout::ManeuverPad { .. } => Tone::Info,
+                        | Callout::ManeuverPad { .. }
+                        | Callout::LunarPad { .. }
+                        | Callout::AroundTheCorner
+                        | Callout::DoYouRead
+                        | Callout::BurnStatusCopied
+                        | Callout::LosBeforeLoi2 => Tone::Info,
                     };
                     (format!("{}: {}", callout.speaker(), callout.text()), tone)
                 }

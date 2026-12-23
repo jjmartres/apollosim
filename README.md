@@ -171,6 +171,18 @@ torquing angles (V06N93): the gyros turn the platform back, and ENTR at V50N25 0
 Comanche055 asks for a program afterwards (flashing V37). MCC-2 flown on a platform left
 unaligned misses its attitude by half a degree.
 
+Phase 03 of Apollo 11, lunar orbit insertion, starts at GET 75:35:00 as Columbia and Eagle,
+docked, swing around the Moon; CAPCOM has read up the LOI-1 PAD. Load it in P30 and fly it in P40
+as in phase 02: the SPS lights at 75:49:50 behind the Moon, out of radio contact (the log says
+when the signal is lost and acquired), and burns about six minutes to an orbit of about
+169.7 × 60.0 n.mi. There is no jump before LOI-1. Then `j` jumps to the LOI-2 PAD, read up at
+78:58:58 with a fresh state vector, and to 15 minutes before its TIG at 80:11:36; the 17-second
+burn brings the orbit to about 66.1 × 54.5 n.mi., and `j` jumps to the next acquisition of
+signal, which ends the phase. The computer navigates about the Moon: N42 shows the apolune and
+the perilune. The cockpit draws the orbit seen from its pole, the Moon to scale; the debrief
+compares both burns and orbits with Apollo 11's. Without LOI-1 the spacecraft swings past the
+Moon ("No LOI").
+
 Phase 09 of Apollo 11, the entry, starts at GET 194:40:00 on the coast home (the transearth
 injection and coast are not flown), Columbia's CSM on the state that reaches table 7-VII's entry
 interface. `j` jumps to two minutes before Apollo 11's CM/SM separation. Key P61 (`V37E61E`) and

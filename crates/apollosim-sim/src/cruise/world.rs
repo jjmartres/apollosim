@@ -309,6 +309,18 @@ impl World {
         }
     }
 
+    /// The world at the start of lunar orbit insertion (APS-122): Columbia and Eagle docked at
+    /// 075:35:00 on the approach to the Moon, the stable member on the LOI REFSMMAT, no drift.
+    pub fn lunar_orbit() -> Self {
+        let platform = super::lunar::platform();
+        World {
+            met: SimClock::at(super::lunar::START),
+            state: super::lunar::start_state(),
+            model: Cruising { csm: Csm::docked() },
+            ..Self::new(platform)
+        }
+    }
+
     /// CM/SM separation: the service module goes, the command module flies alone.
     pub fn separate(&mut self) {
         if self.model.csm.stage != Stage::Csm {

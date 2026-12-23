@@ -66,6 +66,40 @@ use crate::reference::{Base, Component, Format, Noun, Program, Reference, Verb};
 /// The Earth's gravitational parameter, m³/s² (WGS 84).
 pub const MU_EARTH: f64 = 3.986_004_418e14;
 
+/// The Moon's gravitational parameter, m³/s² [SRC-02 MUM, 4.9027780 E8 m³/cs²] (APS-122).
+pub const MU_MOON: f64 = 4.902_778_0e12;
+/// The Moon's mean radius, m: the altitudes N42 and N62 show in lunar orbit (APS-122).
+pub const MOON_RADIUS: f64 = 1_737_400.0;
+
+/// The body the navigation is centred on, as MOONFLAG tells the flight program [SRC-02]
+/// (APS-122).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Primary {
+    /// The Earth's sphere of influence.
+    #[default]
+    Earth,
+    /// The Moon's.
+    Moon,
+}
+
+impl Primary {
+    /// The gravitational parameter, m³/s².
+    pub fn mu(self) -> f64 {
+        match self {
+            Primary::Earth => MU_EARTH,
+            Primary::Moon => MU_MOON,
+        }
+    }
+
+    /// The radius the altitudes are measured from, m.
+    pub fn radius(self) -> f64 {
+        match self {
+            Primary::Earth => EARTH_RADIUS,
+            Primary::Moon => MOON_RADIUS,
+        }
+    }
+}
+
 /// The Earth's J2 and equatorial radius (WGS 84), for the entry's navigation.
 const J2: f64 = 1.082_63e-3;
 const J2_RADIUS: f64 = 6_378_137.0;
@@ -251,6 +285,8 @@ pub struct Cmc {
     pub entry_pad: entry::Pad,
     /// P61–P67, while they run (APS-105).
     pub reentry: Option<Reentry>,
+    /// The body the state vector is centred on (APS-122).
+    pub primary: Primary,
 }
 
 impl Default for Cmc {
@@ -281,6 +317,7 @@ impl Default for Cmc {
             hold_next: false,
             entry_pad: entry::Pad::apollo11(),
             reentry: None,
+            primary: Primary::Earth,
         }
     }
 }
@@ -334,6 +371,31 @@ fn column(m: &Matrix, k: usize) -> Vector {
 /// The matrix whose columns are `x`, `y`, `z`.
 fn columns(x: Vector, y: Vector, z: Vector) -> Matrix {
     [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+}
+
+/// The velocity to be gained at ignition for an external ΔV `dv` (stable-member axes) at the
+/// state `position`, `velocity` (relative to the primary body) of a spacecraft of `mass` kg:
+/// the ΔV's part in the orbit plane turned forward by half the arc the burn sweeps, the arc
+/// being the angular rate times the burn time at full thrust, `mass·|ΔV| / F`; the part across
+/// kept [SRC-02 `P40-P47.agc` S40.1: "UNIT(VP X UP)SIN(THETAT/2) IN VGTIG"]. A finite burn
+/// held on it ends near the impulsive burn's orbit.
+pub fn vg_at_ignition(dv: Vector, position: Vector, velocity: Vector, mass: f64) -> Vector {
+    let h = cross(velocity, position);
+    let up = unit(h);
+    let r2 = dot(position, position);
+    let theta = norm(h) / r2 * mass * norm(dv) / SPS_THRUST;
+    let across = scale(up, dot(dv, up));
+    let in_plane = sub(dv, across);
+    let size = norm(in_plane);
+    if size == 0.0 {
+        return dv;
+    }
+    let half = theta / 2.0;
+    let turned = add(
+        scale(unit(in_plane), crate::trig::cos(half)),
+        scale(unit(cross(in_plane, up)), crate::trig::sin(half)),
+    );
+    add(scale(turned, size), across)
 }
 
 /// The local vertical axes at `nav`: forward, opposite the angular momentum, down.
@@ -432,11 +494,24 @@ impl Cmc {
     /// The ground's uplink: the state vector (stable-member axes) at the computer clock `clock`,
     /// which the computer clock is set to.
     pub fn uplink(&mut self, clock: Duration, position: Vector, velocity: Vector) {
+        self.uplink_about(clock, position, velocity, Primary::Earth);
+    }
+
+    /// The ground's uplink of a state vector centred on `primary` (APS-122): in lunar orbit
+    /// the computer navigates about the Moon.
+    pub fn uplink_about(
+        &mut self,
+        clock: Duration,
+        position: Vector,
+        velocity: Vector,
+        primary: Primary,
+    ) {
         self.clock = clock;
+        self.primary = primary;
         self.nav = Some(Nav { position, velocity });
     }
 
-    /// The computer's state vector coasted on the Earth to `to` (computer clock).
+    /// The computer's state vector coasted on its primary body to `to` (computer clock).
     pub fn coasted(&self, to: Duration) -> Option<Nav> {
         let nav = self.nav?;
         let dt = to.as_secs_f64() - self.clock.as_secs_f64();
@@ -446,7 +521,7 @@ impl Cmc {
                 velocity: nav.velocity,
             },
             dt,
-            MU_EARTH,
+            self.primary.mu(),
         );
         Some(Nav {
             position: c.position,
@@ -916,10 +991,12 @@ impl Cmc {
                     self.error();
                     return;
                 };
-                let Some(vg) = self.target_dv(&target) else {
+                let (Some(dv), Some(at)) = (self.target_dv(&target), self.coasted(target.tig))
+                else {
                     self.error();
                     return;
                 };
+                let vg = vg_at_ignition(dv, at.position, at.velocity, self.mass);
                 self.program = 40;
                 self.burn = Some(Burn {
                     target,
@@ -1101,11 +1178,12 @@ impl Cmc {
                         position: at.position,
                         velocity: add(at.velocity, dv),
                     },
-                    MU_EARTH,
+                    self.primary.mu(),
                 );
+                let radius = self.primary.radius();
                 let altitude = |r: f64| {
                     if r.is_finite() {
-                        ((r - EARTH_RADIUS) / NM * 10.0).min(99_999.0)
+                        ((r - radius) / NM * 10.0).min(99_999.0)
                     } else {
                         99_999.0
                     }
@@ -1122,7 +1200,7 @@ impl Cmc {
                 [
                     register(norm(n.velocity) / FT),
                     register(dot(n.position, n.velocity) / r / FT),
-                    register((r - EARTH_RADIUS) / NM * 10.0),
+                    register((r - self.primary.radius()) / NM * 10.0),
                 ]
             }
             81 => {
@@ -1256,9 +1334,10 @@ impl Cmc {
                 self.refsmmat[2][2],
             ]
         });
+        let mu = self.primary.mu();
         if let Some(nav) = &mut self.nav {
             let g = |r: Vector| {
-                let point = scale(r, -MU_EARTH / norm(r).powi(3));
+                let point = scale(r, -mu / norm(r).powi(3));
                 match pole {
                     Some(p) => add(point, j2(r, p)),
                     None => point,

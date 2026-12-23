@@ -63,6 +63,7 @@ fn the_score_rewards_the_pericynthion_and_the_burns() {
         dv: Vec3::new(0.0, 0.0, 22.0 * FT),
         burn_time: 3.0,
         pericynthion: (180.8 * NM, at),
+        orbit: None,
     };
     let burn = CruiseBurn {
         plan: Some(plan),
@@ -413,4 +414,83 @@ fn the_situation_reads_a_fresh_cruise() {
     let s = entry.situation();
     assert_eq!(s.context, Context::Entry);
     assert!(s.jump && s.events.tli_over && !s.events.separated);
+}
+
+fn lunar_options() -> Options {
+    Options {
+        phase: FlightPhase::LunarOrbit,
+        ..Options::default()
+    }
+}
+
+#[test]
+fn lunar_orbit_insertion_starts_on_the_approach_with_the_loi_1_pad() {
+    let mut cruise = Cruise::new(lunar_options());
+    assert!(cruise.is_lunar() && !cruise.is_entry());
+    assert_eq!(cruise.get().elapsed(), lunar::START);
+    assert!(cruise.world.docked());
+    assert_eq!(cruise.plans(), &lunar::PLANS);
+    cruise.step();
+    let pad = cruise.current_pad().expect("the LOI-1 PAD");
+    assert_eq!(pad.plan.name, "LOI-1");
+    assert!(cruise.events.events().any(|e| matches!(
+        e.kind,
+        EventKind::Capcom(Callout::LunarPad { loi2: false, .. })
+    )));
+    // The computer navigates about the Moon.
+    assert_eq!(cruise.simplified().unwrap().primary, Primary::Moon);
+    // No jump before LOI-1 is flown.
+    assert_eq!(cruise.jump_target(), None);
+    assert!(!cruise.jump());
+    // The hints do not ask for the translunar P52.
+    assert!(!cruise.situation().events.p52_due);
+}
+
+#[test]
+fn houston_loses_the_signal_behind_the_moon_and_calls_at_aos() {
+    let mut cruise = Cruise::new(lunar_options());
+    cruise.step();
+    cruise.world.jump_to(lunar::LOS + Duration::from_secs(1));
+    cruise.step();
+    let kinds: Vec<EventKind> = cruise.events.events().map(|e| e.kind).collect();
+    assert!(kinds.contains(&EventKind::Capcom(Callout::AroundTheCorner)));
+    assert!(kinds.contains(&EventKind::Signal(false)));
+    assert!(!kinds.contains(&EventKind::Signal(true)));
+    cruise
+        .world
+        .jump_to(lunar::DO_YOU_READ + Duration::from_secs(1));
+    cruise.step();
+    let kinds: Vec<EventKind> = cruise.events.events().map(|e| e.kind).collect();
+    assert!(kinds.contains(&EventKind::Signal(true)));
+    assert!(kinds.contains(&EventKind::Capcom(Callout::DoYouRead)));
+    // Without LOI-1, no burn status and no LOI-2 PAD.
+    assert!(!kinds.contains(&EventKind::Capcom(Callout::BurnStatusCopied)));
+}
+
+#[test]
+fn without_loi_1_the_phase_ends_with_no_loi() {
+    let mut cruise = Cruise::new(lunar_options());
+    cruise.step();
+    cruise
+        .world
+        .jump_to(lunar::LOI1.tig + lunar::NO_LOI_AFTER + Duration::from_secs(1));
+    cruise.step();
+    assert_eq!(cruise.outcome(), Some(Outcome::NoLoi));
+    assert_eq!(cruise.score(), Some(0));
+    assert_eq!(Outcome::NoLoi.name(), "No LOI");
+}
+
+#[test]
+fn the_lunar_score_rewards_table_7_v_s_orbit() {
+    let orbit = |a: f64, p: f64| Outcome::LunarOrbit {
+        apolune: a * NM,
+        perilune: p * NM,
+    };
+    assert_eq!(lunar_score(orbit(66.1, 54.5)), 100);
+    assert_eq!(lunar_score(orbit(70.0, 50.0)), 100);
+    assert_eq!(lunar_score(orbit(76.1, 54.5)), 85);
+    // LOI-1's orbit: the apolune 103.6 n.mi. off, the perilune 5.5.
+    assert_eq!(lunar_score(orbit(169.7, 60.0)), 69);
+    assert_eq!(lunar_score(Outcome::NoLoi), 0);
+    assert_eq!(orbit(1.0, 1.0).name(), "Lunar orbit");
 }

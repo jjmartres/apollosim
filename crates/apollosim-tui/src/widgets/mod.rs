@@ -20,6 +20,7 @@
 //! | [`Tape`] | Scrolling scale with the current value highlighted |
 //! | [`TapeMeter`] | The ALT and ALT RATE indicators: moving tapes, MODE SEL source, read-outs |
 //! | [`CruiseMap`] | The translunar trajectory: the Earth, the Moon, the path flown, into a [`Pixels`] raster |
+//! | [`LunarMap`] | The orbit about the Moon (APS-122): the Moon to scale, the path flown, the Earth's side |
 //! | [`OpticsView`] | The CM telescope or sextant: stars with their codes, the Earth, the Moon, the Sun, the reticle, the optics angles |
 //! | [`CruisePanel`] | The SPS and SM RCS propellant, the engine, the EMS ΔV counter, the distances |
 //! | [`NextLine`] | The next expected action after a NEXT, FIX or DONE badge |
@@ -85,7 +86,7 @@ pub mod window;
 
 pub use canvas::{HalfBlocks, Pixels};
 pub use cross_pointer::{CrossPointer, CrossPointerReading, PointerScale, pointer_deflection};
-pub use cruise::{CruiseMap, CruisePanel, CruiseReading, CruiseScene};
+pub use cruise::{CruiseMap, CruisePanel, CruiseReading, CruiseScene, LunarMap, LunarScene};
 pub use debrief::{CruiseDebriefView, DebriefView, outcome_name};
 pub use debugger::DebuggerPanel;
 pub use dsky::{DSKY_COMPACT, DSKY_FULL, Dsky, blink_on, key_at};

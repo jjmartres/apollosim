@@ -225,6 +225,25 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 - **Usage**: the CM's aerodynamic reference area (APS-105).
 - **Epics**: APS-100.
 
+#### SRC-47 · Apollo 11 Flight Journal, lunar orbit insertion (day 4)
+
+- **What**: the annotated air-to-ground transcript of Apollo 11's fourth day: the approach to the
+  Moon (the LOI-1 PAD read up at 072:51:24, McCandless's "around the corner" at 075:40:33, the
+  loss of signal at 075:41:23), LOI-1 (TIG 075:49:49.65, the acquisition at 076:15:29, "Do you
+  read?", the burn status), and LOI-2 (the PAD read up at 078:58:58, the call two minutes before
+  the loss of signal, TIG 080:11:36.03, the acquisition at 080:33:21). CAPCOM Bruce McCandless.
+- **Author**: David Woods, Robin Wheeler and others (Apollo Flight Journal), from the NASA
+  transcripts.
+- **Version**: exact (the flight's transcript).
+- **Link**: <https://apollojournals.org/afj/ap11fj/11day4-approach.html>,
+  <https://apollojournals.org/afj/ap11fj/12day4-loi1.html>,
+  <https://apollojournals.org/afj/ap11fj/14day4-loi2.html> (link checked 2026-12-23).
+- **Rights**: NASA transcripts in the public domain; the commentary is the journal's, quoted
+  briefly.
+- **Usage**: the PADs, times and calls of lunar orbit insertion (APS-122); cite as
+  `[SRC-47 GET 078:58:58]`.
+- **Epics**: APS-120.
+
 #### SRC-31 · yaAGC emulator engine (Virtual AGC)
 
 - **What**: `agc_engine.c`, the instruction-level engine of the yaAGC emulator, which runs the
@@ -663,6 +682,7 @@ historical cites one of these entries (see [Citing sources](#citing-sources)).
 | APS-80 AGC emulation (Luminary099) | SRC-30, SRC-31, SRC-01, SRC-03, SRC-04, SRC-05, SRC-26, SRC-08 | The rope is the octal listing SRC-30 (ADR 0002); labels and behaviour from SRC-01. |
 | APS-90 Packaging & distribution | — | No historical content. |
 | APS-100 Further mission phases | SRC-32, SRC-33, SRC-34, SRC-35, SRC-36, SRC-37, SRC-38, SRC-39, SRC-40, SRC-41, SRC-42, SRC-43, SRC-44, SRC-45, SRC-46, SRC-08, SRC-01, SRC-02, SRC-07, SRC-09 | Apollo 12 descent (APS-106): PDI state from SRC-32 table 5-III; masses from table A-I and §8.13; target from SRC-34; CAPCOM from SRC-33. Apollo 11 ascent (APS-102): engine, masses and insertion from SRC-08; PAD, lift-off sequence, call-outs and CAPCOM from SRC-38; P12 from SRC-01 (`P12.agc`, `ASCENT_GUIDANCE.agc`). Apollo 11 rendezvous (APS-103): orbits and burns from SRC-08; PAD, call-outs and calls from SRC-39; P20, P32–P35, P41 and the rendezvous radar interface from SRC-01 (`P20-P25.agc`, `P32-P35_P72-P75.agc`, `P34-35_P74-75.agc`, `P40-P47.agc`, `LEM_GEOMETRY.agc`). Apollo 14 descent (APS-113): PDI state, masses and workaround from SRC-35; keys and CAPCOM from SRC-36 and SRC-37; Luminary099's abort check from SRC-01 (`P70-P71.agc`, routine 10,11; P63IGN and TIG-0 in `BURN_BABY_BURN--MASTER_IGNITION_ROUTINE.agc`). Command module (APS-114): the rope SRC-40 and its source map; the CSM wiring from SRC-02 (ADR 0003). Translunar cruise (APS-104): trajectory, burns and masses from SRC-08 tables 7-II, 7-III and B-1; PADs, calls and crew actions from SRC-41; P30, P40 (the SPS mechanical bias PBIAS and YBIAS, impulsive burns unsteered), the CSM channels and the ephemeris padload from SRC-02. CM navigation (APS-112): the P52s, stars and torquing angles from SRC-41; P51-P53, R52–R55, the optics geometry (SXTNB, NB1NB2), OPTDRIVE, MARKRUPT and the gyro torquing from SRC-02; the background stars from SRC-42. Entry (APS-105): the entry interface, the landing, the masses and inertias from SRC-08 (table 7-VII, §7.5, §8.6.7); the Entry PAD, times and calls from SRC-43; the landing system from SRC-44; the trim aerodynamics from SRC-45 and the reference area from SRC-46; P61–P67, the entry guidance, the entry DAP and the pad loads from SRC-02 (`P61-P67.agc`, `REENTRY_CONTROL.agc`, `CM_ENTRY_DIGITAL_AUTOPILOT.agc`, `ENTRY_LEXICON.agc`). Later phases need their own sources (see Gaps). |
+| APS-120 Remaining Apollo 11 phases | SRC-47, SRC-08, SRC-02 | Lunar orbit insertion (APS-122): the LOI ignition state, the burns and the orbits from SRC-08 (1971 edition, tables 7-II and 7-V) and the masses from table B-1; the PADs, times and calls from SRC-47; P30, P40 (the external ΔV's VGTIG turn, S40.1 in `P40-P47.agc`), the lunar state vector (CMOONFLG, MOONFLAG and its scaling) from SRC-02. |
 
 ## Gaps
 

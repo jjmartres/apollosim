@@ -113,6 +113,12 @@ translunar cruise, and P52 option 3 (`simplified::p52`, APS-112) on the same DSK
 Comanche055's: the star codes keyed (octal), the auto optics driving the sextant every 480 ms
 as OPTDRIVE does, the marks, the star angle difference (N05), the torquing angles (N93) found
 from the two stars (TRIAD) and the gyros torqued at 3,200 pulses a second.
+In lunar orbit (APS-122) it navigates about the Moon (`Primary::Moon`, `uplink_about`): lunar
+gravity, P30's local vertical axes and N42's apolune and perilune about the Moon. P40 turns the
+external ΔV forward by half the angle swept during the burn, as Comanche's S40.1 does
+(`vg_at_ignition`). Comanche055 takes a Moon-centred state vector (`Setup.moon`,
+`Comanche::uplink_about`): CMOONFLG and MOONFLAG set, positions at B27 and velocities at B5, and
+the average-G with the Moon's μ.
 
 Entry (`simplified::entry`, APS-105): P61–P67 on Comanche055's DSKY flow (V06N61, V06N60,
 V06N63, V50N25 00041, V06N22, V06N64, V06N74, V16N69, V06N66, V16N67) and its entry guidance

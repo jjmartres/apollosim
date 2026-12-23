@@ -95,6 +95,91 @@ impl<'a> CruiseMap<'a> {
     }
 }
 
+/// What the lunar orbit map shows (APS-122), in metres in the orbit's plane (x right, y up),
+/// Moon-centred.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LunarScene<'a> {
+    /// The path flown so far.
+    pub trail: &'a [[f64; 2]],
+    /// The spacecraft now.
+    pub craft: [f64; 2],
+    /// The Moon's radius, m.
+    pub radius: f64,
+    /// The direction of the Earth, a unit vector in the plane (or zero, out of it).
+    pub earth: [f64; 2],
+}
+
+/// The orbit about the Moon (APS-122), seen from the orbit's pole: the Moon to scale, the path
+/// flown, the spacecraft and the side the Earth is on, into a [`Pixels`] raster.
+pub struct LunarMap<'a> {
+    theme: &'a Theme,
+    scene: LunarScene<'a>,
+}
+
+impl<'a> LunarMap<'a> {
+    /// The map of `scene`.
+    pub fn new(theme: &'a Theme, scene: LunarScene<'a>) -> Self {
+        Self { theme, scene }
+    }
+
+    /// The metres a displayed pixel's width spans, so that the Moon and the path fit.
+    fn scale(&self, width: usize, height: f64) -> f64 {
+        let s = &self.scene;
+        let reach = [s.craft]
+            .iter()
+            .chain(s.trail)
+            .map(|p| p[0].abs().max(p[1].abs() * width as f64 / height.max(1.0)))
+            .fold(s.radius * 1.2, f64::max)
+            .min(s.radius * 4.0);
+        reach * 1.1 / (width as f64 / 2.0).max(1.0)
+    }
+
+    /// Draws into `area` of `buf`, painting `pixels`.
+    pub fn render(self, area: Rect, buf: &mut Buffer, pixels: &mut Pixels) {
+        if area.width < 4 || area.height < 2 {
+            return;
+        }
+        pixels.resize(area.width, area.height);
+        let (width, height) = (usize::from(area.width), usize::from(area.height) * 2);
+        let t = self.theme;
+        let aspect = t.pixel_aspect();
+        let scale = self.scale(width, height as f64 * aspect);
+        let background = rgb(t.crust);
+        pixels.fill(|_, _| background);
+        let at = |p: [f64; 2]| -> (i64, i64) {
+            let x = width as f64 / 2.0 + p[0] / scale;
+            let y = height as f64 / 2.0 - p[1] / (scale * aspect);
+            (x.floor() as i64, y.floor() as i64)
+        };
+        let s = self.scene;
+        let r = (s.radius / scale).round().max(1.0) as i64;
+        disc(pixels, at([0.0, 0.0]), r, aspect, rgb(t.surface2));
+        for p in s.trail {
+            plot(pixels, at(*p), rgb(t.overlay1));
+        }
+        plot(pixels, at(s.craft), rgb(t.yellow));
+        pixels.draw(buf, area.x, area.y);
+        let label = Style::new().fg(t.subtext0).bg(t.crust);
+        let (cx, cy) = at([0.0, 0.0]);
+        if let (Ok(x), Ok(y)) = (u16::try_from(cx - 2), u16::try_from(cy / 2)) {
+            put(buf, area, area.x + x, area.y + y, "MOON", label);
+        }
+        // The Earth's side, on the map's edge.
+        let [ex, ey] = s.earth;
+        if ex != 0.0 || ey != 0.0 {
+            let half = (width as f64 / 2.0 - 4.0, height as f64 / 4.0 - 1.0);
+            let k = (half.0 / ex.abs().max(1e-9)).min(half.1 / ey.abs().max(1e-9));
+            let (x, y) = (
+                width as f64 / 2.0 + ex * k - 2.0,
+                height as f64 / 4.0 - ey * k,
+            );
+            if let (Ok(x), Ok(y)) = (u16::try_from(x as i64), u16::try_from(y as i64)) {
+                put(buf, area, area.x + x, area.y + y, "EARTH", label);
+            }
+        }
+    }
+}
+
 /// What the SPS and EMS panel shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CruiseReading {
@@ -259,6 +344,44 @@ mod tests {
         // The Earth is blue at the centre.
         let centre = &buf[(30, 10)];
         assert!(centre.fg == t.blue || centre.bg == t.blue);
+    }
+
+    #[test]
+    fn the_lunar_map_draws_the_moon_to_scale_and_the_earth_s_side() {
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let r = 1_737_400.0;
+        let orbit = r + 111_000.0;
+        let trail: Vec<[f64; 2]> = (0..36)
+            .map(|k| {
+                let a = f64::from(k) * 10f64.to_radians();
+                [orbit * a.cos(), orbit * a.sin()]
+            })
+            .collect();
+        let scene = LunarScene {
+            trail: &trail,
+            craft: [orbit, 0.0],
+            radius: r,
+            earth: [-1.0, 0.0],
+        };
+        LunarMap::new(&t, scene).render(area, &mut buf, &mut Pixels::new());
+        let s = screen(&buf);
+        assert!(s.contains("MOON") && s.contains("EARTH"), "{s}");
+        // The Earth's label on the left edge.
+        let row: String = (0..60).map(|x| buf[(x, 10)].symbol().to_owned()).collect();
+        assert!(
+            row.split("EARTH").next().unwrap().chars().count() < 5,
+            "{row}"
+        );
+        // The Moon fills most of the orbit: grey from the centre to near the edge.
+        // Above the labels' row.
+        let grey = |x: u16| buf[(x, 8)].fg == t.surface2 || buf[(x, 8)].bg == t.surface2;
+        assert!(grey(30));
+        // The orbit 6% above the surface: the disc spans most of the trail's width.
+        assert!(grey(44) && !grey(50), "the Moon to scale");
+        let mut tiny = Buffer::empty(Rect::new(0, 0, 3, 1));
+        LunarMap::new(&t, scene).render(tiny.area, &mut tiny, &mut Pixels::new());
     }
 
     #[test]

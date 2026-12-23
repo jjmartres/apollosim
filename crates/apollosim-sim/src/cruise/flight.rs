@@ -12,7 +12,7 @@ use apollosim_agc::{
     Agc,
     dsky::{Display, Input},
     io::Crew,
-    simplified::cmc::Cmc,
+    simplified::cmc::{Cmc, Primary},
 };
 
 use crate::{
@@ -29,7 +29,7 @@ use crate::{
 
 use super::{
     ground::{self, PLANS, Pad, Plan},
-    reentry,
+    lunar, reentry,
     world::{END, START, TLI_IGNITION, World, drift, gravity},
 };
 
@@ -96,6 +96,8 @@ pub const JUMP_LEAD: Duration = Duration::from_secs(15 * 60);
 const TRACE_EVERY: Duration = Duration::from_secs(60);
 /// The entry's trace, finer for its ground track (APS-105).
 const ENTRY_TRACE_EVERY: Duration = Duration::from_secs(5);
+/// Lunar orbit insertion's trace, finer for the orbit drawn about the Moon (APS-122).
+const LUNAR_TRACE_EVERY: Duration = Duration::from_secs(20);
 /// The pericynthion that counts as on course, n.mi.
 pub const ON_COURSE: (f64, f64) = (50.0, 75.0);
 
@@ -128,23 +130,33 @@ impl CmComputer {
 
     /// The ground's uplink of `world`'s state vector, after a jump of `jumped`: in
     /// stable-member axes for the simplified CMC, in the reference frame for Comanche055.
-    fn uplink(&mut self, world: &World, jumped: Duration) {
+    ///
+    /// About the Moon if `moon` (APS-122): the state vector relative to the Moon, and the
+    /// simplified CMC's mass brought up to date for the next burn.
+    fn uplink(&mut self, world: &World, jumped: Duration, moon: bool) {
         let get = world.met.elapsed();
         let v3 = |v: Vec3| [v.x, v.y, v.z];
+        let s = &world.state;
+        let (position, velocity) = if moon {
+            lunar::relative(s.position, s.velocity, world.get())
+        } else {
+            (s.position, s.velocity)
+        };
         match self {
             CmComputer::Simplified(c) => {
                 // In the stable member the computer believes in: the REFSMMAT's.
                 let r = world.refsmmat.conjugate();
-                let s = &world.state;
-                c.uplink(get, v3(r.rotate(s.position)), v3(r.rotate(s.velocity)));
+                let primary = if moon {
+                    c.mass = s.masses.total();
+                    Primary::Moon
+                } else {
+                    Primary::Earth
+                };
+                c.uplink_about(get, v3(r.rotate(position)), v3(r.rotate(velocity)), primary);
             }
             CmComputer::Comanche(c) => {
                 let _ = jumped;
-                c.uplink(
-                    get.as_secs_f64(),
-                    v3(world.state.position),
-                    v3(world.state.velocity),
-                );
+                c.uplink_about(get.as_secs_f64(), v3(position), v3(velocity), moon);
             }
         }
     }
@@ -227,6 +239,16 @@ pub enum Outcome {
     },
     /// The entry lost: no separation, a skip-out to the phase's end, or a crushing load.
     Lost,
+    /// Lunar orbit insertion (APS-122): in orbit about the Moon at the end, its apolune and
+    /// perilune (m above the Moon's mean radius).
+    LunarOrbit {
+        /// Apolune, m.
+        apolune: f64,
+        /// Perilune, m.
+        perilune: f64,
+    },
+    /// Lunar orbit insertion not performed: the spacecraft swung past the Moon.
+    NoLoi,
 }
 
 impl Outcome {
@@ -243,6 +265,8 @@ impl Outcome {
             Outcome::Impact => "Impact",
             Outcome::Splashdown { .. } => "Splashdown",
             Outcome::Lost => "Lost",
+            Outcome::LunarOrbit { .. } => "Lunar orbit",
+            Outcome::NoLoi => "No LOI",
         }
     }
 }
@@ -292,6 +316,8 @@ pub struct Cruise {
     /// by no press).
     hand_release: [u64; 2],
     roll_release: u64,
+    /// The orbit about the Moon after each lunar burn, apolune and perilune, m (APS-122).
+    orbits: Vec<(f64, f64)>,
 }
 
 /// One press of the optics hand controller holds it this many steps: half a second.
@@ -303,6 +329,8 @@ impl Cruise {
         let mut world = if options.phase == FlightPhase::Entry {
             // The platform aligned for the entry; its drift since is left out.
             World::entry(reentry::entry_platform())
+        } else if options.phase == FlightPhase::LunarOrbit {
+            World::lunar_orbit()
         } else {
             let mut world = World::new(Quat::IDENTITY);
             world.platform = platform(&world.state);
@@ -318,12 +346,10 @@ impl Cruise {
                 CmComputer::Simplified(Box::new(cmc))
             }
             ComputerChoice::Luminary099 => CmComputer::Comanche(Box::new(
-                apollosim_agc::emulator::comanche::Comanche::apollo11(&if options.phase
-                    == FlightPhase::Entry
-                {
-                    comanche_entry_setup(&world)
-                } else {
-                    comanche_setup(&world)
+                apollosim_agc::emulator::comanche::Comanche::apollo11(&match options.phase {
+                    FlightPhase::Entry => comanche_entry_setup(&world),
+                    FlightPhase::LunarOrbit => comanche_lunar_setup(&world),
+                    _ => comanche_setup(&world),
                 }),
             )),
         };
@@ -356,6 +382,7 @@ impl Cruise {
             sighting: None,
             hand_release: [0; 2],
             roll_release: 0,
+            orbits: Vec::new(),
         };
         cruise.last_optics = cruise.optics_controls();
         cruise.uplink(Duration::ZERO);
@@ -384,7 +411,8 @@ impl Cruise {
 
     /// The ground's state vector uplink, in stable-member axes.
     fn uplink(&mut self, jumped: Duration) {
-        self.computer.uplink(&self.world, jumped);
+        let moon = self.is_lunar();
+        self.computer.uplink(&self.world, jumped, moon);
     }
 
     /// The options flown.
@@ -481,6 +509,7 @@ impl Cruise {
     pub fn score(&self) -> Option<u8> {
         self.outcome.map(|o| match o {
             Outcome::Splashdown { .. } | Outcome::Lost => entry_score(o),
+            Outcome::LunarOrbit { .. } | Outcome::NoLoi => lunar_score(o),
             _ => score(o, &self.burns, &self.pads, &self.alignment),
         })
     }
@@ -587,6 +616,36 @@ impl Cruise {
         self.options.phase == FlightPhase::Entry
     }
 
+    /// Whether this is lunar orbit insertion (APS-122).
+    pub fn is_lunar(&self) -> bool {
+        self.options.phase == FlightPhase::LunarOrbit
+    }
+
+    /// The burns the ground plans in this phase.
+    pub fn plans(&self) -> &'static [Plan] {
+        if self.is_lunar() {
+            &lunar::PLANS
+        } else {
+            &PLANS
+        }
+    }
+
+    /// Whether the burn named `name` was flown.
+    fn flown(&self, name: &str) -> bool {
+        self.burns.iter().any(|b| b.name == name)
+    }
+
+    /// The orbit about the Moon after each lunar burn, apolune and perilune, m (APS-122).
+    pub fn orbits(&self) -> &[(f64, f64)] {
+        &self.orbits
+    }
+
+    /// The orbit about the Moon now, apolune and perilune, m.
+    pub fn lunar_orbit(&self) -> (f64, f64) {
+        let s = &self.world.state;
+        lunar::apsides(s.position, s.velocity, self.world.get())
+    }
+
     /// The events the next jump would stop before, with how far before: the S-IVB's ignition
     /// and the two burns' TIGs ([`JUMP_LEAD`]), the P52 and the end (at them).
     fn events_ahead(&self) -> impl Iterator<Item = (Duration, Duration)> {
@@ -609,6 +668,8 @@ impl Cruise {
         Situation {
             context: if self.is_entry() {
                 Context::Entry
+            } else if self.is_lunar() {
+                Context::LunarOrbit
             } else {
                 Context::Translunar
             },
@@ -621,7 +682,7 @@ impl Cruise {
             events: Events {
                 tli_over: self.is_entry() || now >= super::world::TLI_CUTOFF,
                 burning: self.world.burning(),
-                p52_due: now >= P52_EVENT && self.alignment.residual.is_none(),
+                p52_due: !self.is_lunar() && now >= P52_EVENT && self.alignment.residual.is_none(),
                 separated: self.world.separated(),
                 over: self.outcome.is_some(),
                 ..Events::default()
@@ -641,6 +702,9 @@ impl Cruise {
         let now = self.world.met.elapsed();
         if self.is_entry() {
             return self.entry_jump_target(now);
+        }
+        if self.is_lunar() {
+            return self.lunar_jump_target(now);
         }
         if self.outcome.is_some() || self.world.burning() || !self.world.docked() || self.in_p52() {
             return None;
@@ -663,6 +727,23 @@ impl Cruise {
             reentry::ENTRY_INTERFACE - lead
         } else {
             reentry::SEPARATION - lead
+        };
+        (target > now).then_some(target)
+    }
+
+    /// Lunar orbit insertion's jumps (research R8): none before LOI-1 is flown; then to the
+    /// LOI-2 PAD's read-up and to [`JUMP_LEAD`] before its TIG; once LOI-2 is flown, to the
+    /// AOS. None during a burn or after the end.
+    fn lunar_jump_target(&self, now: Duration) -> Option<Duration> {
+        if self.outcome.is_some() || self.world.burning() || !self.flown(lunar::LOI1.name) {
+            return None;
+        }
+        let target = if self.flown(lunar::LOI2.name) {
+            lunar::AOS2
+        } else if now < lunar::LOI2.read_up {
+            lunar::LOI2.read_up
+        } else {
+            lunar::LOI2.tig - JUMP_LEAD
         };
         (target > now).then_some(target)
     }
@@ -764,6 +845,8 @@ impl Cruise {
         let last = self.trace.last().map_or(0.0, |s| s.get);
         let every = if self.is_entry() {
             ENTRY_TRACE_EVERY
+        } else if self.is_lunar() {
+            LUNAR_TRACE_EVERY
         } else {
             TRACE_EVERY
         };
@@ -864,7 +947,8 @@ impl Cruise {
             (Some((ignition, dv)), false) => {
                 let (ignition, dv) = (*ignition, *dv + sensed);
                 self.burning = None;
-                let plan = PLANS
+                let plan = self
+                    .plans()
                     .iter()
                     .find(|p| {
                         let t = ignition.elapsed().as_secs_f64() - p.tig.as_secs_f64();
@@ -883,7 +967,10 @@ impl Cruise {
                     dv,
                     duration: (self.world.met.elapsed() - ignition.elapsed()).as_secs_f64(),
                 });
-                if name != "TLI" {
+                if self.is_lunar() {
+                    let orbit = self.lunar_orbit();
+                    self.orbits.push(orbit);
+                } else if name != "TLI" {
                     self.residuals_at = Some(self.world.met);
                 }
             }
@@ -895,6 +982,10 @@ impl Cruise {
     fn ground(&mut self) {
         if self.is_entry() {
             self.entry_ground();
+            return;
+        }
+        if self.is_lunar() {
+            self.lunar_ground();
             return;
         }
         let get = self.world.met.elapsed();
@@ -967,6 +1058,77 @@ impl Cruise {
         }
     }
 
+    /// Lunar orbit insertion's ground (research R8) [SRC-47]: the LOI-1 PAD read up before the
+    /// start, McCandless's calls at Apollo 11's times, the radio lost behind the Moon, and the
+    /// LOI-2 PAD with a fresh state vector once LOI-1 is flown.
+    fn lunar_ground(&mut self) {
+        let get = self.world.met.elapsed();
+        let tenths = |v: f64| (v * 10.0).round() as i32;
+        if self.said & 1 == 0 {
+            let pad = lunar::solve(&lunar::LOI1, &self.world.state, get);
+            let dv = pad.dv_ft();
+            self.call(
+                0,
+                Callout::LunarPad {
+                    loi2: false,
+                    dv: [tenths(dv[0]), tenths(dv[1]), tenths(dv[2])],
+                    dvt: tenths(pad.dvt()),
+                },
+            );
+            self.pads.push(pad);
+        }
+        if get >= lunar::AROUND_THE_CORNER {
+            self.call(1, Callout::AroundTheCorner);
+        }
+        if get >= lunar::LOS {
+            self.signal(2, false);
+        }
+        if get >= lunar::AOS {
+            self.signal(3, true);
+        }
+        if get >= lunar::DO_YOU_READ {
+            self.call(4, Callout::DoYouRead);
+        }
+        let loi1 = self.flown(lunar::LOI1.name);
+        if get >= lunar::BURN_STATUS && loi1 {
+            self.call(5, Callout::BurnStatusCopied);
+        }
+        if get >= lunar::LOI2.read_up && loi1 && self.said & (1 << 6) == 0 {
+            // A fresh state vector, then the PAD on it.
+            self.uplink(Duration::ZERO);
+            let pad = lunar::solve(&lunar::LOI2, &self.world.state, get);
+            let dv = pad.dv_ft();
+            self.call(
+                6,
+                Callout::LunarPad {
+                    loi2: true,
+                    dv: [tenths(dv[0]), tenths(dv[1]), tenths(dv[2])],
+                    dvt: tenths(pad.dvt()),
+                },
+            );
+            self.pads.push(pad);
+        }
+        if get >= lunar::LOS2_CALL && loi1 {
+            self.call(7, Callout::LosBeforeLoi2);
+        }
+        if get >= lunar::LOS2 && loi1 {
+            self.signal(8, false);
+        }
+        if get >= lunar::AOS2 && loi1 {
+            self.signal(9, true);
+            self.call(10, Callout::DoYouRead);
+        }
+    }
+
+    /// Houston's radio acquired or lost, logged once under `bit`.
+    fn signal(&mut self, bit: u32, acquired: bool) {
+        if self.said & (1 << bit) == 0 {
+            self.said |= 1 << bit;
+            self.events
+                .record(self.world.met, EventKind::Signal(acquired));
+        }
+    }
+
     /// The entry's calls [SRC-43], at Apollo 11's times on the coast, then on the flight's
     /// own blackout, drogues, mains and splashdown.
     fn entry_ground(&mut self) {
@@ -1032,10 +1194,39 @@ impl Cruise {
         }
     }
 
+    /// Lunar orbit insertion's end (research R9): an impact on the Moon; no LOI ten minutes past
+    /// LOI-1's TIG without it; else at [`lunar::END`], in orbit or not.
+    fn lunar_finish(&mut self) {
+        let (_, moon) = self.world.distances();
+        let now = self.world.met.elapsed();
+        if moon <= 0.0 {
+            self.outcome = Some(Outcome::Impact);
+        } else if !self.flown(lunar::LOI1.name)
+            && !self.world.burning()
+            && now >= lunar::LOI1.tig + lunar::NO_LOI_AFTER
+        {
+            self.outcome = Some(Outcome::NoLoi);
+        } else if now >= lunar::END {
+            let (apolune, perilune) = self.lunar_orbit();
+            self.outcome = Some(if apolune.is_finite() {
+                Outcome::LunarOrbit { apolune, perilune }
+            } else {
+                Outcome::NoLoi
+            });
+        }
+        if self.outcome.is_some() {
+            self.sample();
+        }
+    }
+
     /// The end: at the time of lunar orbit insertion, or on an impact.
     fn finish(&mut self) {
         if self.is_entry() {
             self.entry_finish();
+            return;
+        }
+        if self.is_lunar() {
+            self.lunar_finish();
             return;
         }
         let (earth, moon) = self.world.distances();
@@ -1117,6 +1308,18 @@ pub fn entry_score(outcome: Outcome) -> u8 {
     (40.0 + 30.0 * near + 30.0 * gentle).round() as u8
 }
 
+/// Lunar orbit insertion's score, out of 100 (APS-122, research R9), a game rule: in lunar
+/// orbit 40, plus up to 30 each for the apolune and the perilune (30 within 5 n.mi. of table
+/// 7-V's 66.1 × 54.5 n.mi., 3 less per n.mi. beyond); nothing without LOI.
+pub fn lunar_score(outcome: Outcome) -> u8 {
+    let Outcome::LunarOrbit { apolune, perilune } = outcome else {
+        return 0;
+    };
+    let (apo, peri) = lunar::LOI2.orbit.unwrap_or((66.1, 54.5));
+    let points = |miss: f64| (30.0 - 3.0 * (miss - 5.0).max(0.0)).clamp(0.0, 30.0);
+    (40.0 + points((apolune / NM - apo).abs()) + points((perilune / NM - peri).abs())).round() as u8
+}
+
 /// The star angle difference a P52 must reach to score, degrees.
 pub const GOOD_ALIGNMENT: f64 = 0.05;
 
@@ -1128,6 +1331,7 @@ pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad], alignment: &A
     let pericynthion = match outcome {
         Outcome::Impact => return 0,
         Outcome::Splashdown { .. } | Outcome::Lost => return entry_score(outcome),
+        Outcome::LunarOrbit { .. } | Outcome::NoLoi => return lunar_score(outcome),
         Outcome::OffCourse { .. } => return 20,
         Outcome::OnCourse { pericynthion, .. } => pericynthion / NM,
     };
@@ -1168,6 +1372,22 @@ pub fn comanche_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup
         lm_weight: 33_294.5,
         ephemeris: super::padload::ephemeris(),
         entry: None,
+        moon: false,
+    }
+}
+
+/// What Comanche055 is loaded with for lunar orbit insertion (APS-122): the state vector
+/// relative to the Moon (CMOONFLG and MOONFLAG set), the LOI REFSMMAT, LOI-1's PAD weight
+/// (62,710 lb) and the LM's 33,294.5 lb [SRC-47, SRC-08 table B-1].
+pub fn comanche_lunar_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup {
+    let s = &world.state;
+    let (r, v) = lunar::relative(s.position, s.velocity, world.get());
+    apollosim_agc::emulator::comanche::Setup {
+        position: [r.x, r.y, r.z],
+        velocity: [v.x, v.y, v.z],
+        csm_weight: 62_710.0,
+        moon: true,
+        ..comanche_setup(world)
     }
 }
 

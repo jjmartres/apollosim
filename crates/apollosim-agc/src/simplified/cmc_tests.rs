@@ -691,3 +691,79 @@ fn the_entry_ends_on_a_flashing_v16n67() {
     assert!(cmc.reentry.is_none());
     assert_eq!(c[0].jets, Jets::NONE, "the entry DAP off");
 }
+
+/// A lunar orbit: 60 n.mi. circular, in the X-Y plane (APS-122).
+fn lunar_orbit(cmc: &mut Cmc) -> f64 {
+    let r = MOON_RADIUS + 60.0 * NM;
+    let v = (MU_MOON / r).sqrt();
+    cmc.uplink_about(
+        Duration::from_secs(1000),
+        [r, 0.0, 0.0],
+        [0.0, v, 0.0],
+        Primary::Moon,
+    );
+    r
+}
+
+#[test]
+fn about_the_moon_it_navigates_on_lunar_gravity_and_shows_lunar_altitudes() {
+    let mut cmc = Cmc::new(43_000.0);
+    let r = lunar_orbit(&mut cmc);
+    assert_eq!(cmc.primary, Primary::Moon);
+    // A tenth of a revolution coasted on its own average-G stays on the circle.
+    let period = std::f64::consts::TAU * (r * r * r / MU_MOON).sqrt();
+    let steps = (period / 10.0 / 0.02) as usize;
+    still(&mut cmc, steps);
+    let nav = cmc.nav.unwrap();
+    assert!(
+        (norm(nav.position) - r).abs() < 20.0,
+        "{}",
+        norm(nav.position) - r
+    );
+    // The coast to TIG agrees with the integration.
+    let ahead = cmc.coasted(cmc.clock + Duration::from_secs(600)).unwrap();
+    assert!((norm(ahead.position) - r).abs() < 20.0);
+    keys(&mut cmc, "V16N62E");
+    still(&mut cmc, 1);
+    assert_eq!(r_text(&cmc, 2), "+00600");
+}
+
+fn r_text(cmc: &Cmc, k: usize) -> String {
+    r(cmc, k)
+}
+
+#[test]
+fn p30_shows_lunar_apsides_about_the_moon() {
+    let mut cmc = Cmc::new(43_000.0);
+    lunar_orbit(&mut cmc);
+    keys(&mut cmc, "V37E30E");
+    keys(&mut cmc, "V25E+00000E+00020E+03000E");
+    keys(&mut cmc, "P");
+    // 100 ft/s retrograde: the perilune drops, the apolune stays at the orbit.
+    keys(&mut cmc, "V25E-01000E+00000E+00000E");
+    keys(&mut cmc, "P");
+    assert_eq!(vn(&cmc), ("06".into(), "42".into(), true));
+    let apo: i32 = r(&cmc, 0)[1..].parse().unwrap();
+    let peri: i32 = r(&cmc, 1)[1..].parse().unwrap();
+    assert!((apo - 600).abs() <= 2, "{apo}");
+    // About 75 n.mi. lower on the far side: lunar orbits are sensitive.
+    assert!(peri > 50 && peri < 250, "{peri}");
+}
+
+#[test]
+fn the_vg_at_ignition_turns_forward_by_half_the_burn_s_arc() {
+    // Retrograde 900 m/s in a 60 n.mi. lunar orbit, 43.5 t: the arc is ω·m·ΔV/F.
+    let r = MOON_RADIUS + 60.0 * NM;
+    let v = (MU_MOON / r).sqrt();
+    let (position, velocity) = ([r, 0.0, 0.0], [0.0, v, 0.0]);
+    let mass = 43_500.0;
+    let vg = vg_at_ignition([0.0, -900.0, 0.0], position, velocity, mass);
+    assert!((norm(vg) - 900.0).abs() < 1e-9);
+    let arc = v / r * mass * 900.0 / SPS_THRUST;
+    // Turned toward the outward radial (+X), as Comanche's ΔVP × UP.
+    let angle = crate::trig::atan2(vg[0], -vg[1]);
+    assert!((angle - arc / 2.0).abs() < 1e-9, "{angle} {arc}");
+    // The part across the plane is kept.
+    let vg = vg_at_ignition([0.0, -900.0, 50.0], position, velocity, mass);
+    assert!((vg[2] - 50.0).abs() < 1e-9);
+}

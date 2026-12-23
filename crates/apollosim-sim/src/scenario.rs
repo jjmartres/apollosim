@@ -154,6 +154,7 @@ impl Options {
             (FlightPhase::Rendezvous, _, Some(rendezvous)) => rendezvous.start,
             (FlightPhase::Translunar, _, _) => crate::cruise::world::START,
             (FlightPhase::Entry, _, _) => crate::cruise::reentry::START,
+            (FlightPhase::LunarOrbit, _, _) => crate::cruise::lunar::START,
             _ => self.mission.descent().start(),
         }
     }
@@ -165,6 +166,7 @@ impl Options {
             FlightPhase::Descent
             | FlightPhase::Rendezvous
             | FlightPhase::Translunar
+            | FlightPhase::LunarOrbit
             | FlightPhase::Entry => None,
         }
     }
@@ -176,6 +178,7 @@ impl Options {
             FlightPhase::Descent
             | FlightPhase::Ascent
             | FlightPhase::Translunar
+            | FlightPhase::LunarOrbit
             | FlightPhase::Entry => None,
         }
     }
@@ -197,12 +200,18 @@ pub enum FlightPhase {
     /// Phase 09: the entry and splashdown, in the command module (APS-105), flown by
     /// [`crate::cruise::Cruise`] too.
     Entry,
+    /// Phase 03: lunar orbit insertion, LOI-1 and LOI-2, in the command module (APS-122),
+    /// flown by [`crate::cruise::Cruise`].
+    LunarOrbit,
 }
 
 impl FlightPhase {
     /// Whether the command module flies it, as a [`crate::cruise::Cruise`].
     pub fn command_module(self) -> bool {
-        matches!(self, FlightPhase::Translunar | FlightPhase::Entry)
+        matches!(
+            self,
+            FlightPhase::Translunar | FlightPhase::LunarOrbit | FlightPhase::Entry
+        )
     }
 }
 
@@ -500,6 +509,7 @@ impl Recording {
             FlightPhase::Rendezvous => Some("rendezvous"),
             FlightPhase::Translunar => Some("translunar"),
             FlightPhase::Entry => Some("entry"),
+            FlightPhase::LunarOrbit => Some("loi"),
         };
         if let Some(phase) = phase {
             text = text.replacen(" site_update=", &format!(" phase={phase} site_update="), 1);
@@ -587,6 +597,7 @@ impl Recording {
             Some((_, "rendezvous")) if mission.rendezvous().is_some() => FlightPhase::Rendezvous,
             Some((_, "translunar")) if mission == Mission::Apollo11 => FlightPhase::Translunar,
             Some((_, "entry")) if mission == Mission::Apollo11 => FlightPhase::Entry,
+            Some((_, "loi")) if mission == Mission::Apollo11 => FlightPhase::LunarOrbit,
             Some((_, v)) => return Err(format!("line {n}: phase={v}")),
         };
         let options = Options {
@@ -2322,5 +2333,24 @@ mod tests {
             assert_eq!(s.context, context);
             assert_eq!((s.events.burns_flown, s.events.over), (0, false));
         }
+    }
+
+    #[test]
+    fn a_lunar_orbit_insertion_saves_and_reads_back_as_phase_03() {
+        let options = Options {
+            phase: FlightPhase::LunarOrbit,
+            ..Options::default()
+        };
+        assert!(FlightPhase::LunarOrbit.command_module());
+        assert_eq!(options.start(), crate::cruise::lunar::START);
+        let recording = Recording {
+            options,
+            seed: 0,
+            steps: 3,
+            acts: vec![(1, Act::Jump)],
+        };
+        let text = recording.to_text();
+        assert!(text.contains(" phase=loi "), "{text}");
+        assert_eq!(Recording::from_text(&text), Ok(recording));
     }
 }

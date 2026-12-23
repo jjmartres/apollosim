@@ -63,6 +63,8 @@ const RN: u16 = 2 << 8 | 0o170;
 const RN1: u16 = 2 << 8 | 0o231;
 /// The Earth's gravitational parameter, m³/s².
 const MU_EARTH: f64 = 3.986_004_418e14;
+/// The Moon's, m³/s² [SRC-02 MUM] (APS-122).
+const MU_MOON: f64 = 4.902_778_0e12;
 /// TIME2, then TIME1.
 const TIME2: u16 = 0o24;
 /// RRECTCSM, E3,1554: the CSM's permanent state vector, then the conic and Encke variables.
@@ -120,6 +122,9 @@ pub struct Setup {
     pub ephemeris: Ephemeris,
     /// The entry's pad loads, for phase 09 (APS-105).
     pub entry: Option<EntryPad>,
+    /// Whether the state vector is Moon-centred (phase 03, APS-122): `position` and `velocity`
+    /// are then relative to the Moon.
+    pub moon: bool,
 }
 
 /// The entry's pad loads (APS-105, research R10) [SRC-02 `ERASABLE_ASSIGNMENTS.agc`,
@@ -286,8 +291,7 @@ impl Comanche {
             }
         }
         self.write(FLAGWRD3, self.read(FLAGWRD3) | REFSMFLG);
-        self.write(STATE, self.read(STATE) & !MOONFLAG);
-        self.write(FLAGWRD8, self.read(FLAGWRD8) & !CMOONFLG);
+        self.set_sphere(setup.moon);
         self.write_states(setup.get, setup.position, setup.velocity);
         self.write_clock(setup.get);
         if let Some(pad) = setup.entry {
@@ -306,6 +310,13 @@ impl Comanche {
     /// The ground's uplink after a jump: the clock set to `get` and the state vector
     /// (reference frame) written, rectified at `get`.
     pub fn uplink(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3]) {
+        self.uplink_about(get, position, velocity, false);
+    }
+
+    /// The ground's uplink of a state vector centred on the Moon if `moon`, else on the Earth
+    /// (APS-122): CMOONFLG and MOONFLAG set to match, the vector at the lunar scaling.
+    pub fn uplink_about(&mut self, get: f64, position: [f64; 3], velocity: [f64; 3], moon: bool) {
+        self.set_sphere(moon);
         self.write_states(get, position, velocity);
         // Average-G running (its last PIPA reading within a cycle or two of the clock): its
         // state is written at that reading's time, moved by the jump, so that its 2 s cycle
@@ -313,7 +324,8 @@ impl Comanche {
         let lag = self.read_clock() - self.read_dp(RN + 12) * 2f64.powi(28) / 100.0;
         if (0.0..=4.0).contains(&lag) {
             let r = position.iter().map(|c| c * c).sum::<f64>().sqrt();
-            let g = position.map(|c| -MU_EARTH * c / (r * r * r));
+            let mu = self.mu();
+            let g = position.map(|c| -mu * c / (r * r * r));
             let back = |k: usize| position[k] - velocity[k] * lag + 0.5 * g[k] * lag * lag;
             let earlier = [back(0), back(1), back(2)];
             let slower = [0, 1, 2].map(|k| velocity[k] - g[k] * lag);
@@ -341,21 +353,56 @@ impl Comanche {
             self.write_dp(base + 12, get * 100.0 / 2f64.powi(28));
         }
         // g·Δt/2 with Δt = 2 s, m/cs.
-        let gdt = position.map(|c| -MU_EARTH * c / (r * r * r) / 100.0 / 2f64.powi(7));
+        let mu = self.mu();
+        let gdt = position.map(|c| -mu * c / (r * r * r) / 100.0 / 2f64.powi(7));
         self.write_vector(RN + 14, gdt);
     }
 
-    /// The CSM's and the LM's state vectors, Earth-centred: positions B29 m, velocities B7
-    /// m/cs, the epoch B28 cs.
+    /// MOONFLAG and CMOONFLG: the Moon's sphere if `moon` (APS-122).
+    fn set_sphere(&mut self, moon: bool) {
+        let set = |word: u16, bit: u16| if moon { word | bit } else { word & !bit };
+        self.write(STATE, set(self.read(STATE), MOONFLAG));
+        self.write(FLAGWRD8, set(self.read(FLAGWRD8), CMOONFLG));
+    }
+
+    /// Whether the permanent CSM state vector is in the Moon's sphere (CMOONFLG).
+    #[must_use]
+    pub fn moon_centred(&self) -> bool {
+        self.read(FLAGWRD8) & CMOONFLG != 0
+    }
+
+    /// The primary body's gravitational parameter, m³/s².
+    fn mu(&self) -> f64 {
+        if self.moon_centred() {
+            MU_MOON
+        } else {
+            MU_EARTH
+        }
+    }
+
+    /// The scaling of the permanent state vectors, powers of two of the position (m) and the
+    /// velocity (m/cs): B29 and B7 about the Earth, B27 and B5 about the Moon [SRC-02
+    /// `ERASABLE_ASSIGNMENTS.agc` "M B29/B27"].
+    fn state_scaling(&self) -> (i32, i32) {
+        if self.moon_centred() {
+            (27, 5)
+        } else {
+            (29, 7)
+        }
+    }
+
+    /// The CSM's and the LM's state vectors, centred on the primary body: positions B29 m,
+    /// velocities B7 m/cs about the Earth (B27, B5 about the Moon), the epoch B28 cs.
     fn write_states(&mut self, epoch: f64, position: [f64; 3], velocity: [f64; 3]) {
+        let (rs, vs) = self.state_scaling();
         for base in [RRECTCSM, RRECTLEM] {
             for i in 0..42 {
                 self.write(base + i, 0);
             }
             for i in 0..3 {
                 let (r, v) = (
-                    position[i] / 2f64.powi(29),
-                    velocity[i] / 100.0 / 2f64.powi(7),
+                    position[i] / 2f64.powi(rs),
+                    velocity[i] / 100.0 / 2f64.powi(vs),
                 );
                 let i = 2 * i as u16;
                 self.write_dp(base + i, r);
@@ -373,10 +420,11 @@ impl Comanche {
     pub fn csm_state(&self) -> ([f64; 3], [f64; 3], f64) {
         let mut r = [0.0; 3];
         let mut v = [0.0; 3];
+        let (rs, vs) = self.state_scaling();
         for i in 0..3 {
             let k = 2 * i as u16;
-            r[i] = self.read_dp(RRECTCSM + k) * 2f64.powi(29);
-            v[i] = self.read_dp(RRECTCSM + 6 + k) * 2f64.powi(7) * 100.0;
+            r[i] = self.read_dp(RRECTCSM + k) * 2f64.powi(rs);
+            v[i] = self.read_dp(RRECTCSM + 6 + k) * 2f64.powi(vs) * 100.0;
         }
         let epoch = self.read_dp(RRECTCSM + 12) * 2f64.powi(28) / 100.0;
         (r, v, epoch)
@@ -517,7 +565,40 @@ mod tests {
                 sun_velocity: [0.0, 29_800.0, 0.0],
             },
             entry: None,
+            moon: false,
         }
+    }
+
+    #[test]
+    fn a_lunar_state_vector_is_held_moon_centred_at_the_lunar_scaling() {
+        // 60 n.mi. above the Moon: past B27's reach at B29 it would lose 2 bits.
+        let position = [1_848_500.0, -20_000.0, 3_000.0];
+        let velocity = [10.0, 1_628.0, -5.0];
+        let mut comanche = Comanche::apollo11(&Setup {
+            position,
+            velocity,
+            moon: true,
+            ..setup()
+        });
+        assert!(comanche.moon_centred());
+        assert_ne!(comanche.read(STATE) & MOONFLAG, 0, "MOONFLAG");
+        let (r, v, _) = comanche.csm_state();
+        for i in 0..3 {
+            assert!((r[i] - position[i]).abs() < 0.1, "{r:?}");
+            assert!((v[i] - velocity[i]).abs() < 1e-3, "{v:?}");
+        }
+        // B27: the position word reads four times the B29 one.
+        assert!((comanche.read_dp(RRECTCSM) * 2f64.powi(27) - position[0]).abs() < 0.1);
+        // An Earth uplink clears the flags again.
+        comanche.uplink(20_000.0, [8e6, 0.0, 0.0], [0.0, 7_000.0, 0.0]);
+        assert!(!comanche.moon_centred());
+        assert_eq!(comanche.read(STATE) & MOONFLAG, 0);
+        comanche.uplink_about(21_000.0, position, velocity, true);
+        let (r, _, epoch) = comanche.csm_state();
+        assert!((r[0] - position[0]).abs() < 0.1 && (epoch - 21_000.0).abs() < 0.01);
+        // Average-G's gravity is the Moon's: 1.43 m/s² at 60 n.mi.
+        let g = -comanche.read_dp(RN + 14) * 2f64.powi(7) * 100.0;
+        assert!((g - 1.435).abs() < 0.01, "{g}");
     }
 
     #[test]

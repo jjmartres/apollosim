@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Lunar orbit insertion (APS-122): Apollo 11's phase 03 is flyable in the command module. It
+  starts at GET 075:35:00, docked, with the LOI-1 PAD read up; the player loads it in P30 and
+  flies the six-minute SPS burn in P40 behind the Moon, out of radio contact, to about
+  169.7 × 60.0 n.mi.; `j` then jumps to the LOI-2 PAD, read up with a fresh state vector, and LOI-2
+  circularises the orbit to about 66.1 × 54.5 n.mi. The ground solves each PAD on the flight's own
+  trajectory. Both computers navigate about the Moon: the simplified CMC with lunar gravity and N42
+  apolune and perilune, Comanche055 with its Moon-centred state vector at the lunar scaling. The
+  trajectory panel becomes a Moon-centred orbit map, the PAD panel shows HA and HP, the log says
+  when the signal is lost and acquired, and the debrief compares both burns and orbits with the
+  mission report; the score rewards an orbit within 5 n.mi. of Apollo 11's. Save, resume and
+  replay work as in the other phases.
+
 ### Fixed
+
+- A saved entry was resumed as a lunar module flight; every command module phase now resumes as
+  it was saved.
 
 - Round art on any font (APS-116): the Moon and the Earth of the Earthrise art, the trajectory
   map, the sextant view and the commander's window were stretched on terminals whose cells are
