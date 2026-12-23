@@ -61,6 +61,10 @@ pub(crate) const PROGRAMS: &[Program] = &[
         name: "RENDEZVOUS NAVIGATION",
     },
     Program {
+        number: 30,
+        name: "EXTERNAL DELTA V",
+    },
+    Program {
         number: 32,
         name: "COELLIPTIC SEQUENCE INITIATION (CSI)",
     },
@@ -75,6 +79,10 @@ pub(crate) const PROGRAMS: &[Program] = &[
     Program {
         number: 35,
         name: "TRANSFER PHASE MIDCOURSE (TPM)",
+    },
+    Program {
+        number: 40,
+        name: "DPS THRUSTING",
     },
     Program {
         number: 41,
@@ -254,6 +262,7 @@ impl Lgc {
                     && !self.p68_proceed()
                     && !self.p12_proceed()
                     && !self.rendezvous_proceed()
+                    && !self.external_proceed()
                 {
                     self.end_load();
                 }
@@ -390,7 +399,9 @@ impl Lgc {
             Entry::Data(k) => self.enter_data(k),
             Entry::Program => self.enter_program(),
             Entry::None | Entry::Verb | Entry::Noun => {
-                if self.pinball.entry == Entry::None && self.rendezvous_enter() {
+                if self.pinball.entry == Entry::None
+                    && (self.rendezvous_enter() || self.external_enter())
+                {
                     return;
                 }
                 self.pinball.entry = Entry::None;
@@ -453,7 +464,9 @@ impl Lgc {
             // VBPROC and VBTERM: proceed without data, or terminate the load or monitor.
             33 | 34 => {
                 // V34 at V99 calls the burn off (GOTOPOOH).
-                if verb == 34 && (self.burn_terminate() || self.p68_terminate()) {
+                if verb == 34
+                    && (self.burn_terminate() || self.p68_terminate() || self.external_terminate())
+                {
                     return;
                 }
                 self.end_load();
@@ -515,6 +528,20 @@ impl Lgc {
             Entry::Data(components[0])
         };
         self.pinball.typed.clear();
+        self.display.flashing = true;
+    }
+
+    /// A program's end asking for the next one (APS-123): V37 flashing, waiting for the
+    /// program number, as V37 keyed by the crew.
+    pub(crate) fn flash_v37(&mut self) {
+        self.take_dsky();
+        self.pinball.load = None;
+        self.pinball.verb = Some(37);
+        self.pinball.entry = Entry::Program;
+        self.pinball.typed.clear();
+        self.display.verb = Pair::number(37).unwrap_or(Pair::BLANK);
+        self.display.noun = Pair::BLANK;
+        self.display.r = [Register::BLANK; 3];
         self.display.flashing = true;
     }
 
@@ -614,6 +641,8 @@ impl Lgc {
                     && (program != 63 || self.start_p63())
                     && (program != 12 || self.start_p12())
                     && (program != 68 || self.start_p68())
+                    && (program != 30 || self.start_p30())
+                    && (program != 40 || self.start_p40())
                     && (!matches!(program, 20 | 32..=35 | 41)
                         || self.start_rendezvous(program)) =>
             {
@@ -635,6 +664,9 @@ impl Lgc {
                     // The program takes the DSKY for its first display.
                     self.pinball.crew = false;
                     self.request_display(6, 61);
+                } else if matches!(program, 30 | 40) {
+                    // P30's V06N33 or P40's V50N18.
+                    self.external_first_display();
                 } else if matches!(program, 20 | 41) {
                     // R61 or P41's V50N18, or P20's V16N54.
                     self.rendezvous_first_display();
@@ -1167,8 +1199,11 @@ pub(crate) mod tests {
         let reference = Lgc::new().reference();
         // P12 and P63 need a state vector and a mass (see their tests); P64 and P65 come only
         // from the guidance.
-        // The rendezvous programs need both state vectors (see theirs).
-        for program in (0..100u8).filter(|p| !matches!(p, 12 | 20 | 32..=35 | 41 | 63..=66 | 68)) {
+        // The rendezvous programs need both state vectors (see theirs); P30 and P40 a state
+        // vector, P40 a maneuver (see theirs).
+        for program in
+            (0..100u8).filter(|p| !matches!(p, 12 | 20 | 30 | 32..=35 | 40 | 41 | 63..=66 | 68))
+        {
             let listed = reference.programs.iter().any(|p| p.number == program);
             assert_eq!(
                 accepted(&format!("V37E{program:02}E")),

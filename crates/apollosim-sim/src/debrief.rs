@@ -52,6 +52,7 @@ use crate::{
     rendezvous::{BRAKING, BurnRecord},
     scenario::{Flight, FuelMargin, descent_loaded, masses},
     touchdown::Outcome,
+    undocking::DoiBurn,
 };
 
 /// A mission's reference points: altitude (ft), altitude rate (ft/s) and descent propellant
@@ -361,6 +362,20 @@ pub struct Debrief {
 impl Debrief {
     /// The debrief of `flight` as it is now.
     pub fn of(flight: &Flight) -> Self {
+        if let Some(ground) = flight.undocking() {
+            let s = flight.sim.state();
+            let outcome = flight.sim.touchdown().assessment().map(|a| a.outcome);
+            let descent = flight.options().mission.descent();
+            return Debrief {
+                target: "phase 05's start",
+                outcome,
+                distance: ground.end_miss.map_or(0.0, |(position, _)| position),
+                fuel: s.masses.descent / descent_loaded(descent) * 100.0,
+                speed: None,
+                score: outcome.map(|o| doi_score(o, ground.burn.as_ref(), ground.end_miss)),
+                insertion: None,
+            };
+        }
         if let Some(rendezvous) = flight.options().rendezvous() {
             let s = flight.sim.state();
             let outcome = flight.sim.touchdown().assessment().map(|a| a.outcome);
@@ -447,6 +462,22 @@ pub fn ascent_score(outcome: Outcome, insertion: Option<&Insertion>) -> u8 {
     total.round() as u8
 }
 
+/// Undocking and DOI's score, out of 100 (APS-123, research R10): a game rule. Nothing short of
+/// the descent orbit; else 40, up to 30 for the perilune (30 within 2 n.mi. of the PAD's 8.5,
+/// 5 less per n.mi. beyond), up to 30 for the end state (30 within 2 km of phase 05's start, 3
+/// less per km beyond).
+pub fn doi_score(outcome: Outcome, burn: Option<&DoiBurn>, end_miss: Option<(f64, f64)>) -> u8 {
+    let (Outcome::DescentOrbit, Some(burn)) = (outcome, burn) else {
+        return 0;
+    };
+    let perilune = burn.orbit.1 / crate::doi::NAUTICAL_MILE;
+    let off = ((perilune - crate::doi::PAD_ORBIT.1).abs() - 2.0).max(0.0);
+    let perilune_points = (30.0 - 5.0 * off).max(0.0);
+    let miss_km = end_miss.map_or(f64::INFINITY, |(position, _)| position / 1_000.0);
+    let end_points = (30.0 - 3.0 * (miss_km - 2.0).max(0.0)).max(0.0);
+    (40.0 + perilune_points + end_points).round() as u8
+}
+
 /// Whether a burn flown is within the full-flight tests' tolerance of Apollo 11's: CSI within
 /// 5 ft/s of 51.5, CDH within 8 of 19.9, TPI within 6 of 25.1, a midcourse below 5.
 pub fn burn_within(burn: &BurnRecord) -> bool {
@@ -486,6 +517,30 @@ mod tests {
     use super::*;
     use crate::scenario::{Options, START};
     use apollosim_agc::dsky::Key;
+
+    #[test]
+    fn doi_scores_the_perilune_and_the_end_state() {
+        let burn = DoiBurn {
+            start: 0.0,
+            duration: 30.0,
+            components: [-75.8, 0.0, 9.8],
+            total: 76.4,
+            orbit: (57.2 * 1852.0, 8.5 * 1852.0),
+        };
+        let perfect = doi_score(Outcome::DescentOrbit, Some(&burn), Some((500.0, 0.5)));
+        assert_eq!(perfect, 100);
+        let low = DoiBurn {
+            orbit: (57.2 * 1852.0, 4.5 * 1852.0),
+            ..burn
+        };
+        // 2 n.mi. beyond the tolerance, 4 km beyond: 40 + 20 + 18.
+        assert_eq!(
+            doi_score(Outcome::DescentOrbit, Some(&low), Some((6_000.0, 3.0))),
+            78
+        );
+        assert_eq!(doi_score(Outcome::NoDoi, Some(&burn), Some((0.0, 0.0))), 0);
+        assert_eq!(doi_score(Outcome::DescentOrbit, None, None), 0);
+    }
 
     #[test]
     fn the_profile_is_in_time_order_and_falls() {

@@ -183,6 +183,20 @@ the perilune. The cockpit draws the orbit seen from its pole, the Moon to scale;
 compares both burns and orbits with Apollo 11's. Without LOI-1 the spacecraft swings past the
 Moon ("No LOI").
 
+Phase 04 of Apollo 11, undocking and DOI, starts at GET 100:12:00 in the lunar module: Eagle has
+just undocked and Columbia floats 40 ft away (the header gives its range and the throttle).
+`j` jumps to CAPCOM's DOI PAD, read up at 100:20:32 with the state vectors: load it in P30
+(`V37E30E`, TIG on V06N33, ΔV on V06N81, PRO through V06N42 and V16N45, `00E` at the flashing
+V37), then `j` jumps to 15 minutes before TIG. Fly it in P40 (`V37E40E`): PRO at V50N18 turns
+Eagle to the burn attitude and ENTR accepts it; V06N40 counts down, PRO at V99 enables the
+descent engine, which lights at TIG at 10%: 15 seconds later `]` raises the throttle to 40%, as
+Apollo 11's crew did (`[` lowers it). After the 30-second burn, behind the Moon, null V16N85's
+residuals with the translation controller and PRO. The orbit is then about 57 by 8.5 n.mi.;
+`j` jumps to the acquisition of signal and to the end at 102:23:05, ten minutes before PDI,
+where phase 05 starts. The debrief compares the burn with Apollo 11's (76.4 ft/s, 30 s) and
+gives the distance and speed from phase 05's start. Without DOI Eagle stays in Columbia's orbit
+("No DOI").
+
 Phase 09 of Apollo 11, the entry, starts at GET 194:40:00 on the coast home (the transearth
 injection and coast are not flown), Columbia's CSM on the state that reaches table 7-VII's entry
 interface. `j` jumps to two minutes before Apollo 11's CM/SM separation. Key P61 (`V37E61E`) and
@@ -260,7 +274,7 @@ In the cockpit:
 | `/` | Verb, noun and program reference, drawn from the computer's own tables: type to filter, arrows and page keys to scroll, `Esc` to close |
 | `g` | AGC debugger, with Luminary099: halted or running, the registers and banks, the listing around the instruction about to run (file and line). `s` single-steps, `space` halts or runs, `b` sets or removes a breakpoint on the current instruction, `:` one at an address (`32,2776`, `4020`) or a label (`P63LM`), `x` clears them, `Esc` closes and lets the computer run. A halted computer holds the flight still; a breakpoint opens the debugger |
 | `a` | Mode control: AUTO or ATT HOLD |
-| `]` / `[` | Rate-of-descent switch: one DESCENT+ (1 ft/s slower) or DESCENT− click |
+| `]` / `[` | Rate-of-descent switch: one DESCENT+ (1 ft/s slower) or DESCENT− click; in undocking and DOI, the throttle up or down 10% |
 | arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |
 | `U` `O` / `L` `J` / `I` `K` | THC translation, half a second a press (repeat to hold longer): up/down (±X), right/left (±Y), forward/aft (±Z) |
 | `m` / `x` / `o` | MODE SEL (LDG RADAR, PGNCS, AGS), X-POINTER SCALE (HI, LO), PRPLNT QTY MON (DES 1, DES 2, OFF) |

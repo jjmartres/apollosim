@@ -2100,6 +2100,17 @@ the powered descent starts from the orbit I flew.
 - The orbit after DOI matches the mission report within the sources' tolerances, and the state at
   PDI matches phase 05's start.
 
+**Delivered** (specs/123-undock-doi): as noted. Phase 04 starts at 100:12:00, Eagle undocked 40 ft
+from Columbia, on phase 05's start state flown back; CAPCOM's calls and the PADs come at Apollo
+11's times [SRC-48]. Columbia flies its separation by itself (1.4 ft/s radially down at
+100:39:52.9). The ground solves the DOI PAD on the flight's orbit; DOI is loaded in P30 and flown
+in P40 with the descent engine behind the Moon on both computers, the throttle raised by hand to
+40% 15 s after ignition as the crew did. In the full-flight tests both reach the PAD's orbit
+(57.2 × 8.5 n.mi.) within 5 and 2 n.mi., the burn within 3 ft/s and 5 s of table 7-V's
+(76.4 ft/s, 30.0 s), and end within 2 km and 2 m/s of phase 05's start at 102:23:05. The LM's P52,
+the AGS, the radar checks, Collins's landing-site tracking, the rescue PADs and the mascons are
+left out.
+
 ### APS-124 · [Story] Lunar surface
 
 | Field | Value |

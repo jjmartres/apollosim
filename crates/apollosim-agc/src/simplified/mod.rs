@@ -24,6 +24,7 @@ mod landing;
 mod navigation;
 mod nouns;
 mod p12;
+pub mod p40;
 pub mod p52;
 mod pinball;
 mod r10;
@@ -131,6 +132,8 @@ pub struct Lgc {
     pub landing_displays: LandingDisplays,
     /// The rendezvous programs P20, P32–P35 and P41 (APS-103).
     pub rendezvous: rendezvous::Rendezvous,
+    /// P30 and P40, the external ΔV maneuver with the descent engine (APS-123).
+    pub external: p40::External,
     /// An ENGINE OFF to send at the next step (a burn called off).
     engine_off: bool,
     display: Display,
@@ -166,6 +169,7 @@ impl Lgc {
             ascent_targets: AscentTargets::default(),
             landing_displays: LandingDisplays::default(),
             rendezvous: rendezvous::Rendezvous::default(),
+            external: p40::External::default(),
             engine_off: false,
             display,
             pinball: pinball::Pinball::default(),
@@ -285,6 +289,12 @@ impl Agc for Lgc {
         if ascent != Engine::NoCommand {
             burn.engine = ascent;
         }
+        let external = self.p40_step(dt, cycled, sensors);
+        if external.engine != Engine::NoCommand {
+            burn.engine = external.engine;
+            burn.thrust = external.thrust;
+        }
+        burn.ullage |= external.ullage;
         let (mut jets, trim) = self.dap.step(
             sensors,
             &self.navigation.body_to_stable(),
@@ -295,6 +305,7 @@ impl Agc for Lgc {
             jets = Jets(jets.0 | ULLAGE_JETS.0);
         }
         let lit = self.burn.is_some_and(|b| b.lit.is_some())
+            || self.external.stage == p40::Stage::Burning
             || self.ascent.is_some_and(|a| a.lit.is_some());
         let source = if lit && sensors.crew.mode_select_pgncs {
             match (
@@ -393,14 +404,14 @@ mod tests {
         assert_eq!(
             nouns,
             [
-                1, 7, 9, 11, 13, 18, 33, 36, 37, 43, 45, 54, 55, 58, 59, 60, 61, 62, 63, 64, 68,
-                72, 74, 75, 76, 81, 82, 85
+                1, 7, 9, 11, 13, 18, 33, 36, 37, 40, 42, 43, 45, 54, 55, 58, 59, 60, 61, 62, 63,
+                64, 68, 72, 74, 75, 76, 81, 82, 85
             ]
         );
         let programs: Vec<u8> = r.programs.iter().map(|p| p.number).collect();
         assert_eq!(
             programs,
-            [0, 12, 20, 32, 33, 34, 35, 41, 63, 64, 65, 66, 68]
+            [0, 12, 20, 30, 32, 33, 34, 35, 40, 41, 63, 64, 65, 66, 68]
         );
         assert!(r.verbs.iter().all(|v| !v.name.is_empty()));
         assert!(r.programs.iter().all(|p| !p.name.is_empty()));

@@ -198,6 +198,36 @@ pub enum Callout {
     BurnStatusCopied,
     /// Lunar orbit insertion: McCandless before the LOS of LOI-2, 079:46:23 [SRC-47].
     LosBeforeLoi2,
+    /// Undocking and DOI (APS-123): Armstrong once undocked, 100:18:04 [SRC-48].
+    Wings,
+    /// Undocking and DOI: Duke asking for the computer, 100:18:09 [SRC-48].
+    LoadsForYou,
+    /// Undocking and DOI: the DOI PAD read up by Duke, 100:20:32 [SRC-48] (adapted: the ΔV in
+    /// local vertical axes, its total and the orbit are the ground's solution on the flight).
+    DoiPad {
+        /// ΔV X, Y, Z (local vertical), tenths of ft/s.
+        dv: [i32; 3],
+        /// ΔVR, tenths of ft/s.
+        dvr: i32,
+        /// HA and HP, tenths of a nautical mile.
+        orbit: [i32; 2],
+    },
+    /// Undocking and DOI: the PDI PAD read up by Duke, 100:22:05 [SRC-48].
+    PdiPad,
+    /// Undocking and DOI: Duke once the LM state vector is in, 100:24:39 [SRC-48].
+    ThroughWithTheComputer,
+    /// Undocking and DOI: Duke clearing Columbia's separation, 100:33:47 [SRC-48].
+    GoForSeparation,
+    /// Undocking and DOI: Collins a minute before his separation burn, 100:38:56 [SRC-48].
+    TakeCare,
+    /// Undocking and DOI: Duke with a fresh state vector, 100:49:07 [SRC-48].
+    StateVectorForYou,
+    /// Undocking and DOI: Duke's go, 101:17:53 [SRC-48].
+    GoForDoi,
+    /// Undocking and DOI: Duke's mark, 101:24:13 [SRC-48].
+    TwelveMinutes,
+    /// Undocking and DOI: Duke before the LOS, 101:25:27 [SRC-48].
+    ThreeMinutesToLos,
     /// The entry: Swim 1 at splashdown, 195:18:18 [SRC-43].
     Splashdown,
     /// The entry: Swim 1 on the CM upside down [SRC-43].
@@ -215,6 +245,8 @@ impl Callout {
             | Self::SeeYouLater
             | Self::HelloHornet { .. } => "Columbia",
             Self::Splashdown | Self::StableTwo => "Swim 1",
+            Self::TakeCare => "Columbia",
+            Self::Wings => "Eagle",
             _ => "CAPCOM",
         }
     }
@@ -370,6 +402,51 @@ impl Callout {
                 (longitude % 100).abs()
             ),
             Self::Splashdown => "Splashdown! Apollo has splashdown.".to_owned(),
+            Self::Wings => "The Eagle has wings.".to_owned(),
+            Self::LoadsForYou => {
+                "Eagle, Houston. If you'll give us P00 and Data, we've got some loads for you."
+                    .to_owned()
+            }
+            Self::DoiPad { dv, dvr, orbit } => {
+                let v = |t: i32| {
+                    let sign = if t < 0 { "minus" } else { "plus" };
+                    let a = t.unsigned_abs();
+                    format!("{sign} {:04}.{}", a / 10, a % 10)
+                };
+                let n = |t: i32| format!("{:04}.{}", t.unsigned_abs() / 10, t.unsigned_abs() % 10);
+                format!(
+                    "Eagle, Houston. DOI PAD: TIG 101:36:14.07; Noun 81: {}, {}, {}; HA {}, HP {}; \
+                     Delta-VR {}; burn time 0:30; roll 000, pitch 293. Over.",
+                    v(dv[0]),
+                    v(dv[1]),
+                    v(dv[2]),
+                    v(orbit[0]),
+                    v(orbit[1]),
+                    n(*dvr),
+                )
+            }
+            Self::PdiPad => "Eagle, Houston. PDI PAD: TIG 102:33:04.36; TGO in P63, 9:50; \
+                             crossrange minus 0002.1; roll 182, pitch 287, yaw 000."
+                .to_owned(),
+            Self::ThroughWithTheComputer => {
+                "Eagle, Houston. We're through with the computer. You can go back to Block."
+                    .to_owned()
+            }
+            Self::GoForSeparation => {
+                "Columbia, Houston. You are Go for separation, Columbia.".to_owned()
+            }
+            Self::TakeCare => "One minute 'til TIG. You guys take care.".to_owned(),
+            Self::StateVectorForYou => {
+                "Eagle, Houston. We've got a state vector for you. We'd like P00 and Data."
+                    .to_owned()
+            }
+            Self::GoForDoi => "Eagle, Houston. You are Go for DOI. Over.".to_owned(),
+            Self::TwelveMinutes => "Eagle, Houston. Mark. Twelve minutes 'til ignition.".to_owned(),
+            Self::ThreeMinutesToLos => {
+                "Eagle and Columbia, Houston. Three minutes to LOS. Both looking good going over \
+                 the hill."
+                    .to_owned()
+            }
             Self::StableTwo => {
                 "This is Swim 1. The Command Module is at stable 2, stable 2. Over.".to_owned()
             }
@@ -593,6 +670,7 @@ pub struct Capcom {
     mission: Mission,
     ascent: bool,
     rendezvous: bool,
+    quiet: bool,
     start: Option<Duration>,
     last: Situation,
     ignition: Option<Duration>,
@@ -628,8 +706,17 @@ impl Capcom {
         }
     }
 
+    /// Nothing said yet, no script: the flight's ground calls by itself (APS-123).
+    pub fn quiet(mission: Mission) -> Self {
+        Self {
+            mission,
+            quiet: true,
+            ..Self::default()
+        }
+    }
+
     fn script(&self) -> &'static Script {
-        if self.rendezvous {
+        if self.rendezvous || self.quiet {
             return &APOLLO11_RENDEZVOUS;
         }
         if self.ascent {

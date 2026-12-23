@@ -139,6 +139,10 @@ pub enum Outcome {
     StationKeeping,
     /// The rendezvous was not reached in time, or the RCS ran dry (APS-103).
     MissedRendezvous,
+    /// Descent orbit insertion flown: on the descent orbit at the phase's end (APS-123).
+    DescentOrbit,
+    /// Descent orbit insertion not flown in time (APS-123).
+    NoDoi,
 }
 
 /// The outcome and what it was decided on.

@@ -32,6 +32,7 @@ pub mod capcom;
 pub mod cruise;
 pub mod csm;
 pub mod debrief;
+pub mod doi;
 pub mod dps;
 pub mod dynamics;
 pub mod earth;
@@ -59,6 +60,7 @@ pub mod state;
 pub mod terrain;
 pub mod time;
 pub mod touchdown;
+pub mod undocking;
 
 /// Name of this crate, as published in the workspace.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");

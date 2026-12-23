@@ -33,6 +33,8 @@ pub enum Context {
     Translunar,
     /// Phase 03, lunar orbit insertion (APS-122).
     LunarOrbit,
+    /// Phase 04, undocking and DOI, in the LM (APS-123).
+    Undocking,
     /// Phase 09, the entry.
     Entry,
     /// The DSKY sandbox: no procedure.
@@ -283,6 +285,7 @@ pub fn hint(s: &Situation, guide: &Guide) -> Hint {
         Context::Rendezvous => rendezvous(s, guide),
         Context::Translunar => translunar(s, guide),
         Context::LunarOrbit => lunar_orbit(s, guide),
+        Context::Undocking => undocking(s, guide),
         Context::Entry => entry(s),
         Context::Sandbox => sandbox(d),
     }
@@ -528,6 +531,69 @@ fn residuals(d: &Display) -> Hint {
         if worst < 0 { '-' } else { '+' },
         f64::from(worst.abs()) / 10.0
     ))
+}
+
+/// Undocking and DOI (APS-123): the DOI PAD loaded in P30, the burn flown in P40 with the
+/// descent engine (the throttle raised by hand, as Apollo 11's crew did), the residuals nulled,
+/// the jumps between events.
+fn undocking(s: &Situation, guide: &Guide) -> Hint {
+    let d = &s.display;
+    let (verb, noun, _) = shown(d);
+    if d.flashing {
+        let matches = |words: &[String; 3]| (0..3).all(|k| d.r[k].text() == words[k]);
+        return match (verb.as_str(), noun.as_str()) {
+            ("06", "33") => match &s.pad {
+                Some(pad) if !matches(&pad.n33) => act(format!(
+                    "V25E {}E, then p (PRO) — DOI's TIG",
+                    pad.n33.join("E ")
+                )),
+                _ => pro("TIG is loaded"),
+            },
+            ("06", "81") => match &s.pad {
+                Some(pad) if !matches(&pad.n81) => act(format!(
+                    "V25E {}E, then p (PRO) — DOI's ΔV, ft/s ×10",
+                    pad.n81.join("E ")
+                )),
+                _ => pro("ΔV is loaded"),
+            },
+            ("06", "42") => pro("the orbit DOI gives: apolune, perilune (n.mi.), ΔV"),
+            ("16", "45") => pro("P30's numbers"),
+            ("37", _) if guide.loaded(s) && s.jump => {
+                act("00E — back to P00, then j jumps to 15 min before TIG")
+            }
+            ("37", _) if guide.loaded(s) => act("40E — fly DOI in P40 with the descent engine"),
+            ("37", _) => act("00E — back to P00"),
+            ("50", "18") => maneuver("DOI's attitude"),
+            ("99", _) => pro(
+                "enable the descent engine: it lights at TIG at 10%; ] raises the throttle to 40% \
+                 after 15 s",
+            ),
+            ("16", "85") | ("06", "85") => residuals(d),
+            _ => proceed(d),
+        };
+    }
+    if s.events.burning {
+        return act("] throttle up to 40% 15 s after ignition, as Apollo 11's crew did · [ down");
+    }
+    if s.program == 40 {
+        return watch("P40 counts down to TIG (V06N40: time, VG, ΔV) — + warps time");
+    }
+    if let Some(pad) = s.pad.as_ref().filter(|_| s.program == 0) {
+        if guide.loaded(s) {
+            let skip = if s.jump {
+                " (j first skips to 15 min before TIG)"
+            } else {
+                ""
+            };
+            return act(format!("V37E40E — fly DOI in P40{skip}"));
+        }
+        return act(format!("V37E30E — load Houston's {} PAD in P30", pad.name));
+    }
+    if s.jump {
+        watch("j jumps to the next event (the DOI PAD, DOI, the AOS, the end) · + warps")
+    } else {
+        watch("Coasting in lunar orbit, Columbia nearby — + warps time")
+    }
 }
 
 /// Lunar orbit insertion (APS-122): the translunar PAD, P30 and P40 rules, with the coast's

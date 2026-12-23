@@ -124,6 +124,30 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: true,
     },
+    // 40: TIME FROM IGNITION, VG, DELTA V MEASURED: MIN SEC, VEL3, VEL3 (APS-123).
+    Noun {
+        number: 40,
+        name: "TIME FROM IGNITION, VG, DELTA V",
+        components: [
+            c("TIME FROM IGNITION", MinSec),
+            c("VG", Vel3),
+            c("DELTA V MEASURED", Vel3),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 42: APOGEE, PERIGEE, DELTA V REQUIRED: POS7, POS7, VEL3 (APS-123).
+    Noun {
+        number: 42,
+        name: "APOGEE, PERIGEE, DELTA V REQUIRED",
+        components: [
+            c("APOGEE", Pos7),
+            c("PERIGEE", Pos7),
+            c("DELTA V REQUIRED", Vel3),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
     // 43: DPDEG, DPDEG, POS7 (P68).
     Noun {
         number: 43,
@@ -321,7 +345,8 @@ pub(crate) const NOUNS: &[Noun] = &[
             c("DELTA V Z", Vel3),
         ],
         base: Base::Decimal,
-        loadable: false,
+        // P30 takes the PAD's velocity change (APS-123).
+        loadable: true,
     },
     // 82: 3COMP VEL3, local vertical axes (APS-103).
     Noun {
@@ -405,6 +430,7 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
             let t = i64::try_from(at.as_millis() / 10).unwrap_or(i64::MAX);
             [t / 360_000, t / 6000 % 60, t % 6000]
         }
+        18 if lgc.program == 40 => lgc.external.ball.map(|a| round(degrees360(a) * 100.0)),
         18 => lgc.rendezvous.ball.map(|a| round(degrees360(a) * 100.0)),
         45 => {
             let r = &lgc.rendezvous;
@@ -446,8 +472,21 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
             let s = &lgc.rendezvous.solution;
             [pos7(s.diff_alt), round(s.times[0]), round(s.times[1])]
         }
+        81 if matches!(lgc.program, 30 | 40) || lgc.external.planned() => {
+            lgc.external.dv_lv.map(vel3)
+        }
         81 => lgc.rendezvous.solution.dv_lv.map(vel3),
+        40 => {
+            let (tfi, vg, measured) = lgc.external_n40();
+            [round(tfi), vel3(vg), vel3(measured)]
+        }
+        42 => {
+            let x = &lgc.external;
+            let (ha, hp) = x.apsides;
+            [pos7(ha), pos7(hp), vel3(super::conic::norm(x.delta_v))]
+        }
         82 => lgc.rendezvous.solution.dv_cdh.map(vel3),
+        85 if lgc.program == 40 => lgc.external_vg_body().map(vel3),
         85 => lgc.rendezvous.vg_body.map(vel3),
         74 => [
             round(g.time_from_ignition),
@@ -573,6 +612,14 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
             }
             if let Some(angle) = angle {
                 t.central_angle = (angle as f64 / 100.0).to_radians();
+            }
+            Ok(())
+        }
+        81 if lgc.program == 30 => {
+            for (dv, v) in lgc.external.dv_lv.iter_mut().zip(values) {
+                if let Some(v) = v {
+                    *dv = v as f64 * 0.1 * 0.3048;
+                }
             }
             Ok(())
         }

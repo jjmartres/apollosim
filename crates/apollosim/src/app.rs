@@ -20,7 +20,7 @@ use apollosim_sim::{
     dps::RATED_THRUST,
     hints::{Guide, Situation},
     math::Vec3,
-    mission::{ASCENT, ENTRY, FIRST, LUNAR_ORBIT, RENDEZVOUS, TRANSLUNAR},
+    mission::{ASCENT, ENTRY, FIRST, LUNAR_ORBIT, RENDEZVOUS, TRANSLUNAR, UNDOCKING},
     moon::sun,
     rcs,
     scenario::{Flight, FlightPhase, Options, Recording},
@@ -486,6 +486,12 @@ impl App {
                     _ => ModeControl::Auto,
                 };
             }
+            // In DOI the same keys move the throttle by 10% (APS-123).
+            Control::Rod(clicks) if flight.undocking().is_some() => {
+                let crew = flight.crew_mut();
+                crew.throttle = (crew.throttle + 0.1 * f64::from(clicks)).clamp(0.0, 1.0);
+                crew.throttle = (crew.throttle * 10.0).round() / 10.0;
+            }
             Control::Rod(clicks) => flight.rod(i32::from(clicks)),
             Control::Rhc(roll, pitch, yaw) => flight.rhc(Clicks {
                 roll: i32::from(roll),
@@ -545,8 +551,25 @@ impl App {
         self.guide.update(&situation);
     }
 
-    /// Jumps the cruise to its next event (APS-104), or says why it cannot.
+    /// Jumps the cruise (APS-104) or the undocking (APS-123) to its next event, or says why it
+    /// cannot.
     fn jump(&mut self) {
+        if let Some(flight) = &mut self.flight
+            && flight.undocking().is_some()
+        {
+            self.notice = Some(if flight.is_replay() {
+                "a replay cannot jump".into()
+            } else if flight.jump() {
+                format!(
+                    "jumped to GET {}; Houston uplinked the state vectors",
+                    flight.get()
+                )
+            } else {
+                "no jump now: during a burn or its countdown, past an unflown DOI or after the end"
+                    .into()
+            });
+            return;
+        }
         let Some(cruise) = &mut self.cruise else {
             return;
         };
@@ -740,6 +763,7 @@ impl App {
                     let phase = match self.chosen {
                         ASCENT => FlightPhase::Ascent,
                         RENDEZVOUS => FlightPhase::Rendezvous,
+                        UNDOCKING => FlightPhase::Undocking,
                         _ => FlightPhase::Descent,
                     };
                     let mut flight = Flight::new(Options {
@@ -1106,7 +1130,7 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
     let ascent = flight.options().ascent().is_some();
     let rendezvous = flight.options().rendezvous().is_some();
     // No RCS reading was called in Apollo 11's rendezvous.
-    let fuel = if rendezvous {
+    let fuel = if rendezvous || flight.undocking().is_some() {
         vec![]
     } else {
         fuel_profile_of(mission, ascent)
@@ -1117,6 +1141,9 @@ fn debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, flight: &Flight) 
         .replay(flight.is_replay());
     if rendezvous {
         view = view.rendezvous(flight.burns());
+    }
+    if let Some(ground) = flight.undocking() {
+        view = view.undocking(ground.burn, ground.end_miss);
     }
     view.render(main, buf);
     let hints = if app.help {
@@ -1159,6 +1186,16 @@ fn dsky_panel(buf: &mut Buffer, t: &Theme, area: Rect, title: &str, focused: boo
         .render(inner, buf);
 }
 
+/// In phase 04 (APS-123), Columbia's range and the manual throttle, for the header.
+fn undocking_status(flight: &Flight) -> String {
+    if flight.undocking().is_none() {
+        return String::new();
+    }
+    let range = flight.relative().map_or(0.0, |r| r.range) / 0.3048;
+    let throttle = flight.sim.crew().throttle * 100.0;
+    format!(" · Columbia {range:.0} ft · throttle {throttle:.0}%")
+}
+
 /// The phase flown, for the header.
 fn phase_name(flight: &Flight) -> &'static str {
     match flight.options().phase {
@@ -1168,6 +1205,7 @@ fn phase_name(flight: &Flight) -> &'static str {
         FlightPhase::Translunar => "translunar injection",
         FlightPhase::Entry => "entry",
         FlightPhase::LunarOrbit => "lunar orbit insertion",
+        FlightPhase::Undocking => "undocking and DOI",
     }
 }
 
@@ -1306,7 +1344,8 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
         false => PropulsionReading::new(
             &dps.propellant(state),
             s.monitor,
-            commands.thrust,
+            // The manual throttle sums with the computer's command (APS-123).
+            commands.thrust.max(sim.crew().throttle),
             actual,
             rcs::quantity(state.masses.rcs),
             dps.low_level(),
@@ -1663,7 +1702,7 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     x += width + 1;
     let mut stage = match &app.flight {
         Some(flight) => format!(
-            "{} · {} · P{:02}{}{}",
+            "{} · {} · P{:02}{}{}{}",
             flight.options().mission.name(),
             phase_name(flight),
             flight.program(),
@@ -1672,6 +1711,7 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
             } else {
                 ""
             },
+            undocking_status(flight),
             if flight.is_replay() { " · REPLAY" } else { "" }
         ),
         None => match &app.cruise {
@@ -1694,15 +1734,6 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
         stage = format!("{stage} › {}", app.view.name());
     }
     let x = put(buf, area, x, &stage, Style::new().fg(t.subtext1));
-    if let Some(notice) = &app.notice {
-        put(
-            buf,
-            area,
-            x,
-            &format!(" · {notice}"),
-            Style::new().fg(t.peach),
-        );
-    }
 
     // Right side, from right to left.
     let clock = match (&app.flight, &app.cruise) {
@@ -1716,7 +1747,22 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     let state = state_pill(t, app).outside(t.crust);
     let flavor_width = u16::try_from(flavor.chars().count()).unwrap_or(0);
     let total = state.width() + 1 + warp.width() + 1 + flavor_width + 1 + met.width();
-    let mut x = area.right().saturating_sub(total + 1).max(x);
+    let right = area.right().saturating_sub(total + 1).max(x);
+    // The notice is clipped short of the right side, never drawn under it.
+    if let Some(notice) = &app.notice {
+        let room = Rect {
+            width: right.saturating_sub(1).saturating_sub(area.x),
+            ..area
+        };
+        put(
+            buf,
+            room,
+            x,
+            &format!(" · {notice}"),
+            Style::new().fg(t.peach),
+        );
+    }
+    let mut x = right;
     for (width, pill) in [(state.width(), state), (warp.width(), warp)] {
         pill.render(Rect { x, ..area }.intersection(area), buf);
         x += width + 1;
@@ -3252,6 +3298,41 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
         terminal.draw(|f| draw(f, &app)).unwrap();
         assert!(screen(&terminal).contains("Apollo 12 · powered descent · P63"));
+    }
+
+    #[test]
+    fn apollo_11_s_undocking_is_launched_from_phase_04_jumps_and_throttles() {
+        let mut app = App {
+            chosen: UNDOCKING,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        assert_eq!(app.flight().options().phase, FlightPhase::Undocking);
+        assert_eq!(app.flight().get().to_string(), "100:12:00");
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(
+            content.contains("Apollo 11 · undocking and DOI · P00"),
+            "{content}"
+        );
+        assert!(content.contains("Columbia 40 ft"), "{content}");
+        // j jumps to the DOI PAD.
+        app.key(KeyCode::Char('j'));
+        assert_eq!(app.flight().get().to_string(), "100:20:32");
+        // ] and [ move the throttle by 10%, from 0 to 100%.
+        for code in [KeyCode::Char(']'), KeyCode::Char(']'), KeyCode::Char('[')] {
+            app.key(code);
+        }
+        assert!((app.flight().sim.crew().throttle - 0.1).abs() < 1e-9);
+        // Apollo 12 does not fly it: Enter on its phase 04 launches nothing.
+        let mut app = App {
+            chosen: UNDOCKING,
+            ..App::default()
+        };
+        app.options.mission = apollosim_sim::mission::Mission::Apollo12;
+        app.select_key(KeyCode::Enter);
+        assert!(app.flight.is_none());
     }
 
     #[test]

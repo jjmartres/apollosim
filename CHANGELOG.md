@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Undocking and descent orbit insertion (APS-123): Apollo 11's phase 04 is flyable in the lunar
+  module. It starts at GET 100:12:00, Eagle just undocked 40 ft from Columbia; CAPCOM's calls
+  follow the Flight Journal ("Eagle has wings", the DOI and PDI PADs, the state vector uplinks).
+  Columbia flies its separation burn by itself (1.4 ft/s at 100:39:52.9) and stays in view. The
+  player loads the DOI PAD in P30 (TIG 101:36:14, N81 −75.8 +0.0 +9.8) and flies it in P40 with
+  the descent engine behind the Moon: 10% for 15 s, then `]` raises the throttle to 40% as the
+  crew did, then trims the residuals with the THC. `j` jumps to the PAD, to 15 min before TIG, to
+  the acquisition of signal and to the end at 102:23:05, where phase 05 starts. Both computers
+  run the burn: the simplified LGC gains P30 and P40 on Luminary's displays (V06N33, V06N81,
+  V06N42, V16N45, V50N18 with ENTR after the turn, V06N40, V99, V16N85), and Luminary099 runs
+  its own on the emulator. Both reach the PAD's orbit (57.2 × 8.5 n.mi.) within 2 n.mi. on the
+  perilune in the full-flight tests and end within 2 km and 2 m/s of phase 05's start. The
+  debrief compares the burn with table 7-V and gives the end miss; save, resume and replay
+  (jumps included) work as in the other phases.
+
 - Lunar orbit insertion (APS-122): Apollo 11's phase 03 is flyable in the command module. It
   starts at GET 075:35:00, docked, with the LOI-1 PAD read up; the player loads it in P30 and
   flies the six-minute SPS burn in P40 behind the Moon, out of radio contact, to about

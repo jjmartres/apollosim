@@ -197,6 +197,10 @@ pub struct Crew {
     pub rhc: Deflection,
     /// The thrust/translation controller (APS-103, channel 31 bits 7–12).
     pub thc: Translation,
+    /// The TTCA's throttle lever, a fraction of the descent engine's rated thrust (APS-123):
+    /// the engine takes the larger of it and the computer's command, as the LM's throttle
+    /// summing does; 0 leaves the computer alone.
+    pub throttle: f64,
 }
 
 /// The thrust/translation controller's position on each body axis: −1, 0 (centred) or +1.

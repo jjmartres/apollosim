@@ -606,3 +606,35 @@ fn lunar_orbit_loads_the_loi_pad_then_jumps_around_the_moon() {
     s.jump = false;
     assert!(text(&s).contains("Moon"), "{}", text(&s));
 }
+
+#[test]
+fn undocking_loads_the_doi_pad_flies_p40_and_throttles_up() {
+    let mut s = at(Context::Undocking, 0, idle());
+    s.jump = true;
+    assert!(text(&s).starts_with("j "), "{}", text(&s));
+    s.pad = Some(PadLoads::new(
+        "DOI",
+        Duration::from_secs(365_774),
+        [-75.8, 0.0, 9.8],
+    ));
+    let t = text(&s);
+    assert!(t.contains("V37E30E") && t.contains("DOI"), "{t}");
+    s.program = 30;
+    s.display = display(6, 81, true, ["+00000", "+00000", "+00000"]);
+    assert!(
+        text(&s).contains("V25E -00758E +00000E +00098E"),
+        "{}",
+        text(&s)
+    );
+    s.display = display(37, 0, true, ["", "", ""]);
+    assert!(text(&s).starts_with("00E"), "{}", text(&s));
+    s.program = 40;
+    s.display = display(99, 40, true, ["", "", ""]);
+    assert!(text(&s).contains("throttle"), "{}", text(&s));
+    s.display = display(6, 40, false, ["", "", ""]);
+    s.events.burning = true;
+    assert!(text(&s).starts_with("]"), "{}", text(&s));
+    s.events.burning = false;
+    s.display = display(16, 85, true, ["+00012", "+00001", "-00003"]);
+    assert!(text(&s).contains("U (THC +X)"), "{}", text(&s));
+}

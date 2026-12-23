@@ -117,7 +117,10 @@ impl<M: Model> Simulation<M> {
     /// the same step with that sensor data and the crew's controls. Its commands are kept for the
     /// next step.
     pub fn step<A: Agc + ?Sized>(&mut self, agc: &mut A) {
-        self.model.advance(STEP, &self.state, &self.commands);
+        // The manual throttle sums with the computer's command (APS-123).
+        let mut commands = self.commands;
+        commands.thrust = commands.thrust.max(self.crew.throttle);
+        self.model.advance(STEP, &self.state, &commands);
         self.radar.advance(STEP, self.commands.radar_position2);
         if let Some(target) = self.target {
             self.rendezvous_radar.advance(
@@ -190,6 +193,24 @@ impl<M: Model> Simulation<M> {
         self.on_surface = true;
         self.touchdown.set_ascending();
         self
+    }
+
+    /// The rendezvous target's own burn (APS-123: Columbia's separation): its velocity changed by
+    /// `dv`, m/s.
+    pub fn push_target(&mut self, dv: Vec3) {
+        if let Some(target) = &mut self.target {
+            target.velocity = target.velocity + dv;
+        }
+    }
+
+    /// A jump over a coast (APS-123): the vehicle at `state`, the target (if any) at `target`, the
+    /// clock at `met`, both carried there by the caller.
+    pub fn relocate(&mut self, state: State, target: Option<State>, met: SimClock) {
+        self.state = state;
+        if self.target.is_some() {
+            self.target = target;
+        }
+        self.met = met;
     }
 
     /// The same simulation with the vehicle in orbit (APS-103): no descent to end, meeting the
@@ -1365,6 +1386,50 @@ mod tests {
             assert_eq!(sim.commands().trim, apollosim_agc::io::TrimDrive::default());
         }
         assert_eq!(pilot.jets, 0);
+    }
+
+    /// A computer lighting the descent engine at its minimum, 10%.
+    struct Idler(Display);
+
+    impl Agc for Idler {
+        fn key(&mut self, _input: Input) {}
+        fn display(&self) -> &Display {
+            &self.0
+        }
+        fn step(&mut self, _dt: Duration, _sensors: &Sensors) -> Commands {
+            Commands {
+                engine: Engine::On,
+                thrust: crate::dps::MIN_THROTTLE,
+                ..Commands::default()
+            }
+        }
+    }
+
+    #[test]
+    fn the_manual_throttle_raises_the_descent_engine_above_the_computer() {
+        // APS-123: DOI at 10% from the computer, then 40% by the crew's throttle.
+        let (lm, _) = lm_run(0);
+        let mut sim = Simulation::new(*lm.state(), Gravity::new(Dps::default()), DEFAULT_SEED);
+        let mut agc = Idler(Display::default());
+        for _ in 0..200 {
+            sim.step(&mut agc);
+        }
+        let rated = crate::dps::RATED_THRUST;
+        let low = sim.model().inner().thrust() / rated;
+        assert!((low - 0.10).abs() < 0.005, "{low}");
+        sim.crew_mut().throttle = 0.40;
+        for _ in 0..200 {
+            sim.step(&mut agc);
+        }
+        let high = sim.model().inner().thrust() / rated;
+        assert!((high - 0.40).abs() < 0.005, "{high}");
+        // Back below the computer's command: the computer's 10% stays.
+        sim.crew_mut().throttle = 0.05;
+        for _ in 0..200 {
+            sim.step(&mut agc);
+        }
+        let back = sim.model().inner().thrust() / rated;
+        assert!((back - 0.10).abs() < 0.005, "{back}");
     }
 
     #[test]

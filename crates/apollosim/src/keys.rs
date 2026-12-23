@@ -37,7 +37,7 @@ pub enum Action {
     Save,
     /// Opens the AGC debugger (APS-88).
     Debug,
-    /// Jumps the translunar cruise to its next event (APS-104).
+    /// Jumps the cruise (APS-104) or the undocking (APS-123) to its next event.
     Jump,
     /// Works the command module's optics (APS-112).
     Optics(OpticsKey),
@@ -201,7 +201,8 @@ pub const BINDINGS: &[Binding] = &[
         "Mission",
         "j",
         "Cruise: jump to 15 min before the next burn or to lunar orbit insertion; entry: to 2 min \
-         before separation, then before entry interface",
+         before separation, then before entry interface; undocking: to the DOI PAD, before DOI, \
+         the AOS, the end",
         None,
         Any,
         &[Char('j')],
@@ -320,7 +321,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Crew",
         "] or [",
-        "Rate-of-descent switch: DESCENT+ (1 ft/s slower) or DESCENT-",
+        "Rate-of-descent switch: DESCENT+ (1 ft/s slower) or DESCENT-; in DOI, the throttle \
+         ±10%",
         None,
         Any,
         &[Char(']')],

@@ -24,6 +24,7 @@ use apollosim_sim::{
     scenario::Sample,
     time::SimClock,
     touchdown::Outcome,
+    undocking::DoiBurn,
 };
 use ratatui::{
     buffer::Buffer,
@@ -51,7 +52,15 @@ pub struct DebriefView<'a> {
     mission: Mission,
     ascent: bool,
     burns: Option<&'a [BurnRecord]>,
+    /// Undocking and DOI (APS-123): the burn flown and the end state's misses (m, m/s).
+    doi: Option<DoiFlown>,
 }
+
+/// DOI as flown (APS-123): the burn, and the end state's misses from phase 05's start (m, m/s).
+type DoiFlown = (Option<DoiBurn>, Option<(f64, f64)>);
+
+/// A chart's reference points: (GET s, value).
+type Points<'a> = &'a [(f64, f64)];
 
 impl<'a> DebriefView<'a> {
     /// The debrief of a flight whose `trace` and `debrief` are given, against its mission's
@@ -72,6 +81,16 @@ impl<'a> DebriefView<'a> {
             mission: Mission::Apollo11,
             ascent: false,
             burns: None,
+            doi: None,
+        }
+    }
+
+    /// Says that the flight debriefed is undocking and DOI (APS-123), which flew `burn` and ended
+    /// `miss` (m, m/s) from phase 05's start.
+    pub fn undocking(self, burn: Option<DoiBurn>, miss: Option<(f64, f64)>) -> Self {
+        Self {
+            doi: Some((burn, miss)),
+            ..self
         }
     }
 
@@ -113,6 +132,8 @@ pub fn outcome_name(outcome: Option<Outcome>) -> &'static str {
         Some(Outcome::NoOrbit) => "Short of orbit",
         Some(Outcome::StationKeeping) => "Station-keeping",
         Some(Outcome::MissedRendezvous) => "Missed rendezvous",
+        Some(Outcome::DescentOrbit) => "Descent orbit",
+        Some(Outcome::NoDoi) => "No DOI",
     }
 }
 
@@ -150,16 +171,21 @@ impl Widget for DebriefView<'_> {
                 "DESCENT PROPELLANT · %",
             ]
         };
-        let (reference_altitude, reference_rate) = (profile.altitude, profile.rate);
+        // No Apollo 11 points for the DOI coast: the flight alone.
+        let (reference_altitude, reference_rate): (Points, Points) = if self.doi.is_some() {
+            (&[], &[])
+        } else {
+            (profile.altitude, profile.rate)
+        };
         let first = self
             .trace
             .first()
-            .map_or(reference_altitude[0].0, |s| s.get);
+            .map_or(reference_altitude.first().map_or(0.0, |p| p.0), |s| s.get);
         let last = self
             .trace
             .last()
             .map_or(first, |s| s.get)
-            .max(reference_altitude[reference_altitude.len() - 1].0);
+            .max(reference_altitude.last().map_or(first, |p| p.0));
         let x = [first, last];
         let series = |f: fn(&Sample) -> f64| -> Vec<(f64, f64)> {
             self.trace.iter().map(|s| (s.get, f(s))).collect()
@@ -273,9 +299,9 @@ impl DebriefView<'_> {
         let d = &self.debrief;
         let (outcome, tone) = match d.outcome {
             None => (outcome_name(None), t.sky),
-            Some(Outcome::Nominal | Outcome::Orbit | Outcome::StationKeeping) => {
-                (outcome_name(d.outcome), t.green)
-            }
+            Some(
+                Outcome::Nominal | Outcome::Orbit | Outcome::StationKeeping | Outcome::DescentOrbit,
+            ) => (outcome_name(d.outcome), t.green),
             Some(Outcome::HardLanding) => (outcome_name(d.outcome), t.yellow),
             Some(_) => (outcome_name(d.outcome), t.red),
         };
@@ -287,6 +313,24 @@ impl DebriefView<'_> {
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.1} ft/s"));
         let from = format!("FROM {}", d.target.to_uppercase());
         let rows = match (self.ascent, d.insertion) {
+            _ if self.doi.is_some() => {
+                let miss = self.doi.and_then(|(_, m)| m);
+                [
+                    ("OUTCOME", outcome.to_owned(), tone),
+                    ("SCORE", score, t.mauve),
+                    (
+                        &*from,
+                        miss.map_or_else(
+                            || "—".to_owned(),
+                            |(r, v)| format!("{:.0} m · {v:.1} m/s", r),
+                        ),
+                        t.text,
+                    ),
+                    ("PROPELLANT", format!("{:.1} %", d.fuel), t.text),
+                    ("", String::new(), t.text),
+                    ("", String::new(), t.text),
+                ]
+            }
             _ if self.burns.is_some() => [
                 ("OUTCOME", outcome.to_owned(), tone),
                 ("SCORE", score, t.mauve),
@@ -353,6 +397,9 @@ impl DebriefView<'_> {
         if let Some(burns) = self.burns {
             y = self.burns_table(buf, inner, x, y, burns);
         }
+        if let Some((burn, _)) = self.doi {
+            y = self.doi_table(buf, inner, x, y, burn);
+        }
         put(
             buf,
             inner,
@@ -376,6 +423,7 @@ impl DebriefView<'_> {
             y.saturating_add(2),
             match self.mission {
                 Mission::Apollo11 if self.burns.is_some() => "   SRC-08, SRC-39",
+                Mission::Apollo11 if self.doi.is_some() => "   SRC-08, SRC-48",
                 Mission::Apollo11 if self.ascent => "   SRC-08, SRC-38",
                 Mission::Apollo11 => "   SRC-06, SRC-08",
                 Mission::Apollo12 => "   SRC-32, SRC-33",
@@ -387,6 +435,57 @@ impl DebriefView<'_> {
 }
 
 impl DebriefView<'_> {
+    /// DOI flown beside Apollo 11's (APS-123): ΔV and firing time [SRC-08 table 7-V], the orbit
+    /// against the PAD's [SRC-48]; green within the full-flight test's tolerance. Returns the row
+    /// after.
+    fn doi_table(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        x: u16,
+        y: u16,
+        burn: Option<DoiBurn>,
+    ) -> u16 {
+        use apollosim_sim::doi::{FLOWN, NAUTICAL_MILE, PAD_ORBIT};
+        let t = self.theme;
+        put(
+            buf,
+            area,
+            x,
+            y,
+            "DOI       FLOWN    A11",
+            Style::new().fg(t.subtext0),
+        );
+        let mut y = y.saturating_add(1);
+        let rows = [
+            ("ΔV ft/s", burn.map(|b| b.total), FLOWN.0, 3.0),
+            ("TIME s", burn.map(|b| b.duration), FLOWN.1, 5.0),
+            (
+                "HA n.mi.",
+                burn.map(|b| b.orbit.0 / NAUTICAL_MILE),
+                PAD_ORBIT.0,
+                5.0,
+            ),
+            (
+                "HP n.mi.",
+                burn.map(|b| b.orbit.1 / NAUTICAL_MILE),
+                PAD_ORBIT.1,
+                2.0,
+            ),
+        ];
+        for (name, ours, theirs, within) in rows {
+            let (flown, colour) = match ours {
+                Some(v) if (v - theirs).abs() <= within => (format!("{v:6.1}"), t.green),
+                Some(v) => (format!("{v:6.1}"), t.yellow),
+                None => ("     —".to_owned(), t.subtext0),
+            };
+            let line = format!("{name:<9}{flown}{theirs:7.1}");
+            put(buf, area, x, y, &line, Style::new().fg(colour));
+            y = y.saturating_add(1);
+        }
+        y.saturating_add(1)
+    }
+
     /// The burns flown beside Apollo 11's, ΔV in ft/s, from row `y`: green within the full-flight
     /// tolerance, yellow off it; the crew's braking last. Returns the row after.
     fn burns_table(

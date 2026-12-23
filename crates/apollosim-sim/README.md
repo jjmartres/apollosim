@@ -66,6 +66,12 @@ It holds:
   GET 75:35:00, the LOI-1 and LOI-2 plans, the ground's solve of each PAD over the finite burn
   (Comanche's VGTIG turn) to table 7-V's orbits, the timeline (the loss and acquisition of
   signal, McCandless's calls), and the flight's `Outcome::LunarOrbit` or `NoLoi` with a score.
+- **Undocking and DOI** (`doi`, `undocking`, `FlightPhase::Undocking`, APS-123): phase 05's
+  start state flown back to 100:12:00 with Columbia 40 ft ahead, the DOI PAD solved on that
+  orbit (TIG, N81, apsides), the ground (`undocking::Ground`: the Flight Journal's calls, the
+  uplinks, Columbia's separation, the loss and acquisition of signal, the burn as flown), the
+  jumps (`Flight::jump`), the manual throttle (`Crew.throttle`), and `Outcome::DescentOrbit` or
+  `NoDoi` with a score on the perilune and the end miss.
 - **CM navigation** (`optics`, `stars`, APS-112): the optics (`optics::Optics`: shaft and
   trunnion on Comanche's NB1NB2 geometry, the mode switch, the hand controller, the error
   counters the computer's drive fills; `optics::view` projects the sky into the telescope or the
