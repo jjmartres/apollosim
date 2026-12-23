@@ -31,7 +31,7 @@ on its own branch, and governed by the project constitution (APS-2).
 | Key | Epic | Release | Points |
 | --- | --- | --- | --- |
 | [APS-1](#aps-1--epic-project-foundations--spec-driven-workflow) | Project foundations & spec-driven workflow | v0.1 | 32 |
-| [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 37 |
+| [APS-10](#aps-10--epic-tui-shell--design-system) | TUI shell & design system | v0.1 | 40 |
 | [APS-20](#aps-20--epic-dsky) | DSKY | v0.1 | 21 |
 | [APS-30](#aps-30--epic-simplified-lunar-guidance-computer) | Simplified Lunar Guidance Computer | v0.2 | 52 |
 | [APS-40](#aps-40--epic-lm-flight-dynamics) | LM flight dynamics | v0.2 | 37 |
@@ -490,6 +490,35 @@ exact keys, so that every mission is fun to fly without knowing the checklists b
 a `Situation` the flight builds, so they read only what the player sees; every scripted crew
 checks, before each PRO, ENTR, load, ABORT STAGE, jump or MARK, that the hint names it. The
 mission select footer lists `h hints`; the cockpit's key bar leaves it to the help.
+
+### APS-116 · [Bug] Display fixes: round art, wrapped mission log, engine names
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Medium |
+| Story points | 3 |
+| Labels | `tui`, `bug` |
+| Depends on | APS-13, APS-70, APS-104 |
+
+**Bug:** reported on v0.3.0 (2026-12-23). The half-block art assumed cells twice as tall as wide,
+so on a terminal with taller cells (about 2.57 there) the Moon and the Earth looked stretched; the
+mission log cut CAPCOM's call-outs at the panel's edge; the translunar and entry logs said
+"Descent engine on" for the S-IVB and SPS burns.
+
+**Acceptance criteria**
+
+- The terminal's cell ratio is read at start and on resize from its size in pixels; without a
+  usable report (zero, or outside 1 to 4) the ratio is 2, the old look.
+- The Earthrise art, the translunar map, the sextant view and the window's terrain view draw round
+  things round at any ratio; nothing changes at the default ratio.
+- Long log entries wrap under their text; the newest entries that fit are shown, the newest whole.
+- The cruise log names the S-IVB for TLI and the SPS for the command module's burns.
+
+**Delivered** (specs/116-display-fixes): as noted. The ratio is measured with the terminal's
+window size in pixels (crossterm), only by the program itself, so tests draw at the default; it
+reaches the widgets through `Theme::cell_ratio`, and the art scales its rows by
+`Theme::pixel_aspect`. The `Timeline` widget wraps and picks the entries itself.
 
 ---
 

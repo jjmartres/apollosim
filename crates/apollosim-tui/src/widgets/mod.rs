@@ -104,7 +104,8 @@ pub use optics_view::{OpticsScene, OpticsView};
 pub use panel::Panel;
 pub use pill::{CAP_L, CAP_R, PLAIN_CAP_L, PLAIN_CAP_R, Pill};
 pub use propulsion::{
-    LogLine, PropulsionPanel, PropulsionReading, QuantityMonitor, ascent_log_lines, log_lines,
+    LogLine, PropulsionPanel, PropulsionReading, QuantityMonitor, ascent_log_lines,
+    cruise_log_lines, log_lines,
 };
 pub use reentry::{EntryMap, EntryPanel, EntryReading, EntryScene};
 pub use reference::ReferencePanel;

@@ -31,18 +31,19 @@ use apollosim_sim::{
 use apollosim_tui::{
     color::{ColorDepth, reduce},
     layout::{self, Cockpit, Mode, TooSmall, View},
-    theme::{Flavor, Theme},
+    theme::{DEFAULT_CELL_RATIO, Flavor, Theme},
     widgets::{
         ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, CruiseDebriefView, CruiseMap,
         CruisePanel, CruiseReading, CruiseScene, DebriefView, DebuggerPanel, Dsky, Entry, EntryMap,
         EntryPanel, EntryReading, EntryScene, Fdai, FdaiReading, HelpOverlay, Hint, KeyHints,
         MissionSelect, ModeSelect, NextLine, OpticsScene, OpticsView, Panel, Pill, Pixels,
         PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
-        ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on, key_at,
-        log_lines,
+        ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on,
+        cruise_log_lines, key_at, log_lines,
     },
 };
 
+use crate::caps;
 use crate::keys::{self, Action, Control, OpticsKey};
 use crate::settings::{self, Screen, Setting};
 use color_eyre::Result;
@@ -71,6 +72,9 @@ pub struct Look {
     pub depth: ColorDepth,
     /// Whether the NEXT hints show; `h` toggles them (APS-115).
     pub hints: bool,
+    /// Whether the terminal's cell ratio is measured, at start and on each resize (APS-116); off
+    /// in tests, whose backend reports no real pixels, so that they draw at the default ratio.
+    pub measure_cells: bool,
 }
 
 /// Where a run starts: the screen, and the alarms option's first setting.
@@ -149,6 +153,9 @@ where
         saved,
         ..App::default()
     };
+    if app.look.measure_cells {
+        app.cell_ratio = Some(caps::probe());
+    }
     let mut frames = 0;
     let mut last = now();
     let mut deadline = last;
@@ -197,6 +204,9 @@ where
         }
         let mut wait = deadline.saturating_sub(now());
         while let Some(event) = next_event(wait)? {
+            if matches!(event, Event::Resize(..)) && app.look.measure_cells {
+                app.cell_ratio = Some(caps::probe());
+            }
             match app.handle(&event) {
                 Flow::Quit => {
                     return Ok(Stats {
@@ -236,6 +246,8 @@ struct App {
     sim: Simulation,
     time: TimeControl,
     look: Look,
+    /// The terminal's cell ratio when measured (APS-116); `None` draws at the default ratio.
+    cell_ratio: Option<f64>,
     /// The mission select screen, the cockpit or the DSKY sandbox.
     screen: Screen,
     /// The phase chosen on the mission select screen, an index in the mission's phases.
@@ -922,7 +934,9 @@ impl App {
 /// open, then maps the colours to the terminal's depth.
 fn draw(frame: &mut Frame, app: &App) {
     let look = app.look;
-    let t = Theme::new(look.flavor).with_nerd_font(look.nerd_font);
+    let t = Theme::new(look.flavor)
+        .with_nerd_font(look.nerd_font)
+        .with_cell_ratio(app.cell_ratio.unwrap_or(DEFAULT_CELL_RATIO));
     let area = frame.area();
     let buf = frame.buffer_mut();
     buf.set_style(area, Style::new().bg(t.crust).fg(t.text));
@@ -1301,11 +1315,7 @@ fn instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, flight: &Fli
     } else {
         log_lines(flight.events.events())
     };
-    let shown = usize::from(log.height).div_ceil(2);
-    let entries: Vec<Entry> = lines[lines.len().saturating_sub(shown)..]
-        .iter()
-        .map(|l| l.entry())
-        .collect();
+    let entries: Vec<Entry> = lines.iter().map(|l| l.entry()).collect();
     Timeline::new(t, &entries).render(log, buf);
 }
 
@@ -1449,12 +1459,8 @@ fn cruise_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, cruis
     };
     CruisePanel::new(t, reading).render(propulsion, buf);
     let log = instrument(buf, t, c.log, "MISSION LOG", t.mauve);
-    let lines = log_lines(cruise.events.events());
-    let shown = usize::from(log.height).div_ceil(2);
-    let entries: Vec<Entry> = lines[lines.len().saturating_sub(shown)..]
-        .iter()
-        .map(|l| l.entry())
-        .collect();
+    let lines = cruise_log_lines(cruise.events.events());
+    let entries: Vec<Entry> = lines.iter().map(|l| l.entry()).collect();
     Timeline::new(t, &entries).render(log, buf);
 }
 
@@ -1509,12 +1515,8 @@ fn entry_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, cruise: &Cruise) 
     };
     EntryPanel::new(t, reading).render(panel, buf);
     let log = instrument(buf, t, c.log, "MISSION LOG", t.mauve);
-    let lines = log_lines(cruise.events.events());
-    let shown = usize::from(log.height).div_ceil(2);
-    let entries: Vec<Entry> = lines[lines.len().saturating_sub(shown)..]
-        .iter()
-        .map(|l| l.entry())
-        .collect();
+    let lines = cruise_log_lines(cruise.events.events());
+    let entries: Vec<Entry> = lines.iter().map(|l| l.entry()).collect();
     Timeline::new(t, &entries).render(log, buf);
 }
 
@@ -1845,6 +1847,7 @@ mod tests {
             nerd_font: true,
             depth: ColorDepth::TrueColor,
             hints: false,
+            measure_cells: false,
         };
         run_look(look, script)
     }
@@ -2231,6 +2234,7 @@ mod tests {
                 nerd_font,
                 depth,
                 hints: false,
+                measure_cells: false,
             };
             let (terminal, _, _) = run_look(look, vec![(secs(0.1), press(KeyCode::Char('q')))]);
             assert!(screen(&terminal).contains(line), "{}", screen(&terminal));
@@ -3425,6 +3429,51 @@ mod tests {
         app.select_key(KeyCode::Char('m'));
         app.select_key(KeyCode::Enter);
         assert!(app.cruise.is_none());
+    }
+
+    #[test]
+    fn the_translunar_log_shows_capcom_whole_and_names_the_s_ivb() {
+        let mut app = App {
+            chosen: TRANSLUNAR,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        let cruise = app.cruise.as_mut().unwrap();
+        while cruise.get().to_string().as_str() < "002:46:30" {
+            cruise.step();
+        }
+        let lines = cruise_log_lines(cruise.events.events());
+        let newest = lines.last().unwrap().text.clone();
+        assert!(
+            newest.starts_with("CAPCOM:") && newest.len() > 60,
+            "{newest}"
+        );
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let content = screen(&terminal);
+        assert!(lines.iter().any(|l| l.text == "S-IVB engine on"));
+        assert!(!lines.iter().any(|l| l.text.starts_with("Descent")));
+        // Every word of the newest call-out is on screen, its last one included.
+        let last = newest.split(' ').next_back().unwrap();
+        assert!(content.contains(last), "{last}\n{content}");
+    }
+
+    #[test]
+    fn the_measured_cell_ratio_reaches_the_art() {
+        let drawn = |cell_ratio: Option<f64>| {
+            let app = App {
+                cell_ratio,
+                ..App::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+            terminal.draw(|f| draw(f, &app)).unwrap();
+            terminal.backend().buffer().clone()
+        };
+        // Not measured (the tests' look): the default ratio, as before.
+        assert!(!Look::default().measure_cells);
+        assert_eq!(drawn(None), drawn(Some(DEFAULT_CELL_RATIO)));
+        // Measured tall cells: the Earthrise art is painted for them.
+        assert_ne!(drawn(None), drawn(Some(2.57)));
     }
 
     #[test]

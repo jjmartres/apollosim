@@ -115,6 +115,8 @@ pub struct Camera {
     pub focal: f64,
     /// The image's centre, in displayed pixels from the top-left corner.
     pub centre: (f64, f64),
+    /// The height of a displayed pixel over its width (APS-116): 1.0 from [`Camera::new`].
+    pub aspect: f64,
 }
 
 impl Camera {
@@ -129,12 +131,21 @@ impl Camera {
             up: Vec3::new(ce, se * sh, -se * ch),
             focal: (w as f64 / 2.0) / (fov / 2.0).tan(),
             centre: (w as f64 / 2.0, h as f64 / 2.0),
+            aspect: 1.0,
         }
+    }
+
+    /// The same camera for displayed pixels `aspect` times taller than wide, so that the image
+    /// keeps its proportions on screen (see [`Theme::pixel_aspect`](crate::theme::Theme)).
+    pub fn with_aspect(self, aspect: f64) -> Camera {
+        Camera { aspect, ..self }
     }
 
     /// The body direction (not unit) through the image point (`x`, `y`).
     pub fn ray(&self, x: f64, y: f64) -> Vec3 {
-        self.up * (self.centre.1 - y) + self.right * (x - self.centre.0) + self.forward * self.focal
+        self.up * ((self.centre.1 - y) * self.aspect)
+            + self.right * (x - self.centre.0)
+            + self.forward * self.focal
     }
 
     /// Where the body direction `d` appears in the image, if it lies ahead of the camera.
@@ -144,7 +155,7 @@ impl Camera {
             let k = self.focal / z;
             (
                 self.centre.0 + k * d.dot(self.right),
-                self.centre.1 - k * d.dot(self.up),
+                self.centre.1 - k * d.dot(self.up) / self.aspect,
             )
         })
     }
@@ -264,7 +275,8 @@ impl<'a> TerrainView<'a> {
         }
         let shown = |px: usize, py: usize| inside.is_none_or(|m| m[py * w + px]);
         let sky = rgb(self.theme.void());
-        let camera = Camera::new(self.heading, self.elevation, self.fov, w, h);
+        let camera = Camera::new(self.heading, self.elevation, self.fov, w, h)
+            .with_aspect(self.theme.pixel_aspect());
         // The camera in the simulation frame.
         let world = Camera {
             forward: self.attitude.rotate(camera.forward),
@@ -596,6 +608,28 @@ mod tests {
         )
         .fov(1.0)
         .paint(&mut empty);
+    }
+
+    #[test]
+    fn a_camera_for_tall_pixels_keeps_angles_square_on_screen() {
+        let square = Camera::new(0.0, 0.0, 1.0, 100, 72);
+        let tall = square.with_aspect(1.285);
+        // Its rays project back.
+        for (x, y) in [(3.0, 5.0), (50.0, 36.0), (90.0, 60.0)] {
+            let (px, py) = tall.project(tall.ray(x, y) * 2.0).unwrap();
+            assert!((px - x).abs() < 1e-9 && (py - y).abs() < 1e-9);
+        }
+        // Five degrees left and five degrees up: as many pixel widths on screen.
+        let five = 5.0_f64.to_radians();
+        let (lx, _) = tall.project(direction(five, 0.0)).unwrap();
+        let (_, uy) = tall.project(direction(0.0, five)).unwrap();
+        let (across, down) = (50.0 - lx, (36.0 - uy) * 1.285);
+        assert!((across - down).abs() < 1e-6, "{across} {down}");
+        // The rows shrink by the aspect; the columns do not change.
+        let (sx, sy) = square.project(direction(five, five)).unwrap();
+        let (tx, ty) = tall.project(direction(five, five)).unwrap();
+        assert!((sx - tx).abs() < 1e-9);
+        assert!(((36.0 - sy) / (36.0 - ty) - 1.285).abs() < 1e-9);
     }
 
     #[test]

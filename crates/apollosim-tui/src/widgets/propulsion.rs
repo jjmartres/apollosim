@@ -17,9 +17,12 @@
 use apollosim_agc::dsky::Light;
 use apollosim_sim::{
     capcom::Callout,
+    cruise::world::TLI_CUTOFF,
     dps::Propellant,
     events::{Event, EventKind},
 };
+use std::time::Duration;
+
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -209,10 +212,32 @@ pub fn ascent_log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<
     log_lines_of(events, "Ascent")
 }
 
+/// The lines of a command module flight's `events` (APS-104, APS-105; APS-116): as
+/// [`log_lines`], the engine the S-IVB up to a minute after the TLI cutoff, the SPS afterwards.
+/// The first SPS burn, the evasive manoeuvre, comes more than an hour after TLI.
+pub fn cruise_log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine> {
+    let sivb_until = TLI_CUTOFF + Duration::from_secs(60);
+    lines_of(events, |e| {
+        if e.met.elapsed() <= sivb_until {
+            "S-IVB"
+        } else {
+            "SPS"
+        }
+    })
+}
+
 fn log_lines_of<'a>(events: impl IntoIterator<Item = &'a Event>, engine: &str) -> Vec<LogLine> {
+    lines_of(events, |_| engine)
+}
+
+fn lines_of<'a, 'e>(
+    events: impl IntoIterator<Item = &'a Event>,
+    engine_of: impl Fn(&Event) -> &'e str,
+) -> Vec<LogLine> {
     events
         .into_iter()
         .map(|e| {
+            let engine = engine_of(e);
             let (text, tone) = match e.kind {
                 EventKind::Program(p) => (format!("P{p:02}"), Tone::Info),
                 EventKind::Light {
@@ -524,6 +549,39 @@ mod tests {
             },
         }]);
         assert_eq!(spare[0].text, "Spare light off");
+    }
+
+    #[test]
+    fn the_cruise_log_names_the_s_ivb_then_the_sps() {
+        let at = |secs: u64, on: bool| Event {
+            met: SimClock::at(Duration::from_secs(secs)),
+            kind: EventKind::Engine(on),
+        };
+        let tli = TLI_CUTOFF.as_secs();
+        let events = [
+            at(tli - 347, true),
+            at(tli, false),
+            at(tli + 6000, true),
+            at(tli + 6003, false),
+        ];
+        let texts: Vec<String> = cruise_log_lines(&events)
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "S-IVB engine on",
+                "S-IVB engine off",
+                "SPS engine on",
+                "SPS engine off"
+            ]
+        );
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("Descent") || t.contains("Ascent"))
+        );
     }
 
     #[test]

@@ -79,7 +79,8 @@ impl<'a> MissionSelect<'a> {
 /// The art as last painted: where, in which flavor, and its cells.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ArtCache {
-    key: Option<(Rect, Flavor)>,
+    /// The area, the flavor and the cell ratio's bits the cells were painted for.
+    key: Option<(Rect, Flavor, u64)>,
     cells: Vec<Cell>,
 }
 
@@ -438,7 +439,7 @@ fn earthrise(buf: &mut Buffer, t: &Theme, area: Rect, cache: &mut ArtCache) {
     let panel = Panel::new(t, "Earthrise").accent(t.blue).focused(false);
     let canvas = panel.block().inner(area);
     panel.render(area, buf);
-    let key = Some((canvas, t.flavor));
+    let key = Some((canvas, t.flavor, t.cell_ratio.to_bits()));
     let cells = canvas.positions();
     if cache.key == key {
         for (position, cell) in cells.zip(&cache.cells) {
@@ -452,15 +453,18 @@ fn earthrise(buf: &mut Buffer, t: &Theme, area: Rect, cache: &mut ArtCache) {
     caption(buf, t, canvas);
 }
 
-/// The Moon, the Earth and the stars in `canvas`.
+/// The Moon, the Earth and the stars in `canvas`, in units of a pixel's width: a pixel row is
+/// [`Theme::pixel_aspect`] units tall, so that the bodies are round on screen (APS-116).
 fn paint(buf: &mut Buffer, t: &Theme, canvas: Rect) {
+    let aspect = t.pixel_aspect();
     let w = f64::from(canvas.width);
-    let h = f64::from(canvas.height) * 2.0;
+    let h = f64::from(canvas.height) * 2.0 * aspect;
     let (mx, my, mr) = (w * 0.42, h * 0.68, h * 0.52);
     let (ex, ey, er) = (w * 0.80, h * 0.20, h * 0.09);
     let light = (-0.62f64, -0.30f64, 0.72f64);
     let void = t.void();
-    HalfBlocks::new(t, |t: &Theme, x: f64, y: f64| {
+    HalfBlocks::new(t, |t: &Theme, x: f64, row: f64| {
+        let y = row * aspect;
         let (dx, dy) = ((x - mx) / mr, (y - my) / mr);
         let d2 = dx * dx + dy * dy;
         if d2 < 1.0 {
@@ -476,7 +480,7 @@ fn paint(buf: &mut Buffer, t: &Theme, canvas: Rect) {
         if ux * ux + uy * uy < 1.0 {
             return earth(t, ux, uy);
         }
-        let s = hash(x as i64, y as i64, 7);
+        let s = hash(x as i64, row as i64, 7);
         if s.is_multiple_of(89) {
             return mix(void, star(t), 0.25 + unit(s) * 0.75);
         }
@@ -586,6 +590,49 @@ mod tests {
     use super::*;
     use crate::widgets::test_support::{snapshot_flavors, stays_inside};
     use apollosim_sim::mission::{FIRST, PHASES};
+
+    /// The Earth's extent in the Earthrise art painted at `ratio`: (columns, pixel rows).
+    fn earth_extent(ratio: f64) -> (usize, usize) {
+        let t = Theme::default().with_cell_ratio(ratio);
+        let area = Rect::new(0, 0, 120, 30);
+        let mut buf = Buffer::empty(area);
+        paint(&mut buf, &t, area);
+        let blue = |c: Color| matches!(c, Color::Rgb(r, _, b) if i16::from(b) - i16::from(r) > 40);
+        let mut pixels = Vec::new();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                let cell = &buf[(x, y)];
+                for (half, color) in [(0, cell.fg), (1, cell.bg)] {
+                    // The Earth is in the upper right; stars elsewhere are single pixels.
+                    if x > 80 && blue(color) {
+                        pixels.push((usize::from(x), usize::from(y) * 2 + half));
+                    }
+                }
+            }
+        }
+        let span = |v: Vec<usize>| v.iter().max().unwrap() - v.iter().min().unwrap() + 1;
+        (
+            span(pixels.iter().map(|p| p.0).collect()),
+            span(pixels.iter().map(|p| p.1).collect()),
+        )
+    }
+
+    #[test]
+    fn the_earth_keeps_its_shape_on_screen_whatever_the_cell_ratio() {
+        // Square pixels at the default ratio: the lit Earth's width over its height as painted
+        // until APS-116 (its night side is dark, so the lit part is narrower than tall).
+        let (columns, rows) = earth_extent(2.0);
+        let shape = columns as f64 / rows as f64;
+        for ratio in [2.57, 3.2] {
+            let (c, r) = earth_extent(ratio);
+            // On screen a pixel row is ratio / 2 pixel widths tall.
+            let on_screen = c as f64 / (r as f64 * ratio / 2.0);
+            assert!(
+                (on_screen / shape - 1.0).abs() < 0.15,
+                "ratio {ratio}: {c} columns × {r} rows, {on_screen:.2} on screen, not {shape:.2}"
+            );
+        }
+    }
 
     fn draw(width: u16, height: u16, chosen: usize) -> Buffer {
         let t = Theme::default();
