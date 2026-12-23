@@ -138,14 +138,23 @@ pub const PHASES: [Phase; 9] = [
             alarms: &[],
         }),
     },
-    soon(
-        "04",
-        "Undocking & DOI",
-        "LM · P30 P40",
-        "Undocking & descent orbit insertion",
-        "Eagle separates from Columbia and lowers its orbit to 50 000 ft above the landing \
-         site.",
-    ),
+    Phase {
+        number: "04",
+        name: "Undocking & DOI",
+        programs: "LM · P30 P40",
+        heading: "Undocking & descent orbit insertion — Eagle has wings",
+        briefing: "Eagle has just undocked from Columbia. j jumps to Houston's DOI PAD: load it \
+                   in P30 (V37E30E), then j to 15 minutes before TIG and fly it in P40 \
+                   (V37E40E, PRO then ENTR at V50N18, PRO at V99) with the descent engine \
+                   behind the Moon: 10% for 15 s, then ] to 40%. Null the residuals and coast \
+                   down to 50,000 ft, ten minutes before PDI.",
+        flight: Some(Flight {
+            difficulty: 3,
+            // Undocking 100:12:00 to phase 05's start, 102:23:05 [SRC-08, SRC-48].
+            minutes: 131,
+            alarms: &[],
+        }),
+    },
     Phase {
         number: "05",
         name: "Powered descent",
@@ -227,6 +236,19 @@ pub const TRANSLUNAR: usize = 1;
 /// The index of lunar orbit insertion (APS-122), flown on Apollo 11 only.
 pub const LUNAR_ORBIT: usize = 2;
 
+/// The index of undocking and DOI (APS-123), flown on Apollo 11 only.
+pub const UNDOCKING: usize = 3;
+
+/// Undocking and DOI as a phase still to come, for the missions that do not fly it yet.
+const UNDOCKING_SOON: Phase = soon(
+    "04",
+    "Undocking & DOI",
+    "LM · P30 P40",
+    "Undocking & descent orbit insertion",
+    "Eagle separates from Columbia and lowers its orbit to 50 000 ft above the landing \
+     site.",
+);
+
 /// Lunar orbit insertion as a phase still to come, for the missions that do not fly it yet.
 const LUNAR_ORBIT_SOON: Phase = soon(
     "03",
@@ -303,6 +325,7 @@ pub const PHASES_12: [Phase; 9] = {
     };
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
+    phases[UNDOCKING] = UNDOCKING_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases[ENTRY] = ENTRY_SOON;
@@ -328,6 +351,7 @@ pub const PHASES_14: [Phase; 9] = {
     };
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
+    phases[UNDOCKING] = UNDOCKING_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases[ENTRY] = ENTRY_SOON;
@@ -895,6 +919,7 @@ mod tests {
             [
                 "Translunar injection",
                 "Lunar orbit insertion",
+                "Undocking & DOI",
                 "Powered descent",
                 "Ascent to orbit",
                 "Rendezvous & docking",
@@ -906,6 +931,8 @@ mod tests {
         assert_eq!(PHASES[TRANSLUNAR].number, "02");
         assert_eq!(PHASES[LUNAR_ORBIT].number, "03");
         assert!(PHASES[LUNAR_ORBIT].briefing.contains("V37E30E"));
+        assert_eq!(PHASES[UNDOCKING].number, "04");
+        assert!(PHASES[UNDOCKING].briefing.contains("V37E40E"));
         assert_eq!(PHASES[ASCENT].number, "07");
         assert_eq!(PHASES[RENDEZVOUS].number, "08");
         for phases in [&PHASES_12, &PHASES_14] {

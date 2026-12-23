@@ -57,6 +57,8 @@ AGC emulator (`emulator`, APS-80, in progress):
   in lunar orbit, APSFLAG, the mass, the clock and ATIGINC (15 min); the reference frame is the
   simulation's turned a quarter about X, the orbit's normal on −Z as Luminary's Lambert routine
   expects of a lunar orbit, the REFSMMAT keeping the stable member on the simulation frame.
+  `Luminary::apollo11_doi(&Orbit)` (APS-123): the same orbit set-up for undocking and DOI, with
+  `uplink_orbit` for Houston's state vectors and `set_get` for the jumps.
 - The rendezvous radar and the THC (APS-103) as hardware: the antenna's shaft and trunnion on the
   CDUS/CDUT counters, the drive through the error counters (channels 12 and 14), lock-on on
   channel 12 bit 14, RR DATA GOOD, range scale and power on channel 33, the range and range rate
@@ -249,6 +251,14 @@ Simplified Lunar Guidance Computer (`simplified`):
   body axes (V16N85: blank at TIG − 35 s, flashing at TIG, PRO ends). Conics (`conic`):
   universal-variable Kepler, short-way Lambert, apsides and elevation angle. The DAP gains
   translation jets (4 for ±X, 2 for ±Y and ±Z) with the attitude held.
+- P30 and P40, DOI with the descent engine (`p40`; Luminary099 `P30-P37.agc`, `P40-P47.agc`;
+  APS-123), on Luminary's flow as the emulator shows it: P30 takes TIG (V06N33) and the ΔV in
+  local vertical axes (V06N81), shows the apsides (V06N42) and V16N45, and ends with V37
+  flashing; P40 asks for the burn attitude (V50N18: PRO turns, ENTR accepts), counts down on
+  V06N40 (blank at TIG − 35 s), ullages from TIG − 7.6 s, flashes V99 at TIG − 5 s and lights the
+  engine at its minimum throttle; the velocity to gain is cut by the PIPAs' sensed ΔV and the
+  engine cut off a quarter second early for its tail-off; V16N85 shows the residuals. The crew's
+  manual throttle (`Crew.throttle`) adds to the computer's command, as the DPS takes the higher.
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);

@@ -285,12 +285,23 @@ fn lines_of<'a, 'e>(
                         | Callout::TliCutoff
                         | Callout::CopiedResiduals
                         | Callout::ClearedForLanding
+                        | Callout::Wings
+                        | Callout::GoForSeparation
+                        | Callout::GoForDoi
                         | Callout::Splashdown => Tone::Good,
                         Callout::Fuel(_)
                         | Callout::LowLevel
                         | Callout::WorkaroundBeforeTig
                         | Callout::WorkaroundAfterIgnition => Tone::Warn,
                         Callout::ThrottleDown
+                        | Callout::LoadsForYou
+                        | Callout::DoiPad { .. }
+                        | Callout::PdiPad
+                        | Callout::ThroughWithTheComputer
+                        | Callout::TakeCare
+                        | Callout::StateVectorForYou
+                        | Callout::TwelveMinutes
+                        | Callout::ThreeMinutesToLos
                         | Callout::LookingGreat(_)
                         | Callout::LookingGood(_)
                         | Callout::CopyP64

@@ -38,6 +38,7 @@ use apollosim_agc::{
 
 use crate::{
     capcom::{Callout, Capcom, Situation, latest_alarm},
+    doi,
     dps::{self, Dps},
     events::{EventKind, EventLog, Observation},
     insertion::Insertion,
@@ -51,7 +52,11 @@ use crate::{
     terrain::Terrain,
     time::{STEP, SimClock},
     touchdown::{FOOTPAD_DEPTH, Outcome},
+    undocking::{Action, Ground},
 };
+
+/// Phase 04's jump before DOI goes this long before its TIG (APS-123).
+pub const UNDOCKING_JUMP_LEAD: Duration = Duration::from_secs(15 * 60);
 
 /// One foot, m.
 const FT: f64 = 0.3048;
@@ -155,6 +160,7 @@ impl Options {
             (FlightPhase::Translunar, _, _) => crate::cruise::world::START,
             (FlightPhase::Entry, _, _) => crate::cruise::reentry::START,
             (FlightPhase::LunarOrbit, _, _) => crate::cruise::lunar::START,
+            (FlightPhase::Undocking, _, _) => crate::doi::START,
             _ => self.mission.descent().start(),
         }
     }
@@ -167,6 +173,7 @@ impl Options {
             | FlightPhase::Rendezvous
             | FlightPhase::Translunar
             | FlightPhase::LunarOrbit
+            | FlightPhase::Undocking
             | FlightPhase::Entry => None,
         }
     }
@@ -179,8 +186,14 @@ impl Options {
             | FlightPhase::Ascent
             | FlightPhase::Translunar
             | FlightPhase::LunarOrbit
+            | FlightPhase::Undocking
             | FlightPhase::Entry => None,
         }
+    }
+
+    /// Whether this is undocking and descent orbit insertion (APS-123).
+    pub fn undocking(&self) -> bool {
+        self.phase == FlightPhase::Undocking
     }
 }
 
@@ -203,6 +216,8 @@ pub enum FlightPhase {
     /// Phase 03: lunar orbit insertion, LOI-1 and LOI-2, in the command module (APS-122),
     /// flown by [`crate::cruise::Cruise`].
     LunarOrbit,
+    /// Phase 04: undocking and descent orbit insertion, in the lunar module (APS-123).
+    Undocking,
 }
 
 impl FlightPhase {
@@ -510,6 +525,7 @@ impl Recording {
             FlightPhase::Translunar => Some("translunar"),
             FlightPhase::Entry => Some("entry"),
             FlightPhase::LunarOrbit => Some("loi"),
+            FlightPhase::Undocking => Some("doi"),
         };
         if let Some(phase) = phase {
             text = text.replacen(" site_update=", &format!(" phase={phase} site_update="), 1);
@@ -598,6 +614,7 @@ impl Recording {
             Some((_, "translunar")) if mission == Mission::Apollo11 => FlightPhase::Translunar,
             Some((_, "entry")) if mission == Mission::Apollo11 => FlightPhase::Entry,
             Some((_, "loi")) if mission == Mission::Apollo11 => FlightPhase::LunarOrbit,
+            Some((_, "doi")) if mission == Mission::Apollo11 => FlightPhase::Undocking,
             Some((_, v)) => return Err(format!("line {n}: phase={v}")),
         };
         let options = Options {
@@ -631,7 +648,9 @@ impl Recording {
                     None => return Err(format!("line {n}: key {rest}")),
                 },
                 (Some("crew"), rest) => Act::Crew(crew_from(rest, n)?),
-                (Some("jump"), "") if phase.command_module() => Act::Jump,
+                (Some("jump"), "") if phase.command_module() || phase == FlightPhase::Undocking => {
+                    Act::Jump
+                }
                 (Some("optics"), rest) if phase.command_module() => {
                     Act::Optics(OpticsControls::from_text(rest, n)?)
                 }
@@ -665,6 +684,7 @@ fn crew_text(c: &Crew) -> String {
         rhc_clicks,
         rhc,
         thc,
+        throttle,
     } = *c;
     let bit = u8::from;
     let mode = match mode_control {
@@ -678,9 +698,15 @@ fn crew_text(c: &Crew) -> String {
     } else {
         String::new()
     };
+    // The manual throttle only when set (APS-123), in whole percent.
+    let throttle = if throttle > 0.0 {
+        format!(" throttle={}", (throttle * 100.0).round() as i64)
+    } else {
+        String::new()
+    };
     format!(
         "abort={} abort_stage={} engine_armed={} auto_throttle={} lgc={} pgncs={} mode={mode} \
-         rod={rod_clicks} clicks={},{},{} rhc={},{},{}{thc}",
+         rod={rod_clicks} clicks={},{},{} rhc={},{},{}{thc}{throttle}",
         bit(abort),
         bit(abort_stage),
         bit(engine_armed),
@@ -738,7 +764,15 @@ fn crew_from(text: &str, n: usize) -> Result<Crew, String> {
     } else {
         Translation::default()
     };
+    let throttle = match words.iter().find(|(name, _)| *name == "throttle") {
+        Some((_, v)) => match number(v, n)? {
+            p @ 0..=100 => f64::from(p) / 100.0,
+            _ => return Err(format!("line {n}: throttle={v}")),
+        },
+        None => 0.0,
+    };
     Ok(Crew {
+        throttle,
         abort: bit("abort")?,
         abort_stage: bit("abort_stage")?,
         engine_armed: bit("engine_armed")?,
@@ -832,6 +866,8 @@ pub struct Flight {
     burns: Burns,
     /// The THC axes held by [`Flight::thc`]: the direction and the step it is released at.
     thc_held: [Option<(i8, u64)>; 3],
+    /// In phase 04: the ground and the DOI burn (APS-123).
+    undocking: Option<Box<Ground>>,
 }
 
 impl Flight {
@@ -876,6 +912,9 @@ impl Flight {
         }
         if let Some(rendezvous) = options.rendezvous() {
             return Self::seeded_rendezvous(options, seed, rendezvous);
+        }
+        if options.undocking() {
+            return Self::seeded_undocking(options, seed);
         }
         let descent = options.mission.descent();
         let start = initial_state(descent, options.fuel);
@@ -950,6 +989,7 @@ impl Flight {
             insertion: None,
             burns: Burns::default(),
             thc_held: [None; 3],
+            undocking: None,
         };
         // V37E63E: the crew selects the braking phase program.
         for key in [
@@ -1046,6 +1086,7 @@ impl Flight {
             insertion: None,
             burns: Burns::default(),
             thc_held: [None; 3],
+            undocking: None,
         };
         // V37E12E: the crew selects powered ascent guidance.
         for key in [
@@ -1133,10 +1174,241 @@ impl Flight {
             insertion: None,
             burns: Burns::default(),
             thc_held: [None; 3],
+            undocking: None,
         };
         flight.observe();
         flight.sample();
         flight
+    }
+
+    /// Phase 04 (APS-123): Eagle just undocked from Columbia at 100:12:00, Columbia alongside
+    /// and 40 ft ahead; the descent stage attached; the computer in P00 with both state vectors,
+    /// its clock at GET.
+    fn seeded_undocking(options: Options, seed: u64) -> Self {
+        let start = doi::start_state(options.fuel);
+        let along = start.velocity * (1.0 / start.velocity.norm());
+        let csm = State {
+            position: start.position + along * (40.0 * FT),
+            ..start
+        };
+        let mut sim = Simulation::new(start, Lm::default(), seed)
+            .with_target(csm)
+            .starting_at(SimClock::at(doi::START))
+            .in_orbit();
+        // The computer trims the engine (APS-46): the model's stand-in trim is off.
+        sim.model_mut()
+            .inner_mut()
+            .inner_mut()
+            .0
+            .set_auto_trim(false);
+        let at = |v: Vec3| [v.x, v.y, v.z];
+        let mass = start.masses.total();
+        let computer = match options.computer {
+            ComputerChoice::Simplified => {
+                let mut lgc = Lgc::new();
+                lgc.clock = doi::START;
+                lgc.navigation.set_mass(mass);
+                lgc.dap
+                    .set_deadband(apollosim_agc::simplified::WIDE_DEADBAND);
+                lgc.navigation.load(StateVector {
+                    position: at(start.position),
+                    velocity: at(start.velocity),
+                    epoch: doi::START,
+                });
+                lgc.load_target(at(csm.position), at(csm.velocity), doi::START);
+                Computer::Simplified(Box::new(lgc))
+            }
+            ComputerChoice::Luminary099 => {
+                Computer::Luminary(Box::new(Luminary::apollo11_doi(&Orbit {
+                    position: at(start.position),
+                    velocity: at(start.velocity),
+                    csm_position: at(csm.position),
+                    csm_velocity: at(csm.velocity),
+                    get: doi::START.as_secs_f64(),
+                    mass,
+                })))
+            }
+        };
+        *sim.crew_mut() = Crew {
+            engine_armed: true,
+            auto_throttle: true,
+            lgc_in_control: true,
+            mode_select_pgncs: true,
+            mode_control: ModeControl::Auto,
+            ..Crew::default()
+        };
+        let crew = *sim.crew();
+        let mut flight = Flight {
+            sim,
+            computer,
+            events: EventLog::new(),
+            capcom: Capcom::quiet(options.mission),
+            options,
+            recording: Recording {
+                options,
+                seed,
+                steps: 0,
+                acts: vec![],
+            },
+            last_crew: crew,
+            script: None,
+            trace: vec![],
+            rest: None,
+            site_updated: false,
+            ascent_lit: false,
+            insertion: None,
+            burns: Burns::default(),
+            thc_held: [None; 3],
+            undocking: Some(Box::default()),
+        };
+        flight.observe();
+        flight.sample();
+        flight
+    }
+
+    /// In phase 04, the ground and the DOI burn (APS-123).
+    pub fn undocking(&self) -> Option<&Ground> {
+        self.undocking.as_deref()
+    }
+
+    /// Phase 04's step (APS-123): the ground's calls and uplinks, Columbia's separation, the
+    /// DOI burn's record, the end.
+    fn undocking_step(&mut self, before: &State) {
+        let get = self.get().elapsed();
+        let met = self.sim.met();
+        let firing = self.sim.model().inner().inner().0.is_on();
+        let after = *self.sim.state();
+        let csm = self.sim.target().copied();
+        let fuel = self.options.fuel;
+        let Some(ground) = self.undocking.as_mut() else {
+            return;
+        };
+        let actions = ground.step(
+            get,
+            STEP.as_secs_f64(),
+            (before, &after),
+            firing,
+            csm.as_ref(),
+            fuel,
+        );
+        for action in actions {
+            match action {
+                Action::Call(callout) => self.events.record(met, EventKind::Capcom(callout)),
+                Action::Signal(acquired) => self.events.record(met, EventKind::Signal(acquired)),
+                Action::Uplink => self.uplink_undocking(),
+                Action::Separation(dv) => self.sim.push_target(dv),
+            }
+        }
+        if self.rest.is_some() {
+            return;
+        }
+        let Some(ground) = self.undocking.as_mut() else {
+            return;
+        };
+        let outcome = if get >= doi::END {
+            ground.end_miss = Some(doi::miss(&after, fuel));
+            let (_, perilune) = doi::apsides(after.position, after.velocity);
+            Some(if ground.burn.is_none() {
+                Outcome::NoDoi
+            } else if perilune < 0.0 {
+                Outcome::Crash
+            } else {
+                Outcome::DescentOrbit
+            })
+        } else if ground.burn.is_none() && !ground.burning() && get >= doi::TIG + doi::NO_DOI_AFTER
+        {
+            Some(Outcome::NoDoi)
+        } else {
+            None
+        };
+        if let Some(outcome) = outcome {
+            self.sim.end(outcome);
+            self.rest = Some(met);
+        }
+    }
+
+    /// Houston's uplink in phase 04: the LM's state vector and Columbia's, to the computer;
+    /// none during a burn.
+    fn uplink_undocking(&mut self) {
+        let get = self.get().elapsed();
+        let lm = *self.sim.state();
+        let csm = self.sim.target().copied().unwrap_or(lm);
+        let at = |v: Vec3| [v.x, v.y, v.z];
+        match &mut self.computer {
+            Computer::Simplified(lgc) => {
+                if lgc.external.stage == apollosim_agc::simplified::p40::Stage::Burning {
+                    return;
+                }
+                lgc.navigation.load(StateVector {
+                    position: at(lm.position),
+                    velocity: at(lm.velocity),
+                    epoch: get,
+                });
+                lgc.load_target(at(csm.position), at(csm.velocity), get);
+            }
+            Computer::Luminary(luminary) => {
+                luminary.uplink_orbit(
+                    get.as_secs_f64(),
+                    (at(lm.position), at(lm.velocity)),
+                    (at(csm.position), at(csm.velocity)),
+                );
+            }
+        }
+    }
+
+    /// Where a jump would go now in phase 04 (APS-123), or `None` when it is refused: during a
+    /// burn, past an unflown DOI, after the end. Before DOI: to the DOI PAD's read-up, then to
+    /// [`UNDOCKING_JUMP_LEAD`] before its TIG; after DOI: to the AOS, then to the end.
+    pub fn jump_target(&self) -> Option<Duration> {
+        let ground = self.undocking.as_deref()?;
+        if self.rest.is_some() || ground.burning() || self.sim.model().inner().inner().0.is_on() {
+            return None;
+        }
+        if let Some(lgc) = self.simplified() {
+            use apollosim_agc::simplified::p40::Stage;
+            if matches!(
+                lgc.external.stage,
+                Stage::Countdown | Stage::Enable | Stage::Burning
+            ) {
+                return None;
+            }
+        }
+        let now = self.get().elapsed();
+        let target = if ground.burn.is_some() {
+            if now < doi::AOS2 { doi::AOS2 } else { doi::END }
+        } else if now < doi::DOI_PAD {
+            doi::DOI_PAD
+        } else {
+            doi::TIG - UNDOCKING_JUMP_LEAD
+        };
+        (target > now).then_some(target)
+    }
+
+    /// Jumps to the next event (recorded), if allowed: both spacecraft coasted, the computer's
+    /// clock moved on and the state vectors uplinked. Whether it jumped.
+    pub fn jump(&mut self) -> bool {
+        if self.script.is_some() {
+            return false;
+        }
+        self.do_jump()
+    }
+
+    fn do_jump(&mut self) -> bool {
+        let Some(target) = self.jump_target() else {
+            return false;
+        };
+        self.recording.acts.push((self.recording.steps, Act::Jump));
+        let from = self.get().elapsed();
+        let lm = doi::coasted(self.sim.state(), from, target);
+        let csm = self.sim.target().map(|c| doi::coasted(c, from, target));
+        self.sim.relocate(lm, csm, SimClock::at(target));
+        match &mut self.computer {
+            Computer::Simplified(lgc) => lgc.clock = target,
+            Computer::Luminary(luminary) => luminary.set_get(target.as_secs_f64()),
+        }
+        self.uplink_undocking();
+        self.sample();
+        true
     }
 
     /// In a rendezvous, the burns flown so far (APS-103).
@@ -1309,6 +1581,7 @@ impl Flight {
             return;
         }
         let n = self.recording.steps;
+        let mut jumps = 0;
         if let Some((recording, next, crew)) = &mut self.script {
             let mut keys = vec![];
             while let Some(&(at, act)) = recording.acts.get(*next)
@@ -1317,13 +1590,17 @@ impl Flight {
                 match act {
                     Act::Key(input) => keys.push(input),
                     Act::Crew(c) => *crew = c,
-                    Act::Jump | Act::Optics(_) | Act::Mark { .. } => {}
+                    Act::Jump => jumps += 1,
+                    Act::Optics(_) | Act::Mark { .. } => {}
                 }
                 *next += 1;
             }
             let crew = *crew;
             for input in keys {
                 self.press(input);
+            }
+            for _ in 0..jumps {
+                self.do_jump();
             }
             *self.sim.crew_mut() = crew;
         }
@@ -1349,6 +1626,9 @@ impl Flight {
         }
         let before = *self.sim.state();
         self.sim.step(self.computer.agc_mut());
+        if self.options.undocking() {
+            self.undocking_step(&before);
+        }
         if self.options.rendezvous().is_some() {
             let get = self.get().elapsed().as_secs_f64();
             let translating = self.sim.crew().thc.active();
@@ -1466,6 +1746,11 @@ impl Flight {
         let (context, burning, over) = match self.options.phase {
             FlightPhase::Ascent => (Context::Ascent, self.aps().is_on(), self.rest.is_some()),
             FlightPhase::Rendezvous => (Context::Rendezvous, false, self.rest.is_some()),
+            FlightPhase::Undocking => (
+                Context::Undocking,
+                self.sim.model().inner().inner().0.is_on(),
+                self.rest.is_some(),
+            ),
             _ => (
                 Context::Descent(self.options.mission),
                 self.sim.model().inner().inner().0.is_on(),
@@ -1478,8 +1763,11 @@ impl Flight {
             program: self.program(),
             alarm: latest_alarm(self.alarms()),
             get: self.get().elapsed(),
-            pad: None,
-            jump: false,
+            pad: self.undocking.as_deref().and_then(|g| {
+                let pad = g.pad.filter(|_| g.burn.is_none())?;
+                Some(crate::hints::PadLoads::new("DOI", doi::TIG, pad.dv_ft()))
+            }),
+            jump: self.jump_target().is_some(),
             events: Events {
                 burning,
                 burns_flown: self
@@ -2352,5 +2640,95 @@ mod tests {
         let text = recording.to_text();
         assert!(text.contains(" phase=loi "), "{text}");
         assert_eq!(Recording::from_text(&text), Ok(recording));
+    }
+
+    #[test]
+    fn undocking_saves_and_reads_back_as_phase_04() {
+        let options = Options {
+            phase: FlightPhase::Undocking,
+            ..Options::default()
+        };
+        assert!(!FlightPhase::Undocking.command_module());
+        assert!(options.undocking());
+        assert_eq!(options.start(), crate::doi::START);
+        let recording = Recording {
+            options,
+            seed: 0,
+            steps: 3,
+            acts: vec![(1, Act::Jump)],
+        };
+        let text = recording.to_text();
+        assert!(text.contains(" phase=doi "), "{text}");
+        assert_eq!(Recording::from_text(&text), Ok(recording));
+    }
+
+    #[test]
+    fn the_manual_throttle_is_recorded_and_read_back() {
+        let crew = Crew {
+            throttle: 0.4,
+            ..Crew::default()
+        };
+        let recording = Recording {
+            options: Options {
+                phase: FlightPhase::Undocking,
+                ..Options::default()
+            },
+            seed: 0,
+            steps: 3,
+            acts: vec![(1, Act::Crew(crew)), (2, Act::Crew(Crew::default()))],
+        };
+        let text = recording.to_text();
+        assert!(text.contains(" throttle=40"), "{text}");
+        assert_eq!(Recording::from_text(&text), Ok(recording));
+        assert!(Recording::from_text(&text.replace("throttle=40", "throttle=140")).is_err());
+    }
+
+    fn undocking() -> Flight {
+        Flight::new(Options {
+            phase: FlightPhase::Undocking,
+            ..Options::default()
+        })
+    }
+
+    #[test]
+    fn phase_04_jumps_to_the_pad_then_before_doi_and_replays_the_same() {
+        let mut flight = undocking();
+        assert_eq!(flight.get().elapsed(), doi::START);
+        assert_eq!(flight.jump_target(), Some(doi::DOI_PAD));
+        assert!(flight.jump());
+        assert_eq!(flight.get().elapsed(), doi::DOI_PAD);
+        for _ in 0..10 {
+            flight.step();
+        }
+        // The PAD read up on the flight's state.
+        assert!(flight.undocking().and_then(|g| g.pad).is_some());
+        assert_eq!(flight.jump_target(), Some(doi::TIG - UNDOCKING_JUMP_LEAD));
+        assert!(flight.jump());
+        flight.step();
+        // The missed calls and both uplinks come at once after a jump.
+        let uplinks = flight.undocking().unwrap();
+        assert!(uplinks.done(5) && uplinks.done(11));
+        // No jump past an unflown DOI.
+        assert_eq!(flight.jump_target(), None);
+        assert!(!flight.jump());
+        // Columbia separated: its range opens.
+        assert!(flight.relative().unwrap().range > 12.0);
+        let replay = Flight::resume(flight.recording());
+        assert_eq!(replay.get(), flight.get());
+        assert_eq!(replay.sim.state(), flight.sim.state());
+        assert_eq!(replay.sim.target(), flight.sim.target());
+    }
+
+    #[test]
+    fn phase_04_without_doi_ends_ten_minutes_after_tig() {
+        let mut flight = undocking();
+        assert!(flight.jump() && flight.jump());
+        while flight.sim.touchdown().assessment().is_none() {
+            flight.step();
+            assert!(flight.get().elapsed() < doi::TIG + doi::NO_DOI_AFTER + STEP * 2);
+        }
+        let outcome = flight.sim.touchdown().assessment().map(|a| a.outcome);
+        assert_eq!(outcome, Some(Outcome::NoDoi));
+        assert_eq!(flight.jump_target(), None);
     }
 }

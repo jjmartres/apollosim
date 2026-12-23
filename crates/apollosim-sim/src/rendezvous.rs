@@ -269,8 +269,9 @@ impl Burns {
     }
 }
 
-/// The local vertical axes of N81 at `state`: forward (horizontal), right (−orbit normal), down.
-fn lv_axes(state: &State) -> [Vec3; 3] {
+/// The local vertical axes of `state`, the N81 axes: forward, right (against the orbit's normal),
+/// down.
+pub fn lv_axes(state: &State) -> [Vec3; 3] {
     let up = state.position * (1.0 / state.position.norm());
     let normal = state.position.cross(state.velocity);
     let normal = normal * (1.0 / normal.norm());

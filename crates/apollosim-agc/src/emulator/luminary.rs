@@ -377,6 +377,58 @@ impl Luminary {
         luminary
     }
 
+    /// Luminary099 started and loaded for undocking and DOI from `orbit` (APS-123): both state
+    /// vectors uplinked, the descent stage attached, the LM off the surface, the orbital
+    /// REFSMMAT, the clock at GET; `orbit.mass` is the whole LM's.
+    #[must_use]
+    pub fn apollo11_doi(orbit: &Orbit) -> Self {
+        let mut luminary = Self::started();
+        luminary.pad_load();
+        for (row, axis) in (0u16..).zip(ORBIT_REFSMMAT) {
+            for (column, value) in (0u16..).zip(axis) {
+                luminary.write_dp(REFSMMAT + 6 * row + 2 * column, value / 2.0);
+            }
+        }
+        luminary.uplink_orbit(
+            orbit.get,
+            (orbit.position, orbit.velocity),
+            (orbit.csm_position, orbit.csm_velocity),
+        );
+        luminary.write_mass(orbit.mass);
+        luminary
+    }
+
+    /// The ground's uplink in lunar orbit (APS-123): the LM's and the CSM's state vectors
+    /// (simulation frame: position m, velocity m/s), rectified at `get`, and the clock set to
+    /// `get`. The orbital REFSMMAT's reference frame is assumed (see
+    /// [`Luminary::apollo11_doi`]).
+    pub fn uplink_orbit(
+        &mut self,
+        get: f64,
+        (position, velocity): ([f64; 3], [f64; 3]),
+        (csm_position, csm_velocity): ([f64; 3], [f64; 3]),
+    ) {
+        let to_reference = |v: [f64; 3]| [v[0], -v[2], v[1]];
+        self.write_state(
+            RRECTLEM,
+            to_reference(position),
+            to_reference(velocity),
+            get,
+        );
+        self.write_state(
+            RRECTCSM,
+            to_reference(csm_position),
+            to_reference(csm_velocity),
+            get,
+        );
+        self.write_clock(get);
+    }
+
+    /// The clock set to `get`, ground elapsed seconds (a jump, APS-123).
+    pub fn set_get(&mut self, get: f64) {
+        self.write_clock(get);
+    }
+
     /// Luminary099 started, its DAP data loaded.
     fn started() -> Self {
         let rope = apollosim_rope::Rope::luminary099();
