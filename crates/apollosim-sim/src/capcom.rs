@@ -40,6 +40,10 @@ use apollosim_agc::dsky::Light;
 
 use crate::{events::Observation, mission::Mission, time::SimClock};
 
+#[path = "capcom_launch.rs"]
+mod launch;
+pub use launch::{LaunchCall, Station};
+
 /// What CAPCOM watches, at one instant.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Situation {
@@ -266,6 +270,8 @@ pub enum Callout {
     Splashdown,
     /// The entry: Swim 1 on the CM upside down [SRC-43].
     StableTwo,
+    /// The launch and the Earth orbit (APS-121) [SRC-50].
+    Launch(LaunchCall),
 }
 
 impl Callout {
@@ -279,6 +285,7 @@ impl Callout {
             | Self::SeeYouLater
             | Self::HelloHornet { .. } => "Columbia",
             Self::Splashdown | Self::StableTwo => "Swim 1",
+            Self::Launch(call) => call.speaker(),
             Self::TakeCare => "Columbia",
             Self::Wings => "Eagle",
             Self::HatchOpen | Self::SmallStep | Self::HatchClosed => "Tranquility",
@@ -309,6 +316,7 @@ impl Callout {
                 format!("I have 0.7 mile and I got you at {speed} feet per second.")
             }
             Self::StandingBy => "Eagle and Columbia, Houston. Standing by.".to_owned(),
+            Self::Launch(call) => call.text(),
             Self::GoForTli => "Apollo 11, this is Houston. You are Go for TLI. Over.".to_owned(),
             Self::MinuteToIgnition => "Apollo 11, this is Houston. Slightly less than one \
                                        minute to ignition, and everything is Go."

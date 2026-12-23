@@ -98,14 +98,22 @@ const fn soon(
 
 /// The phases of Apollo 11, in mission order.
 pub const PHASES: [Phase; 9] = [
-    soon(
-        "01",
-        "Launch & Earth orbit",
-        "CM · P11",
-        "Launch & Earth orbit — Kennedy Space Center",
-        "Ride the Saturn V to a parking orbit while the command module computer monitors the \
-         boost, then check out the spacecraft.",
-    ),
+    Phase {
+        number: "01",
+        name: "Launch & Earth orbit",
+        programs: "CM · P11 P52",
+        heading: "Launch & Earth orbit — Kennedy Space Center",
+        briefing: "The Saturn V flies itself from pad 39A: the lift-off starts P11, watch the \
+                   boost on V06N62. In orbit V82E shows apogee and perigee; j jumps to the \
+                   night pass, where P52 (V37E52E) realigns the platform on Menkent and Nunki. \
+                   Then j jumps on to Go for TLI and phase 02.",
+        flight: Some(Flight {
+            difficulty: 2,
+            // Range zero to phase 02's start at 2:34:00.
+            minutes: 154,
+            alarms: &[],
+        }),
+    },
     Phase {
         number: "02",
         name: "Translunar injection",
@@ -237,6 +245,19 @@ pub const PHASES: [Phase; 9] = [
     },
 ];
 
+/// The index of the launch and the Earth orbit (APS-121), flown on Apollo 11 only.
+pub const LAUNCH: usize = 0;
+
+/// The launch as a phase still to come, for the missions that do not fly it yet.
+const LAUNCH_SOON: Phase = soon(
+    "01",
+    "Launch & Earth orbit",
+    "CM · P11",
+    "Launch & Earth orbit — Kennedy Space Center",
+    "Ride the Saturn V to a parking orbit while the command module computer monitors the \
+     boost, then check out the spacecraft.",
+);
+
 /// The index of the phase chosen first: the powered descent, flown on every mission.
 pub const FIRST: usize = 4;
 
@@ -345,6 +366,7 @@ pub const PHASES_12: [Phase; 9] = {
             alarms: &[],
         }),
     };
+    phases[LAUNCH] = LAUNCH_SOON;
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
     phases[UNDOCKING] = UNDOCKING_SOON;
@@ -372,6 +394,7 @@ pub const PHASES_14: [Phase; 9] = {
             alarms: &[],
         }),
     };
+    phases[LAUNCH] = LAUNCH_SOON;
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
     phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
     phases[UNDOCKING] = UNDOCKING_SOON;
@@ -941,6 +964,7 @@ mod tests {
         assert_eq!(
             names(&PHASES),
             [
+                "Launch & Earth orbit",
                 "Translunar injection",
                 "Lunar orbit insertion",
                 "Undocking & DOI",
@@ -952,7 +976,12 @@ mod tests {
             ]
         );
         assert_eq!(PHASES[ENTRY].number, "09");
-        assert_eq!(PHASES.iter().position(Phase::flyable), Some(TRANSLUNAR));
+        assert_eq!(PHASES.iter().position(Phase::flyable), Some(LAUNCH));
+        assert!(
+            PHASES.iter().all(Phase::flyable),
+            "every phase of Apollo 11"
+        );
+        assert!(PHASES[LAUNCH].briefing.contains("V82E"));
         assert_eq!(PHASES[TRANSLUNAR].number, "02");
         assert_eq!(PHASES[LUNAR_ORBIT].number, "03");
         assert!(PHASES[LUNAR_ORBIT].briefing.contains("V37E30E"));

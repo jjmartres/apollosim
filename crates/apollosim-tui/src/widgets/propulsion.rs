@@ -20,6 +20,7 @@ use apollosim_sim::{
     cruise::world::TLI_CUTOFF,
     dps::Propellant,
     events::{Event, EventKind},
+    saturn,
 };
 use std::time::Duration;
 
@@ -218,7 +219,13 @@ pub fn ascent_log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<
 pub fn cruise_log_lines<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<LogLine> {
     let sivb_until = TLI_CUTOFF + Duration::from_secs(60);
     lines_of(events, |e| {
-        if e.met.elapsed() <= sivb_until {
+        // The launch (APS-121) names the Saturn V's stage that burns.
+        let t = e.met.elapsed().as_secs_f64();
+        if t < saturn::OUTBOARD_CUTOFF {
+            "S-IC"
+        } else if t < saturn::S2_CUTOFF {
+            "S-II"
+        } else if e.met.elapsed() <= sivb_until {
             "S-IVB"
         } else {
             "SPS"
@@ -354,6 +361,8 @@ fn lines_of<'a, 'e>(
                         | Callout::DoYouRead
                         | Callout::BurnStatusCopied
                         | Callout::LosBeforeLoi2 => Tone::Info,
+                        Callout::Launch(call) if call.good() => Tone::Good,
+                        Callout::Launch(_) => Tone::Info,
                     };
                     (format!("{}: {}", callout.speaker(), callout.text()), tone)
                 }

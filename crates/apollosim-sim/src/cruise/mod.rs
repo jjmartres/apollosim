@@ -3,6 +3,7 @@
 
 pub mod flight;
 pub mod ground;
+pub mod launch;
 pub mod lunar;
 pub mod padload;
 pub mod reentry;

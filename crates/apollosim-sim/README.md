@@ -72,6 +72,15 @@ It holds:
   uplinks, Columbia's separation, the loss and acquisition of signal, the burn as flown), the
   jumps (`Flight::jump`), the manual throttle (`Crew.throttle`), and `Outcome::DescentOrbit` or
   `NoDoi` with a score on the perilune and the end miss.
+- **Launch and Earth orbit** (`saturn`, `cruise::launch`, `FlightPhase::Launch`, APS-121): the
+  Saturn V (`saturn::Saturn`: the stages' thrust, flow and masses, the hold-down, a drag table,
+  the roll and pitch programmes, the iterative guidance to the insertion, the events at the flight
+  evaluation report's times), the world on the pad with the lift-off discrete
+  (`World::launch`, `Crew.on_pad`), the parking orbit with J2 and the S-IVB's venting solved at
+  the cutoff to reach phase 02's start (`launch::Venting`), the boost reading for the cockpit, the
+  Flight Journal's calls (`capcom::LaunchCall`) and the stations' AOS and LOS, the jumps, the P52
+  on Menkent and Nunki, the insertion recorded (`launch::Insertion`), and
+  `Outcome::ParkingOrbit` or `NotAligned` with a score on the insertion and the P52.
 - **Lunar surface** (`surface`, `aot`, `FlightPhase::Surface`, APS-124): Eagle at Tranquility
   Base from 102:46:00 to 124:18:00, the Lunar Surface Journal's calls and the EVA's timeline
   (`surface::Stay`), the jumps between alignments, the platform inertial and drifting with the

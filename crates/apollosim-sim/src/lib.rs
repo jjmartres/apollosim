@@ -52,6 +52,7 @@ pub mod rcs;
 pub mod rendezvous;
 pub mod rng;
 pub mod rr;
+pub mod saturn;
 pub mod scenario;
 pub mod shape;
 pub mod simulation;

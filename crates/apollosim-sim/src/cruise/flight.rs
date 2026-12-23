@@ -22,6 +22,7 @@ use crate::{
     events::{EventKind, EventLog, Observation},
     imu,
     math::{Quat, Vec3},
+    saturn,
     scenario::{Act, ComputerChoice, FlightPhase, OpticsControls, Options, Recording},
     state::State,
     time::{STEP, SimClock},
@@ -29,6 +30,7 @@ use crate::{
 
 use super::{
     ground::{self, PLANS, Pad, Plan},
+    launch::{self, Insertion},
     lunar, reentry,
     world::{END, START, TLI_IGNITION, World, drift, gravity},
 };
@@ -63,11 +65,16 @@ pub struct Alignment {
 /// (roll 330.5, pitch 86.3, yaw 0, read up at 22:55:09 [SRC-41]) was on its PTC REFSMMAT, which
 /// the simulation does not fly.
 pub fn p52_attitude(platform: Quat) -> Quat {
+    p52_attitude_on(platform, P52_STARS)
+}
+
+/// [`p52_attitude`] for the catalogue's `stars` (APS-121: Menkent and Nunki at 0:45).
+pub fn p52_attitude_on(platform: Quat, stars: [u8; 2]) -> Quat {
     let star = |n: u8| {
         let [x, y, z] = apollosim_agc::simplified::p52::CATALOGUE[usize::from(n) - 1];
         Vec3::new(x, y, z)
     };
-    let (a, b) = (star(P52_STARS[0]), star(P52_STARS[1]));
+    let (a, b) = (star(stars[0]), star(stars[1]));
     let m = a + b;
     let m = m * (1.0 / m.norm());
     let n0 = a.cross(b);
@@ -249,6 +256,19 @@ pub enum Outcome {
     },
     /// Lunar orbit insertion not performed: the spacecraft swung past the Moon.
     NoLoi,
+    /// The launch (APS-121): in the parking orbit at phase 02's start, the platform aligned;
+    /// its apogee and perigee (m above the equatorial radius).
+    ParkingOrbit {
+        /// Apogee, m.
+        apogee: f64,
+        /// Perigee, m.
+        perigee: f64,
+    },
+    /// The launch: in orbit, the platform not realigned, `misalignment` degrees off.
+    NotAligned {
+        /// The stable member's misalignment from the REFSMMAT, degrees.
+        misalignment: f64,
+    },
 }
 
 impl Outcome {
@@ -267,6 +287,8 @@ impl Outcome {
             Outcome::Lost => "Lost",
             Outcome::LunarOrbit { .. } => "Lunar orbit",
             Outcome::NoLoi => "No LOI",
+            Outcome::ParkingOrbit { .. } => "Parking orbit",
+            Outcome::NotAligned { .. } => "Not aligned",
         }
     }
 }
@@ -300,7 +322,7 @@ pub struct Cruise {
     /// The burn under way: its ignition and the ΔV so far.
     burning: Option<(SimClock, f64)>,
     outcome: Option<Outcome>,
-    said: u32,
+    said: u64,
     residuals_at: Option<SimClock>,
     last_crew: Crew,
     cutoff_at: Option<SimClock>,
@@ -318,6 +340,10 @@ pub struct Cruise {
     roll_release: u64,
     /// The orbit about the Moon after each lunar burn, apolune and perilune, m (APS-122).
     orbits: Vec<(f64, f64)>,
+    /// The launch's insertion, once reached (APS-121).
+    insertion: Option<Insertion>,
+    /// The launch: V16N44 (R30) has shown.
+    orbit_checked: bool,
 }
 
 /// One press of the optics hand controller holds it this many steps: half a second.
@@ -326,7 +352,10 @@ const HAND_PRESS: u64 = 25;
 impl Cruise {
     /// The cruise with `options`, at 2:34:00 in the parking orbit.
     pub fn new(options: Options) -> Self {
-        let mut world = if options.phase == FlightPhase::Entry {
+        let launching = options.phase == FlightPhase::Launch;
+        let mut world = if launching {
+            World::launch(launch::misalignment())
+        } else if options.phase == FlightPhase::Entry {
             // The platform aligned for the entry; its drift since is left out.
             World::entry(reentry::entry_platform())
         } else if options.phase == FlightPhase::LunarOrbit {
@@ -338,13 +367,26 @@ impl Cruise {
             world.drift = drift();
             world
         };
-        world.refsmmat = world.platform;
-        let computer = match options.computer {
+        if !launching {
+            world.refsmmat = world.platform;
+        }
+        let mut computer = match options.computer {
             ComputerChoice::Simplified => {
-                let mut cmc = Cmc::new(world.state.masses.total());
+                let mass = world.state.masses.total();
+                let mut cmc = if launching {
+                    Cmc::launch(mass)
+                } else {
+                    Cmc::new(mass)
+                };
                 cmc.refsmmat = comanche_setup(&world).refsmmat;
                 CmComputer::Simplified(Box::new(cmc))
             }
+            ComputerChoice::Luminary099 if launching => CmComputer::Comanche(Box::new(
+                apollosim_agc::emulator::comanche::Comanche::apollo11_launch(
+                    &comanche_launch_setup(&world),
+                    imu::gimbal_angles(world.on_platform(&world.state).attitude),
+                ),
+            )),
             ComputerChoice::Luminary099 => CmComputer::Comanche(Box::new(
                 apollosim_agc::emulator::comanche::Comanche::apollo11(&match options.phase {
                     FlightPhase::Entry => comanche_entry_setup(&world),
@@ -353,6 +395,10 @@ impl Cruise {
                 }),
             )),
         };
+        if launching && let CmComputer::Comanche(_) = computer {
+            // The CDUs where the platform really is: P01 aligned it on its own figures.
+            computer.place(&world);
+        }
         let world_crew = world.crew;
         let mut cruise = Cruise {
             world,
@@ -383,9 +429,15 @@ impl Cruise {
             hand_release: [0; 2],
             roll_release: 0,
             orbits: Vec::new(),
+            insertion: None,
+            orbit_checked: false,
         };
         cruise.last_optics = cruise.optics_controls();
-        cruise.uplink(Duration::ZERO);
+        // On the pad Comanche055's P11 computes its own state vector at lift-off; the simplified
+        // CMC gets the pad's.
+        if !(launching && matches!(cruise.computer, CmComputer::Comanche(_))) {
+            cruise.uplink(Duration::ZERO);
+        }
         cruise.sample();
         cruise
     }
@@ -510,6 +562,9 @@ impl Cruise {
         self.outcome.map(|o| match o {
             Outcome::Splashdown { .. } | Outcome::Lost => entry_score(o),
             Outcome::LunarOrbit { .. } | Outcome::NoLoi => lunar_score(o),
+            Outcome::ParkingOrbit { .. } | Outcome::NotAligned { .. } => {
+                launch_score(o, self.insertion, &self.alignment)
+            }
             _ => score(o, &self.burns, &self.pads, &self.alignment),
         })
     }
@@ -616,6 +671,16 @@ impl Cruise {
         self.options.phase == FlightPhase::Entry
     }
 
+    /// Whether this is the launch (APS-121).
+    pub fn is_launch(&self) -> bool {
+        self.options.phase == FlightPhase::Launch
+    }
+
+    /// The launch's insertion, once reached (APS-121).
+    pub fn insertion(&self) -> Option<Insertion> {
+        self.insertion
+    }
+
     /// Whether this is lunar orbit insertion (APS-122).
     pub fn is_lunar(&self) -> bool {
         self.options.phase == FlightPhase::LunarOrbit
@@ -668,6 +733,8 @@ impl Cruise {
         Situation {
             context: if self.is_entry() {
                 Context::Entry
+            } else if self.is_launch() {
+                Context::Launch
             } else if self.is_lunar() {
                 Context::LunarOrbit
             } else {
@@ -680,9 +747,20 @@ impl Cruise {
             pad,
             jump: self.jump_target().is_some(),
             events: Events {
-                tli_over: self.is_entry() || now >= super::world::TLI_CUTOFF,
+                tli_over: self.is_entry()
+                    || (self.is_launch() && self.insertion.is_some())
+                    || now >= super::world::TLI_CUTOFF,
                 burning: self.world.burning(),
-                p52_due: !self.is_lunar() && now >= P52_EVENT && self.alignment.residual.is_none(),
+                p52_due: !self.is_lunar()
+                    && now
+                        >= if self.is_launch() {
+                            launch::P52_NIGHT_PASS
+                        } else {
+                            P52_EVENT
+                        }
+                    && self.alignment.residual.is_none(),
+                inserted: self.insertion.is_some(),
+                orbit_checked: self.orbit_checked,
                 separated: self.world.separated(),
                 over: self.outcome.is_some(),
                 ..Events::default()
@@ -705,6 +783,9 @@ impl Cruise {
         }
         if self.is_lunar() {
             return self.lunar_jump_target(now);
+        }
+        if self.is_launch() {
+            return self.launch_jump_target(now);
         }
         if self.outcome.is_some() || self.world.burning() || !self.world.docked() || self.in_p52() {
             return None;
@@ -729,6 +810,15 @@ impl Cruise {
             reentry::SEPARATION - lead
         };
         (target > now).then_some(target)
+    }
+
+    /// The launch's jumps (research R7): once inserted, to the next of [`launch::JUMPS`]; none
+    /// during the boost or a P52, or after the end.
+    fn launch_jump_target(&self, now: Duration) -> Option<Duration> {
+        if self.outcome.is_some() || self.insertion.is_none() || self.in_p52() {
+            return None;
+        }
+        launch::JUMPS.into_iter().find(|&t| t > now)
     }
 
     /// Lunar orbit insertion's jumps (research R8): none before LOI-1 is flown; then to the
@@ -829,7 +919,9 @@ impl Cruise {
         self.world.step(self.computer.agc_mut());
         self.ticks += 1;
         self.recording.steps = self.ticks;
-        self.watch_burn(&before, get0);
+        if !self.is_launch() {
+            self.watch_burn(&before, get0);
+        }
         if !was_docked && self.world.docked() {
             self.cutoff_at = Some(self.world.met);
         }
@@ -854,6 +946,10 @@ impl Cruise {
             self.sample();
         }
         self.watch_p52();
+        if self.is_launch() {
+            let d = self.display();
+            self.orbit_checked |= d.verb.text() == "16" && d.noun.text() == "44";
+        }
         let d = self.display();
         let observation = Observation::new(d, self.world.burning(), false, false);
         self.events.observe(self.world.met, &observation);
@@ -989,6 +1085,10 @@ impl Cruise {
             self.lunar_ground();
             return;
         }
+        if self.is_launch() {
+            self.launch_ground();
+            return;
+        }
         let get = self.world.met.elapsed();
         let at = |h: u64, m: u64, s: u64| Duration::from_secs((h * 60 + m) * 60 + s);
         self.call(0, Callout::GoForTli);
@@ -1056,6 +1156,89 @@ impl Cruise {
             self.residuals_at = None;
             let bit = 10 + self.burns.len().min(5) as u32;
             self.call(bit, Callout::CopiedResiduals);
+        }
+    }
+
+    /// The launch's ground (research R7) [SRC-50]: the calls of [`launch::SCRIPT`] at their cues
+    /// with the flight's figures, the insertion recorded, the state vector uplinked at 1:43:57
+    /// and Go for TLI at 2:26:38.
+    fn launch_ground(&mut self) {
+        use crate::capcom::LaunchCall as C;
+        let get = self.world.get();
+        let Some(saturn) = self.world.saturn.as_deref() else {
+            return;
+        };
+        if self.insertion.is_none()
+            && let Some(at) = saturn.insertion()
+            && get >= at
+        {
+            let s = &self.world.state;
+            self.insertion = Some(Insertion::of(
+                self.world.met.elapsed(),
+                s.position,
+                s.velocity,
+            ));
+        }
+        let tenths = |m: f64| (m / NM * 10.0).round() as i32;
+        let s = self.world.state;
+        let (apogee, perigee) = launch::apsides(s.position, s.velocity);
+        // The DSKY's N44 counts from the pad's radius, not the equator's.
+        let above_pad = earth::RADIUS - saturn::pad(0.0).0.norm();
+        let (pad_apogee, pad_perigee) = (apogee + above_pad, perigee + above_pad);
+        let mut due = Vec::new();
+        for (k, &(cue, call)) in launch::SCRIPT.iter().enumerate() {
+            if self.said & (1 << k) != 0 || !launch::due(cue, get, saturn) {
+                continue;
+            }
+            let call = match call {
+                C::PredictedCutoff(_) => C::PredictedCutoff(saturn.guidance.cutoff.round() as u16),
+                C::Seco { .. } => C::Seco {
+                    perigee: tenths(pad_perigee),
+                    apogee: tenths(pad_apogee),
+                },
+                C::CopySeco { .. } => C::CopySeco {
+                    perigee: tenths(pad_perigee),
+                    apogee: tenths(pad_apogee),
+                },
+                C::InsertionVelocity(_) => match self.insertion {
+                    Some(i) => C::InsertionVelocity((i.velocity / FT).round() as u16),
+                    None => continue,
+                },
+                C::RadarOrbit { .. } => C::RadarOrbit {
+                    apogee: tenths(apogee),
+                    perigee: tenths(perigee),
+                },
+                C::AlignmentResults { .. } | C::AnglesLookGood => match self.alignment.torquing {
+                    Some(n93) if self.alignment.residual.is_some() => match call {
+                        C::AnglesLookGood => call,
+                        _ => C::AlignmentResults {
+                            torquing: n93.map(|a| (a * 1000.0).round() as i32),
+                        },
+                    },
+                    _ => continue,
+                },
+                other => other,
+            };
+            due.push((k as u32, call));
+        }
+        for (bit, call) in due {
+            self.call(bit, Callout::Launch(call));
+            if call == C::StateVectorUpdate {
+                self.uplink(Duration::ZERO);
+                self.reuplink_at = Some(self.world.met.elapsed() + REUPLINK);
+            }
+        }
+        if self.world.met.elapsed() >= launch::P52_NIGHT_PASS && self.said & (1 << 62) == 0 {
+            // The spacecraft turned to the P52's attitude for the night pass (not flown).
+            self.said |= 1 << 62;
+            self.world.state.attitude = p52_attitude_on(self.world.platform, launch::P52_STARS);
+            self.world.state.rates = Vec3::ZERO;
+            self.world.model.csm.jets = apollosim_agc::io::Jets::NONE;
+            self.world.commands.jets = apollosim_agc::io::Jets::NONE;
+            self.computer.place(&self.world);
+        }
+        if self.world.met.elapsed() >= launch::GO_FOR_TLI {
+            self.call(63, Callout::GoForTli);
         }
     }
 
@@ -1197,6 +1380,27 @@ impl Cruise {
 
     /// Lunar orbit insertion's end (research R9): an impact on the Moon; no LOI ten minutes past
     /// LOI-1's TIG without it; else at [`lunar::END`], in orbit or not.
+    /// The launch's end at 2:34:00 (research R7): in the parking orbit, the platform aligned
+    /// within [`launch::ALIGNED`] of the REFSMMAT or not; an orbit that decays is an impact.
+    fn launch_finish(&mut self) {
+        if self.insertion.is_some() && self.world.state.position.norm() < earth::ENTRY_INTERFACE {
+            self.outcome = Some(Outcome::Impact);
+            return;
+        }
+        if self.world.met.elapsed() < launch::START_OF_PHASE_02 {
+            return;
+        }
+        let s = &self.world.state;
+        let (apogee, perigee) = launch::apsides(s.position, s.velocity);
+        let misalignment = self.world.misalignment().norm().to_degrees();
+        self.outcome = Some(if misalignment <= launch::ALIGNED {
+            Outcome::ParkingOrbit { apogee, perigee }
+        } else {
+            Outcome::NotAligned { misalignment }
+        });
+        self.sample();
+    }
+
     fn lunar_finish(&mut self) {
         let (_, moon) = self.world.distances();
         let now = self.world.met.elapsed();
@@ -1228,6 +1432,10 @@ impl Cruise {
         }
         if self.is_lunar() {
             self.lunar_finish();
+            return;
+        }
+        if self.is_launch() {
+            self.launch_finish();
             return;
         }
         let (earth, moon) = self.world.distances();
@@ -1321,6 +1529,24 @@ pub fn lunar_score(outcome: Outcome) -> u8 {
     (40.0 + points((apolune / NM - apo).abs()) + points((perilune / NM - peri).abs())).round() as u8
 }
 
+/// The launch's score, out of 100 (APS-121, research R7), a game rule: in orbit 40, plus 30
+/// for an insertion within the spec's tolerances of Apollo 11's (none when not known), plus 30
+/// for a P52 torqued within [`GOOD_ALIGNMENT`] that left the platform aligned at the end.
+pub fn launch_score(outcome: Outcome, insertion: Option<Insertion>, alignment: &Alignment) -> u8 {
+    let aligned = match outcome {
+        Outcome::ParkingOrbit { .. } => true,
+        Outcome::NotAligned { .. } => false,
+        _ => return 0,
+    };
+    let inserted = insertion.is_some_and(|i| i.on_target());
+    let p52 = aligned
+        && alignment.residual.is_some()
+        && alignment
+            .difference
+            .is_some_and(|d| d.abs() <= GOOD_ALIGNMENT);
+    40 + if inserted { 30 } else { 0 } + if p52 { 30 } else { 0 }
+}
+
 /// The star angle difference a P52 must reach to score, degrees.
 pub const GOOD_ALIGNMENT: f64 = 0.05;
 
@@ -1333,6 +1559,9 @@ pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad], alignment: &A
         Outcome::Impact => return 0,
         Outcome::Splashdown { .. } | Outcome::Lost => return entry_score(outcome),
         Outcome::LunarOrbit { .. } | Outcome::NoLoi => return lunar_score(outcome),
+        Outcome::ParkingOrbit { .. } | Outcome::NotAligned { .. } => {
+            return launch_score(outcome, None, alignment);
+        }
         Outcome::OffCourse { .. } => return 20,
         Outcome::OnCourse { pericynthion, .. } => pericynthion / NM,
     };
@@ -1358,7 +1587,7 @@ pub fn score(outcome: Outcome, burns: &[CruiseBurn], pads: &[Pad], alignment: &A
 /// after transposition and docking (63,473.0 and 33,294.5 lb, SRC-08 table B-1) and the
 /// ephemerides.
 pub fn comanche_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup {
-    let p = world.platform;
+    let p = world.refsmmat;
     // REFSMMAT: the rows are the stable member's axes in the reference (inertial) frame.
     let x = p.rotate(Vec3::new(1.0, 0.0, 0.0));
     let y = p.rotate(Vec3::new(0.0, 1.0, 0.0));
@@ -1373,7 +1602,17 @@ pub fn comanche_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup
         lm_weight: 33_294.5,
         ephemeris: super::padload::ephemeris(),
         entry: None,
+        launch: None,
         moon: false,
+    }
+}
+
+/// What Comanche055 is loaded with on the pad (APS-121, research R6): the pad loads; P11
+/// computes its own state vector and REFSMMAT at lift-off.
+pub fn comanche_launch_setup(world: &World) -> apollosim_agc::emulator::comanche::Setup {
+    apollosim_agc::emulator::comanche::Setup {
+        launch: Some(launch::comanche_pad()),
+        ..comanche_setup(world)
     }
 }
 

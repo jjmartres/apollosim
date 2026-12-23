@@ -260,6 +260,96 @@ impl Widget for CruisePanel<'_> {
     }
 }
 
+/// What the boost panel shows (APS-121): the Saturn V's flight, then the orbit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BoostReading {
+    /// The stage flying (`S-IC`, `S-II`, `S-IVB`, `Pad`, `Orbit`).
+    pub stage: &'static str,
+    /// The engines lit.
+    pub engines: u8,
+    /// The altitude, n.mi.
+    pub altitude: f64,
+    /// The inertial velocity, ft/s.
+    pub velocity: f64,
+    /// The altitude rate, ft/s.
+    pub altitude_rate: f64,
+    /// The sensed acceleration, g.
+    pub acceleration: f64,
+    /// The abort mode, `None` in orbit.
+    pub abort_mode: Option<&'static str>,
+    /// The next event and the seconds to it.
+    pub next: Option<(&'static str, f64)>,
+    /// In orbit: the apogee and perigee, n.mi.
+    pub orbit: Option<(f64, f64)>,
+}
+
+/// The boost panel: the acceleration gauge, the stage, altitude, velocity, the abort mode and
+/// the next event; in orbit the apogee and perigee.
+pub struct BoostPanel<'a> {
+    theme: &'a Theme,
+    reading: BoostReading,
+}
+
+impl<'a> BoostPanel<'a> {
+    /// The panel showing `reading`.
+    pub fn new(theme: &'a Theme, reading: BoostReading) -> Self {
+        Self { theme, reading }
+    }
+}
+
+impl Widget for BoostPanel<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let t = self.theme;
+        let r = self.reading;
+        Gauge::new(t, "ACCEL g/4", (r.acceleration / 4.0).clamp(0.0, 1.0))
+            .color(t.peach)
+            .render(Rect { height: 1, ..area }.intersection(area), buf);
+        let engines = match r.engines {
+            0 => "engines off".to_owned(),
+            1 => "1 engine".to_owned(),
+            n => format!("{n} engines"),
+        };
+        let mut lines: Vec<(String, Color)> = vec![
+            (
+                format!("{:<6} {engines}  {:.2} g", r.stage, r.acceleration),
+                t.peach,
+            ),
+            (
+                format!(
+                    "ALT {:>7.1} nmi  HDOT {:>+6.0} ft/s",
+                    r.altitude, r.altitude_rate
+                ),
+                t.blue,
+            ),
+            (format!("VI  {:>7.0} ft/s", r.velocity), t.sapphire),
+        ];
+        match (r.abort_mode, r.orbit) {
+            (Some(mode), _) => lines.push((format!("ABORT MODE {mode}"), t.yellow)),
+            (None, Some((ha, hp))) => {
+                lines.push((format!("ORBIT {ha:.1} × {hp:.1} nmi"), t.green));
+            }
+            (None, None) => {}
+        }
+        if let Some((event, seconds)) = r.next {
+            let s = seconds.max(0.0).round() as u32;
+            lines.push((
+                format!("NEXT {event} in {}:{:02}", s / 60, s % 60),
+                t.subtext1,
+            ));
+        }
+        for (i, (text, colour)) in (1u16..).zip(lines) {
+            put(
+                buf,
+                area,
+                area.x,
+                area.y + i,
+                &text,
+                Style::new().fg(colour),
+            );
+        }
+    }
+}
+
 /// Sets displayed pixel (`x`, `y`); nothing outside the raster.
 fn plot(pixels: &mut Pixels, (x, y): (i64, i64), c: [u8; 3]) {
     if let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) {
@@ -324,6 +414,57 @@ mod tests {
 
     fn screen(buf: &Buffer) -> String {
         buf.content().iter().map(|c| c.symbol()).collect()
+    }
+
+    fn boost() -> BoostReading {
+        BoostReading {
+            stage: "S-II",
+            engines: 5,
+            altitude: 56.3,
+            velocity: 9_683.0,
+            altitude_rate: 1_972.0,
+            acceleration: 1.85,
+            abort_mode: Some("II"),
+            next: Some(("S-II centre cutoff", 258.6)),
+            orbit: None,
+        }
+    }
+
+    #[test]
+    fn the_boost_panel_reads_the_flight_then_the_orbit() {
+        let area = Rect::new(0, 0, 40, 7);
+        let mut buf = Buffer::empty(area);
+        let t = Theme::default();
+        BoostPanel::new(&t, boost()).render(area, &mut buf);
+        let s = screen(&buf);
+        assert!(s.contains("S-II   5 engines  1.85 g"), "{s}");
+        assert!(s.contains("ABORT MODE II") && s.contains("NEXT S-II centre cutoff in 4:19"));
+        let mut buf = Buffer::empty(area);
+        let orbit = BoostReading {
+            stage: "Orbit",
+            engines: 0,
+            abort_mode: None,
+            next: None,
+            orbit: Some((103.1, 101.7)),
+            acceleration: 0.0,
+            ..boost()
+        };
+        BoostPanel::new(&t, orbit).render(area, &mut buf);
+        let s = screen(&buf);
+        assert!(
+            s.contains("ORBIT 103.1 × 101.7 nmi") && s.contains("engines off"),
+            "{s}"
+        );
+        crate::widgets::test_support::stays_inside(|t, area, buf| {
+            BoostPanel::new(t, boost()).render(area, buf);
+        });
+    }
+
+    #[test]
+    fn the_boost_panel_snapshots() {
+        crate::widgets::test_support::snapshot_flavors("boost", 40, 7, |t, area, buf| {
+            BoostPanel::new(t, boost()).render(area, buf);
+        });
     }
 
     #[test]

@@ -344,7 +344,7 @@ fn the_helpers_format_and_point() {
     assert_eq!((o, i, mid), (0.0, 0.0, 0.0));
     assert_eq!(pair_value(Pair::BLANK), None);
     assert_eq!(jets_for([0; 3]), Jets::NONE);
-    assert_eq!(REFERENCE.programs.len(), 12);
+    assert_eq!(REFERENCE.programs.len(), 14);
 }
 
 fn optics_step(cmc: &mut Cmc, optics: crate::io::Optics) -> Commands {

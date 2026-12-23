@@ -705,20 +705,38 @@ mod tests {
         assert_eq!(buf[(x, y)].bg, t.base);
     }
 
+    /// The select screen of Apollo 12, whose phases other than the descent are coming soon.
+    fn draw_12(width: u16, height: u16, chosen: usize) -> Buffer {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        MissionSelect::new(
+            &Theme::default(),
+            &apollosim_sim::mission::PHASES_12,
+            chosen,
+        )
+        .render(area, &mut buf);
+        buf
+    }
+
     #[test]
     fn phases_not_built_read_coming_soon() {
         let buf = draw(160, 46, FIRST);
-        let soon = text(&buf).matches(COMING_SOON).count();
         assert_eq!(
-            soon, 1,
-            "the launch alone: every other phase of Apollo 11 is flown"
+            text(&buf).matches(COMING_SOON).count(),
+            0,
+            "every phase of Apollo 11 is flown"
         );
-        assert!(find(&buf, "CM · P11").is_none());
+        let buf = draw_12(160, 46, FIRST);
+        assert_eq!(
+            text(&buf).matches(COMING_SOON).count(),
+            8,
+            "Apollo 12 flies its descent"
+        );
     }
 
     #[test]
     fn a_coming_soon_briefing_has_no_flight_pills() {
-        let buf = draw(160, 46, 0);
+        let buf = draw_12(160, 46, 0);
         let screen = text(&buf);
         assert!(screen.contains("Launch & Earth orbit — Kennedy Space Center"));
         assert!(
@@ -726,8 +744,8 @@ mod tests {
                 && !screen.contains("min ")
                 && !screen.contains("alarms")
         );
-        // Its row plus the briefing's pill.
-        assert_eq!(screen.matches(COMING_SOON).count(), 2);
+        // Eight rows plus the briefing's pill.
+        assert_eq!(screen.matches(COMING_SOON).count(), 9);
     }
 
     #[test]
@@ -784,17 +802,17 @@ mod tests {
         let options = [("a", "alarms", "on"), ("f", "fuel margin", "tight")];
         let theme = Theme::default();
         let area = Rect::new(0, 0, 120, 34);
-        let draw_with = |chosen| {
+        let draw_with = |phases: &[Phase], chosen| {
             let mut buf = Buffer::empty(area);
-            MissionSelect::new(&theme, &PHASES, chosen)
+            MissionSelect::new(&theme, phases, chosen)
                 .options(&options)
                 .render(area, &mut buf);
             text(&buf)
         };
-        let flown = draw_with(FIRST);
+        let flown = draw_with(&PHASES, FIRST);
         assert!(flown.contains("a alarms on"), "{flown}");
         assert!(flown.contains("f fuel margin tight"), "{flown}");
-        let soon = draw_with(0);
+        let soon = draw_with(&apollosim_sim::mission::PHASES_12, 0);
         assert!(!soon.contains("alarms on"), "{soon}");
         // Without options, the screen is unchanged.
         assert_eq!(

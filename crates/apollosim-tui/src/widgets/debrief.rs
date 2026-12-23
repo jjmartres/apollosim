@@ -14,6 +14,7 @@ use apollosim_sim::{
         CruiseBurn, CruiseSample,
         flight::{APOLLO_11_PERICYNTHION, Alignment, GOOD_ALIGNMENT, Outcome as CruiseOutcome},
         ground::{PLANS, Pad},
+        launch::Insertion,
         reentry::{APOLLO_11_PEAK_G, DROGUES, LANDING, Reentry},
         world::APOLLO_11_N93,
     },
@@ -644,6 +645,7 @@ pub struct CruiseDebriefView<'a> {
     alignment: Alignment,
     entry: Option<Reentry>,
     orbits: Option<&'a [(f64, f64)]>,
+    launch: Option<Option<Insertion>>,
 }
 
 impl<'a> CruiseDebriefView<'a> {
@@ -668,6 +670,16 @@ impl<'a> CruiseDebriefView<'a> {
             alignment: Alignment::default(),
             entry: None,
             orbits: None,
+            launch: None,
+        }
+    }
+
+    /// The launch flown (APS-121), with its insertion once reached: its charts and its summary
+    /// against Apollo 11's.
+    pub fn launch(self, insertion: Option<Insertion>) -> Self {
+        Self {
+            launch: Some(insertion),
+            ..self
         }
     }
 
@@ -720,6 +732,11 @@ impl Widget for CruiseDebriefView<'_> {
         if let Some(orbits) = self.orbits {
             self.lunar_charts(buf, [earth_row, moon_row], [first, last]);
             self.lunar_summary(buf, summary, orbits);
+            return;
+        }
+        if let Some(insertion) = self.launch {
+            self.launch_charts(buf, [earth_row, moon_row], [first, last]);
+            self.launch_summary(buf, summary, insertion);
             return;
         }
         let earth: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.earth / NM)).collect();
@@ -897,6 +914,216 @@ impl CruiseDebriefView<'_> {
             x,
             y.saturating_add(1),
             "   SRC-08 table 7-V, SRC-47",
+            dim,
+        );
+    }
+
+    /// The launch's charts: altitude (n.mi.) and speed (ft/s) against time.
+    fn launch_charts(&self, buf: &mut Buffer, rows: [Rect; 2], x: [f64; 2]) {
+        let t = self.theme;
+        let altitude: Vec<(f64, f64)> = self
+            .trace
+            .iter()
+            .map(|s| {
+                (
+                    s.get,
+                    (s.earth - apollosim_sim::earth::RADIUS).max(0.0) / NM,
+                )
+            })
+            .collect();
+        let speed: Vec<(f64, f64)> = self
+            .trace
+            .iter()
+            .map(|s| (s.get, s.speed / 0.3048))
+            .collect();
+        let top = |v: &[(f64, f64)], floor: f64| v.iter().fold(floor, |m, &(_, y)| m.max(y));
+        chart(
+            t,
+            buf,
+            rows[0],
+            "ALTITUDE · n.mi.",
+            t.blue,
+            &altitude,
+            &[],
+            x,
+            [0.0, top(&altitude, 120.0)],
+            "Apollo 11",
+        );
+        chart(
+            t,
+            buf,
+            rows[1],
+            "SPEED · ft/s (inertial)",
+            t.peach,
+            &speed,
+            &[],
+            x,
+            [0.0, top(&speed, 26_000.0)],
+            "Apollo 11",
+        );
+    }
+
+    /// The launch's summary (APS-121): outcome, score, the insertion and the orbit, the P52,
+    /// each beside Apollo 11's [SRC-51 table 4-5, SRC-50].
+    fn launch_summary(&self, buf: &mut Buffer, area: Rect, insertion: Option<Insertion>) {
+        use apollosim_sim::cruise::launch::{APOLLO_11, APOLLO_11_N93};
+        let t = self.theme;
+        let title = if self.replay {
+            "DEBRIEF · REPLAY"
+        } else {
+            "DEBRIEF"
+        };
+        let panel = Panel::new(t, title).accent(t.mauve).focused(true);
+        let inner = panel.block().inner(area);
+        panel.render(area, buf);
+        let (outcome, tone) = match self.outcome {
+            None => ("In flight", t.sky),
+            Some(o @ CruiseOutcome::ParkingOrbit { .. }) => (o.name(), t.green),
+            Some(o @ CruiseOutcome::NotAligned { .. }) => (o.name(), t.yellow),
+            Some(o) => (o.name(), t.red),
+        };
+        let score = self
+            .score
+            .map_or_else(|| "—".to_owned(), |s| format!("{s} / 100"));
+        let orbit = match self.outcome {
+            Some(CruiseOutcome::ParkingOrbit { apogee, perigee }) => {
+                format!("{:.1} × {:.1} n.mi.", apogee / NM, perigee / NM)
+            }
+            Some(CruiseOutcome::NotAligned { misalignment }) => {
+                format!("platform {misalignment:.2}° off")
+            }
+            _ => "—".to_owned(),
+        };
+        let dim = Style::new().fg(t.subtext0);
+        let x = inner.x.saturating_add(1);
+        let mut y = inner.y.saturating_add(1);
+        for (name, value, colour) in [
+            ("OUTCOME", outcome.to_owned(), tone),
+            ("SCORE", score, t.mauve),
+            ("AT 2:34:00", orbit, t.text),
+        ] {
+            put(buf, inner, x, y, name, dim);
+            put(
+                buf,
+                inner,
+                x,
+                y.saturating_add(1),
+                &value,
+                Style::new().fg(colour).add_modifier(Modifier::BOLD),
+            );
+            y = y.saturating_add(3);
+        }
+        // The insertion and the P52 as tables: the flight's column, then Apollo 11's.
+        let colour = match insertion {
+            Some(i) if i.on_target() => t.green,
+            Some(_) => t.yellow,
+            None => t.subtext0,
+        };
+        let cell = |value: Option<f64>, digits: usize| {
+            value.map_or_else(|| "—".to_owned(), |v| format!("{v:.digits$}"))
+        };
+        let ins = |f: fn(&Insertion) -> f64| insertion.as_ref().map(f);
+        let table: [(&str, String, String); 7] = [
+            ("INSERTION", "flown".to_owned(), "A11".to_owned()),
+            (
+                "n.mi.",
+                cell(ins(|i| i.altitude / NM), 1),
+                format!("{:.1}", APOLLO_11.altitude / NM),
+            ),
+            (
+                "ft/s",
+                cell(ins(|i| i.velocity / 0.3048), 1),
+                format!("{:.1}", APOLLO_11.velocity / 0.3048),
+            ),
+            (
+                "γ°",
+                cell(ins(|i| i.gamma), 3),
+                format!("{:.3}", APOLLO_11.gamma),
+            ),
+            (
+                "HA n.mi.",
+                cell(ins(|i| i.orbit.0 / NM), 1),
+                format!("{:.1}", APOLLO_11.orbit.0 / NM),
+            ),
+            (
+                "HP n.mi.",
+                cell(ins(|i| i.orbit.1 / NM), 1),
+                format!("{:.1}", APOLLO_11.orbit.1 / NM),
+            ),
+            (
+                "i°",
+                cell(ins(|i| i.inclination), 2),
+                format!("{:.2}", APOLLO_11.inclination),
+            ),
+        ];
+        for (k, (name, flown, a11)) in table.into_iter().enumerate() {
+            let style = if k == 0 { dim } else { Style::new().fg(colour) };
+            put(buf, inner, x, y, &format!("{name:<10}{flown:>8}"), style);
+            put(
+                buf,
+                inner,
+                x.saturating_add(18),
+                y,
+                &format!("{a11:>9}"),
+                dim,
+            );
+            y = y.saturating_add(1);
+        }
+        y = y.saturating_add(1);
+        let a = self.alignment;
+        let colour = match a.difference {
+            Some(d) if d.abs() <= GOOD_ALIGNMENT => t.green,
+            Some(_) => t.yellow,
+            None => t.subtext0,
+        };
+        let n93 = |k: usize| a.torquing.map(|n| n[k]);
+        let signed = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |v| format!("{v:+.3}"));
+        let table: [(&str, String, String); 5] = [
+            ("P52", "flown".to_owned(), "A11".to_owned()),
+            ("N05 °", cell(a.difference, 2), "0.01".to_owned()),
+            (
+                "N93 X °",
+                signed(n93(0)),
+                format!("{:+.3}", APOLLO_11_N93[0]),
+            ),
+            (
+                "    Y °",
+                signed(n93(1)),
+                format!("{:+.3}", APOLLO_11_N93[1]),
+            ),
+            (
+                "    Z °",
+                signed(n93(2)),
+                format!("{:+.3}", APOLLO_11_N93[2]),
+            ),
+        ];
+        for (k, (name, flown, a11)) in table.into_iter().enumerate() {
+            let style = if k == 0 { dim } else { Style::new().fg(colour) };
+            put(buf, inner, x, y, &format!("{name:<10}{flown:>8}"), style);
+            put(
+                buf,
+                inner,
+                x.saturating_add(18),
+                y,
+                &format!("{a11:>9}"),
+                dim,
+            );
+            y = y.saturating_add(1);
+        }
+        put(
+            buf,
+            inner,
+            x,
+            y.saturating_add(1),
+            "⣀⣀ your flight",
+            Style::new().fg(t.sapphire),
+        );
+        put(
+            buf,
+            inner,
+            x,
+            y.saturating_add(2),
+            "   SRC-51 table 4-5, SRC-50",
             dim,
         );
     }

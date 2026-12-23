@@ -77,7 +77,8 @@
 //!   drop once taken, as the counters run out; without TVC enable the commands are zero.
 //!
 //! Simplifications: output counters are emptied at once instead of being counted down pulse by
-//! pulse; IMU coarse alignment and the IMU CDU zeroing are not wired. The rendezvous radar CDUs can be made to steal cycles as on Apollo 11
+//! pulse; the IMU CDU zeroing is not wired; IMU coarse alignment is wired as on the LM
+//! (APS-121). The rendezvous radar CDUs can be made to steal cycles as on Apollo 11
 //! ([`Spacecraft::jitter`]): 6,400 pulses a second on each of CDUT and CDUS [SRC-31].
 
 use std::collections::VecDeque;
@@ -247,6 +248,16 @@ impl Spacecraft {
         }
     }
 
+    /// The IMU CDU counters' angles, rad.
+    pub fn imu_cdus(&self) -> crate::io::Cdu {
+        let angle = |counts: i32| f64::from(counts) / 32768.0 * TAU;
+        crate::io::Cdu {
+            outer: angle(self.cdu[0]),
+            inner: angle(self.cdu[1]),
+            middle: angle(self.cdu[2]),
+        }
+    }
+
     /// Makes the rendezvous radar CDUs steal cycles, as their unsynchronised power supplies did on
     /// Apollo 11, or stops them.
     pub fn jitter(&mut self, on: bool, cpu: &Cpu) {
@@ -379,8 +390,10 @@ impl Spacecraft {
     fn sense_csm(&mut self, cpu: &mut Cpu, sensors: &Sensors) {
         let crew = &sensors.crew;
         // Channel 30, inverted: SPS ready, liftoff, guidance release, ISS operate, G&N control
-        // and the temperature in limits present; everything else absent.
-        let present = 0o4 | 0o20 | 0o40 | 0o400 | 0o1000 | 0o40000;
+        // and the temperature in limits present; everything else absent. On the pad (APS-121)
+        // the lift-off discrete is absent until lift-off.
+        let liftoff = if crew.on_pad { 0 } else { 0o20 };
+        let present = 0o4 | liftoff | 0o40 | 0o400 | 0o1000 | 0o40000;
         cpu.set_channel(0o30, 0o77777 & !present);
         let mut ch31 = 0o77777;
         match crew.mode_control {
@@ -803,9 +816,20 @@ impl Spacecraft {
         } else if ch12 & 0o40 == 0 {
             self.needles = [0; 3];
         }
+        // The IMU coarse alignment (APS-121, as the LM's): prelaunch (P01) and P52's.
+        let mut coarse = [0.0; 3];
+        if ch12 & 0o50 == 0o50 {
+            for (axis, turn) in coarse.iter_mut().enumerate() {
+                if ch14 & (0o40000 >> axis) != 0 {
+                    *turn = f64::from(take(cpu, CDUXCMD + axis as u16)) * COARSE_PULSE;
+                }
+            }
+            cpu.set_channel(0o14, cpu.channel(0o14) & !0o70000);
+        }
         Commands {
             engine,
             jets,
+            coarse,
             needles: self.needles.map(|n| n as i16),
             tvc: self.tvc.map(|c| f64::from(c) * TVC_COUNT),
             optics,
