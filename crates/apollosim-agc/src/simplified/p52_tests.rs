@@ -89,6 +89,7 @@ fn optics(mode: OpticsMode, mark: bool, reject: bool) -> Optics {
         mode,
         mark,
         reject,
+        mark_y: false,
     }
 }
 

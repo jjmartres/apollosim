@@ -54,8 +54,10 @@ pub enum OpticsKey {
     Hand(u8, i8),
     /// The hand controller's rate: slow or fast.
     Rate,
-    /// MARK.
+    /// MARK (MARK X on the LM's AOT).
     Mark,
+    /// MARK Y, on the LM's AOT (APS-124).
+    MarkY,
     /// MARK REJECT.
     Reject,
 }
@@ -493,7 +495,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Optics",
         "e",
-        "Cruise window: map, telescope or sextant",
+        "Cruise window: map, telescope or sextant; on the Moon: window or AOT",
         None,
         Any,
         &[Char('e')],
@@ -502,7 +504,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Optics",
         "y or F",
-        "Optics mode (ZERO, CMC, MANUAL) or hand rate",
+        "Optics mode (ZERO, CMC, MANUAL) or hand rate; AOT detent or coarse/fine",
         None,
         Any,
         &[Char('y')],
@@ -520,7 +522,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Optics",
         "B or N",
-        "Optics shaft left or right (MANUAL)",
+        "Optics shaft left or right (MANUAL); AOT cursor −/+",
         None,
         Any,
         &[Char('B')],
@@ -538,7 +540,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Optics",
         "G or T",
-        "Optics trunnion down or up (MANUAL)",
+        "Optics trunnion down or up (MANUAL); AOT spiral −/+",
         None,
         Any,
         &[Char('G')],
@@ -556,7 +558,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         "Optics",
         "M or R",
-        "MARK or MARK REJECT (P52)",
+        "MARK or MARK REJECT (P52; MARK X in P57)",
         None,
         Any,
         &[Char('M')],
@@ -570,6 +572,15 @@ pub const BINDINGS: &[Binding] = &[
         Any,
         &[Char('R')],
         Action::Optics(OpticsKey::Reject),
+    ),
+    bind(
+        "Optics",
+        "Y",
+        "MARK Y (P57, the LM's AOT)",
+        None,
+        Any,
+        &[Char('Y')],
+        Action::Optics(OpticsKey::MarkY),
     ),
     bind(
         "View",

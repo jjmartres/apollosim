@@ -22,7 +22,7 @@ use crate::{
     attitude::RigidBody,
     dps::Dps,
     dynamics::{Coast, Model, rk4},
-    imu::Imu,
+    imu::{Imu, Platform},
     math::Vec3,
     moon::Gravity,
     radar::LandingRadar,
@@ -61,6 +61,9 @@ pub struct Simulation<M: Model = Coast> {
     staged: bool,
     target: Option<State>,
     rendezvous_radar: RendezvousRadar,
+    platform: Option<Platform>,
+    /// The AOT's MARK X, MARK Y and MARK REJECT pressed for the next step (APS-124).
+    aot_marks: [bool; 3],
 }
 
 impl Default for Simulation<Coast> {
@@ -90,7 +93,33 @@ impl<M: Model> Simulation<M> {
             staged: false,
             target: None,
             rendezvous_radar: RendezvousRadar::default(),
+            platform: None,
+            aot_marks: [false; 3],
         }
+    }
+
+    /// The AOT's MARK X, MARK Y or MARK REJECT pressed (APS-124): sensed at the next step.
+    pub fn press_aot(&mut self, marks: [bool; 3]) {
+        for (held, pressed) in self.aot_marks.iter_mut().zip(marks) {
+            *held |= pressed;
+        }
+    }
+
+    /// The simulation with an inertial stable member (APS-124): the CDUs and the PIPAs read
+    /// against it, the drift and the computer's gyro torquing turn it.
+    pub fn with_platform(mut self, platform: Platform) -> Self {
+        self.platform = Some(platform);
+        self
+    }
+
+    /// The inertial stable member, if there is one (APS-124).
+    pub fn platform(&self) -> Option<&Platform> {
+        self.platform.as_ref()
+    }
+
+    /// The inertial stable member, to change (APS-124: the jumps turn it by the drift).
+    pub fn platform_mut(&mut self) -> Option<&mut Platform> {
+        self.platform.as_mut()
     }
 
     /// The simulation with a rendezvous target, the command module, coasting from `state` under
@@ -158,6 +187,12 @@ impl<M: Model> Simulation<M> {
         self.sensors.crew = self.crew;
         // A failed ABORT switch sends the discrete to the computer, not to the crew's hand.
         self.sensors.crew.abort |= self.abort_fault;
+        let [mark, mark_y, reject] = std::mem::take(&mut self.aot_marks);
+        if self.platform.is_some() {
+            self.sensors.optics.mark = mark;
+            self.sensors.optics.mark_y = mark_y;
+            self.sensors.optics.reject = reject;
+        }
         self.sensors.radar = self.radar.measure(&self.state, &self.terrain);
         if let Some(target) = self.target {
             self.sensors.rendezvous_radar = self
@@ -165,7 +200,34 @@ impl<M: Model> Simulation<M> {
                 .measure(&self.state, (target.position, target.velocity));
         }
         let gravity = (self.model.gravity(&before), self.model.gravity(&self.state));
-        self.sensors.imu = self.imu.measure(&before, &self.state, gravity, STEP);
+        self.sensors.imu = match self.platform.as_mut() {
+            None => self.imu.measure(&before, &self.state, gravity, STEP),
+            Some(platform) => {
+                // APS-124: the drift and the last step's torquing turn the stable member; the
+                // states and gravity are read in its axes.
+                let gyro = self.commands.gyro;
+                platform.turn(
+                    platform.drift * STEP.as_secs_f64() + Vec3::new(gyro[0], gyro[1], gyro[2]),
+                );
+                let get = self.met.elapsed().as_secs_f64();
+                if self.commands.coarse != [0.0; 3] {
+                    platform.coarse(self.commands.coarse, self.state.attitude, get);
+                }
+                let inverse = platform.at(get).conjugate();
+                let on = |s: &State| State {
+                    position: inverse.rotate(s.position),
+                    velocity: inverse.rotate(s.velocity),
+                    attitude: (inverse * s.attitude).normalized(),
+                    ..*s
+                };
+                self.imu.measure(
+                    &on(&before),
+                    &on(&self.state),
+                    (inverse.rotate(gravity.0), inverse.rotate(gravity.1)),
+                    STEP,
+                )
+            }
+        };
         self.commands = agc.step(STEP, &self.sensors);
     }
 
@@ -1386,6 +1448,97 @@ mod tests {
             assert_eq!(sim.commands().trim, apollosim_agc::io::TrimDrive::default());
         }
         assert_eq!(pilot.jets, 0);
+    }
+
+    /// A computer that torques the gyros once, by `0` rad about each stable-member axis.
+    struct Torquer(Display, Option<[f64; 3]>);
+
+    impl Agc for Torquer {
+        fn key(&mut self, _input: Input) {}
+        fn display(&self) -> &Display {
+            &self.0
+        }
+        fn step(&mut self, _dt: Duration, _sensors: &Sensors) -> Commands {
+            Commands {
+                gyro: self.1.take().unwrap_or_default(),
+                ..Commands::default()
+            }
+        }
+    }
+
+    /// Eagle at rest on the site at `get` (s), with an inertial stable member on the site's axes
+    /// then, drifting at `drift` rad/s.
+    fn on_the_site(get: f64, drift: Vec3) -> Simulation<Gravity<Coast>> {
+        let start = State {
+            position: Vec3::new(LANDING_SITE_RADIUS, 0.0, 0.0),
+            ..State::default()
+        };
+        Simulation::new(start, Gravity::new(Coast), DEFAULT_SEED)
+            .starting_at(SimClock::at(Duration::from_secs_f64(get)))
+            .on_the_surface()
+            .with_platform(crate::imu::Platform {
+                basic: crate::sky::to_site(get).conjugate(),
+                drift,
+            })
+    }
+
+    /// The angle between two orientations, rad.
+    fn apart(a: Quat, b: Quat) -> f64 {
+        let q = a.conjugate() * b;
+        2.0 * (q.x * q.x + q.y * q.y + q.z * q.z).sqrt().atan2(q.w.abs())
+    }
+
+    #[test]
+    fn the_site_turns_under_an_inertial_stable_member() {
+        // APS-124: the Moon turns once in 27.32 days, about 0.549° an hour.
+        let get = 102.0 * 3600.0;
+        let sim = on_the_site(get, Vec3::ZERO);
+        let platform = sim.platform().unwrap();
+        let up = Vec3::new(1.0, 0.0, 0.0);
+        let now = platform.at(get).conjugate().rotate(up);
+        let later = platform.at(get + 3600.0).conjugate().rotate(up);
+        let turned = now.cross(later).norm().atan2(now.dot(later)).to_degrees();
+        assert!((turned - 0.549).abs() < 0.01, "{turned}");
+        assert!((now - up).norm() < 1e-9, "{now:?}");
+    }
+
+    #[test]
+    fn on_the_site_the_pipas_sense_the_ground_holding_eagle_up() {
+        let mut sim = on_the_site(102.0 * 3600.0, Vec3::ZERO);
+        let mut agc = Torquer(Display::default(), None);
+        let mut pulses = [0i32; 3];
+        for _ in 0..500 {
+            sim.step(&mut agc);
+            for (p, n) in pulses.iter_mut().zip(sim.sensors().imu.pipa) {
+                *p += n;
+            }
+        }
+        // 10 s of 1.62 m/s² up, in 1 cm/s pulses, along the stable member's X.
+        assert!((pulses[0] - 1_623).abs() < 10, "{pulses:?}");
+        assert!(pulses[1].abs() < 2 && pulses[2].abs() < 2, "{pulses:?}");
+        assert_eq!(
+            sim.sensors().imu.cdu,
+            crate::imu::gimbal_angles(Quat::IDENTITY)
+        );
+    }
+
+    #[test]
+    fn the_drift_and_the_torquing_turn_the_stable_member() {
+        let mut sim = on_the_site(102.0 * 3600.0, Vec3::new(1e-4, 0.0, 0.0));
+        let start = sim.platform().unwrap().basic;
+        let mut agc = Torquer(Display::default(), None);
+        for _ in 0..500 {
+            sim.step(&mut agc);
+        }
+        let drifted = apart(start, sim.platform().unwrap().basic);
+        assert!((drifted - 1e-3).abs() < 1e-6, "{drifted}");
+        sim.platform_mut().unwrap().drift = Vec3::ZERO;
+        let before = sim.platform().unwrap().basic;
+        let mut agc = Torquer(Display::default(), Some([0.0, 2e-3, 0.0]));
+        sim.step(&mut agc);
+        sim.step(&mut agc);
+        let torqued = apart(before, sim.platform().unwrap().basic);
+        assert!((torqued - 2e-3).abs() < 1e-9, "{torqued}");
     }
 
     /// A computer lighting the descent engine at its minimum, 10%.

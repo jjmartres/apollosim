@@ -638,3 +638,64 @@ fn undocking_loads_the_doi_pad_flies_p40_and_throttles_up() {
     s.display = display(16, 85, true, ["+00012", "+00001", "-00003"]);
     assert!(text(&s).contains("U (THC +X)"), "{}", text(&s));
 }
+
+#[test]
+fn the_surface_flies_p57_with_the_aot_and_jumps_between_alignments() {
+    let aim = SurfaceAim {
+        option: 3,
+        technique: 2,
+        star: Some((10, 6)),
+        detent: 2,
+        counters: (0, 0),
+        on_star: None,
+        coarse: true,
+        ..SurfaceAim::default()
+    };
+    let mut s = at(Context::Surface, 0, idle());
+    s.events.surface = Some(aim);
+    s.jump = true;
+    assert!(text(&s).starts_with("j "), "{}", text(&s));
+    s.jump = false;
+    assert!(text(&s).starts_with("V37E57E"), "{}", text(&s));
+    s.program = 57;
+    s.display = display(4, 6, true, [" 00001", " 00004", ""]);
+    assert!(text(&s).starts_with("V22E 3E"), "{}", text(&s));
+    s.display = display(5, 6, true, [" 00010", " 00002", " 00100"]);
+    assert!(text(&s).starts_with("p (PRO)"), "{}", text(&s));
+    s.display = display(1, 70, true, [" 00000", "", ""]);
+    let t = text(&s);
+    assert!(t.starts_with("V21E 12E") && t.contains("Rigel"), "{t}");
+    s.display = display(1, 71, true, [" 00000", "", ""]);
+    assert!(text(&s).starts_with("V21E 612E"), "{}", text(&s));
+    // V54N71: the detent first, then the counters, then MARK.
+    s.display = display(54, 71, true, [" 00612", "", ""]);
+    assert!(text(&s).starts_with("y ") && text(&s).contains("detent 6"));
+    let mut on = aim;
+    on.detent = 6;
+    on.on_star = Some((5_619, 20_065));
+    s.events.surface = Some(on);
+    let t = text(&s);
+    assert!(
+        t.contains("B N the cursor to 56.19") && t.contains("MARK"),
+        "{t}"
+    );
+    on.counters = (5_619, 20_065);
+    s.events.surface = Some(on);
+    assert!(text(&s).starts_with("M (MARK X)"), "{}", text(&s));
+    // Marked: the readings to load.
+    on.marked = true;
+    s.events.surface = Some(on);
+    s.display = display(6, 79, true, ["+05619", "+20065", "+00006"]);
+    assert!(text(&s).starts_with("V24E +05619E +20065E"), "{}", text(&s));
+    s.display = display(50, 25, true, [" 00014", "", ""]);
+    assert!(text(&s).starts_with("⏎ (ENTR)"), "{}", text(&s));
+    s.display = display(6, 89, true, ["+00071", "+11854", "-00161"]);
+    assert!(text(&s).starts_with("V34E"), "{}", text(&s));
+    // The lift-off alignment: TALIGN is the ascent's TIG.
+    let mut lift_off = aim;
+    lift_off.option = 4;
+    lift_off.technique = 3;
+    s.events.surface = Some(lift_off);
+    s.display = display(6, 34, true, ["+00123", "+00031", "+00000"]);
+    assert!(text(&s).starts_with("V25E +00124E +00022E +00000E"));
+}

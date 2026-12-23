@@ -30,13 +30,14 @@ use std::time::Duration;
 use apollosim_agc::{
     Agc,
     dsky::{Display, Input, Key, Pair},
-    emulator::{Descent, Luminary, Orbit, Surface},
+    emulator::{Descent, Luminary, Orbit, Surface, luminary::Stay as LuminaryStay},
     io::{Clicks, Crew, Deflection, ModeControl, OpticsMode, Translation},
     simplified::{Lgc, StateVector, coast},
     trig::{asin, cos, sin},
 };
 
 use crate::{
+    aot::{Aot, FieldStar},
     capcom::{Callout, Capcom, Situation, latest_alarm},
     doi,
     dps::{self, Dps},
@@ -49,6 +50,7 @@ use crate::{
     rendezvous::{self, BurnRecord, Burns, Relative},
     simulation::{DEFAULT_SEED, Lm, Simulation},
     state::{Masses, State},
+    surface::{self, Stay},
     terrain::Terrain,
     time::{STEP, SimClock},
     touchdown::{FOOTPAD_DEPTH, Outcome},
@@ -161,6 +163,7 @@ impl Options {
             (FlightPhase::Entry, _, _) => crate::cruise::reentry::START,
             (FlightPhase::LunarOrbit, _, _) => crate::cruise::lunar::START,
             (FlightPhase::Undocking, _, _) => crate::doi::START,
+            (FlightPhase::Surface, _, _) => crate::surface::START,
             _ => self.mission.descent().start(),
         }
     }
@@ -174,6 +177,7 @@ impl Options {
             | FlightPhase::Translunar
             | FlightPhase::LunarOrbit
             | FlightPhase::Undocking
+            | FlightPhase::Surface
             | FlightPhase::Entry => None,
         }
     }
@@ -187,6 +191,7 @@ impl Options {
             | FlightPhase::Translunar
             | FlightPhase::LunarOrbit
             | FlightPhase::Undocking
+            | FlightPhase::Surface
             | FlightPhase::Entry => None,
         }
     }
@@ -194,6 +199,11 @@ impl Options {
     /// Whether this is undocking and descent orbit insertion (APS-123).
     pub fn undocking(&self) -> bool {
         self.phase == FlightPhase::Undocking
+    }
+
+    /// Whether this is the stay on the lunar surface (APS-124).
+    pub fn surface(&self) -> bool {
+        self.phase == FlightPhase::Surface
     }
 }
 
@@ -218,6 +228,8 @@ pub enum FlightPhase {
     LunarOrbit,
     /// Phase 04: undocking and descent orbit insertion, in the lunar module (APS-123).
     Undocking,
+    /// Phase 06: the stay on the lunar surface, in the lunar module (APS-124).
+    Surface,
 }
 
 impl FlightPhase {
@@ -417,6 +429,58 @@ pub enum Act {
         /// MARK REJECT rather than MARK.
         reject: bool,
     },
+    /// The LM's alignment optical telescope, before the step (APS-124).
+    Aot(AotAct),
+}
+
+/// What the crew does with the AOT (APS-124).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AotAct {
+    /// The next detent.
+    Detent,
+    /// The cursor turned one step, + or −.
+    Cursor(i8),
+    /// The spiral turned one step, + or −.
+    Spiral(i8),
+    /// Coarse or fine steps.
+    Step,
+    /// MARK X.
+    MarkX,
+    /// MARK Y.
+    MarkY,
+    /// MARK REJECT.
+    Reject,
+}
+
+impl AotAct {
+    fn text(self) -> String {
+        match self {
+            AotAct::Detent => "detent".into(),
+            AotAct::Cursor(d) => format!("cursor {d}"),
+            AotAct::Spiral(d) => format!("spiral {d}"),
+            AotAct::Step => "step".into(),
+            AotAct::MarkX => "markx".into(),
+            AotAct::MarkY => "marky".into(),
+            AotAct::Reject => "reject".into(),
+        }
+    }
+
+    fn from_text(text: &str) -> Option<Self> {
+        let sign = |s: &str| s.parse::<i8>().ok().filter(|d| matches!(d, -1 | 1));
+        Some(match text.split_once(' ') {
+            Some(("cursor", d)) => AotAct::Cursor(sign(d)?),
+            Some(("spiral", d)) => AotAct::Spiral(sign(d)?),
+            None => match text {
+                "detent" => AotAct::Detent,
+                "step" => AotAct::Step,
+                "markx" => AotAct::MarkX,
+                "marky" => AotAct::MarkY,
+                "reject" => AotAct::Reject,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
 }
 
 /// The command module's optics controls (APS-112): the mode switch and the optics hand
@@ -526,6 +590,7 @@ impl Recording {
             FlightPhase::Entry => Some("entry"),
             FlightPhase::LunarOrbit => Some("loi"),
             FlightPhase::Undocking => Some("doi"),
+            FlightPhase::Surface => Some("surface"),
         };
         if let Some(phase) = phase {
             text = text.replacen(" site_update=", &format!(" phase={phase} site_update="), 1);
@@ -539,6 +604,7 @@ impl Recording {
                 Act::Optics(c) => format!("optics {at} {}", c.text()),
                 Act::Mark { reject: false } => format!("mark {at}"),
                 Act::Mark { reject: true } => format!("reject {at}"),
+                Act::Aot(a) => format!("aot {at} {}", a.text()),
             };
             text.push_str(&line);
             text.push('\n');
@@ -615,6 +681,7 @@ impl Recording {
             Some((_, "entry")) if mission == Mission::Apollo11 => FlightPhase::Entry,
             Some((_, "loi")) if mission == Mission::Apollo11 => FlightPhase::LunarOrbit,
             Some((_, "doi")) if mission == Mission::Apollo11 => FlightPhase::Undocking,
+            Some((_, "surface")) if mission == Mission::Apollo11 => FlightPhase::Surface,
             Some((_, v)) => return Err(format!("line {n}: phase={v}")),
         };
         let options = Options {
@@ -648,7 +715,10 @@ impl Recording {
                     None => return Err(format!("line {n}: key {rest}")),
                 },
                 (Some("crew"), rest) => Act::Crew(crew_from(rest, n)?),
-                (Some("jump"), "") if phase.command_module() || phase == FlightPhase::Undocking => {
+                (Some("jump"), "")
+                    if phase.command_module()
+                        || matches!(phase, FlightPhase::Undocking | FlightPhase::Surface) =>
+                {
                     Act::Jump
                 }
                 (Some("optics"), rest) if phase.command_module() => {
@@ -656,6 +726,9 @@ impl Recording {
                 }
                 (Some("mark"), "") if phase.command_module() => Act::Mark { reject: false },
                 (Some("reject"), "") if phase.command_module() => Act::Mark { reject: true },
+                (Some("aot"), rest) if phase == FlightPhase::Surface => Act::Aot(
+                    AotAct::from_text(rest).ok_or_else(|| format!("line {n}: aot {rest}"))?,
+                ),
                 _ => return Err(format!("line {n}: {line}")),
             };
             acts.push((at, act));
@@ -868,6 +941,10 @@ pub struct Flight {
     thc_held: [Option<(i8, u64)>; 3],
     /// In phase 04: the ground and the DOI burn (APS-123).
     undocking: Option<Box<Ground>>,
+    /// In phase 06: the ground and the alignments (APS-124).
+    stay: Option<Box<Stay>>,
+    /// In phase 06: the alignment optical telescope.
+    aot: Aot,
 }
 
 impl Flight {
@@ -915,6 +992,9 @@ impl Flight {
         }
         if options.undocking() {
             return Self::seeded_undocking(options, seed);
+        }
+        if options.surface() {
+            return Self::seeded_surface(options, seed);
         }
         let descent = options.mission.descent();
         let start = initial_state(descent, options.fuel);
@@ -990,6 +1070,8 @@ impl Flight {
             burns: Burns::default(),
             thc_held: [None; 3],
             undocking: None,
+            stay: None,
+            aot: Aot::default(),
         };
         // V37E63E: the crew selects the braking phase program.
         for key in [
@@ -1087,6 +1169,8 @@ impl Flight {
             burns: Burns::default(),
             thc_held: [None; 3],
             undocking: None,
+            stay: None,
+            aot: Aot::default(),
         };
         // V37E12E: the crew selects powered ascent guidance.
         for key in [
@@ -1175,6 +1259,8 @@ impl Flight {
             burns: Burns::default(),
             thc_held: [None; 3],
             undocking: None,
+            stay: None,
+            aot: Aot::default(),
         };
         flight.observe();
         flight.sample();
@@ -1260,10 +1346,177 @@ impl Flight {
             burns: Burns::default(),
             thc_held: [None; 3],
             undocking: Some(Box::default()),
+            stay: None,
+            aot: Aot::default(),
         };
         flight.observe();
         flight.sample();
         flight
+    }
+
+    /// Phase 06 (APS-124): Eagle at rest at Tranquility Base at 102:46:00, with phase 07's
+    /// masses, the descent engine safed; its platform inertial, a little off the REFSMMAT; the
+    /// computer in P00, its REFSMMAT the lift-off orientation (the site's axes at TIG), its
+    /// clock at GET, TIG loaded.
+    fn seeded_surface(options: Options, seed: u64) -> Self {
+        let ascent = Mission::Apollo11.ascent().expect("Apollo 11 has an ascent");
+        let terrain = Terrain::new(seed).boulders(options.boulders);
+        let ground = terrain.ground(Vec3::new(LANDING_SITE_RADIUS, 0.0, 0.0));
+        let start = State {
+            position: Vec3::new(LANDING_SITE_RADIUS + ground + FOOTPAD_DEPTH, 0.0, 0.0),
+            masses: Masses {
+                dry: (ascent.ascent_dry + ascent.descent_structure) * LB,
+                descent: ascent.descent_propellant * LB,
+                ascent: ascent.ascent_propellant * LB,
+                rcs: [ascent.rcs / 2.0 * LB; 2],
+            },
+            ..State::default()
+        };
+        let mut sim = Simulation::new(start, Lm::default(), seed)
+            .with_terrain(terrain)
+            .starting_at(SimClock::at(surface::START))
+            .on_the_surface()
+            .with_platform(surface::start_platform());
+        sim.safe_descent_engine();
+        let get = surface::START.as_secs_f64();
+        let rows = surface::site_rows(get);
+        let refsmmat = surface::site_rows(surface::TIG.as_secs_f64());
+        let spin = surface::spin(get);
+        let mass = start.masses.total();
+        let computer = match options.computer {
+            ComputerChoice::Simplified => {
+                let mut lgc = Lgc::new();
+                lgc.clock = surface::START;
+                lgc.tig = surface::TIG;
+                lgc.navigation.set_mass(mass);
+                lgc.surface.moon = Some(apollosim_agc::simplified::p57::Moon {
+                    epoch: surface::START,
+                    site: rows,
+                    spin,
+                });
+                lgc.surface.refsmmat = refsmmat;
+                Computer::Simplified(Box::new(lgc))
+            }
+            ComputerChoice::Luminary099 => {
+                // The flight software's frame: Moon-centred, basic axes.
+                let mut luminary = Luminary::apollo11_surface(&LuminaryStay {
+                    get,
+                    refsmmat,
+                    lm: surface::lm_state(get, start.position.norm()),
+                    csm: surface::csm_state(),
+                    mass,
+                });
+                luminary.set_tig(surface::TIG.as_secs_f64());
+                Computer::Luminary(Box::new(luminary))
+            }
+        };
+        *sim.crew_mut() = Crew {
+            mode_select_pgncs: true,
+            ..Crew::default()
+        };
+        let crew = *sim.crew();
+        let mut flight = Flight {
+            sim,
+            computer,
+            events: EventLog::new(),
+            capcom: Capcom::quiet(options.mission),
+            options,
+            recording: Recording {
+                options,
+                seed,
+                steps: 0,
+                acts: vec![],
+            },
+            last_crew: crew,
+            script: None,
+            trace: vec![],
+            rest: None,
+            site_updated: false,
+            ascent_lit: false,
+            insertion: None,
+            burns: Burns::default(),
+            thc_held: [None; 3],
+            undocking: None,
+            stay: Some(Box::default()),
+            aot: Aot::default(),
+        };
+        flight.observe();
+        flight.sample();
+        flight
+    }
+
+    /// In phase 06, the ground and the alignments (APS-124).
+    pub fn stay(&self) -> Option<&Stay> {
+        self.stay.as_deref()
+    }
+
+    /// In phase 06, the alignment optical telescope (APS-124).
+    pub fn aot(&self) -> Option<&Aot> {
+        self.stay.is_some().then_some(&self.aot)
+    }
+
+    /// In phase 06, the stars in the AOT's field (APS-124).
+    pub fn aot_field(&self) -> Vec<FieldStar> {
+        if self.stay.is_none() {
+            return vec![];
+        }
+        self.aot.field(
+            self.get().elapsed().as_secs_f64(),
+            self.sim.state().attitude,
+        )
+    }
+
+    /// The crew's hand on the AOT (APS-124), recorded; ignored while replaying or off the
+    /// surface.
+    pub fn aot_act(&mut self, act: AotAct) {
+        if self.script.is_some() || self.stay.is_none() {
+            return;
+        }
+        self.recording
+            .acts
+            .push((self.recording.steps, Act::Aot(act)));
+        self.apply_aot(act);
+    }
+
+    fn apply_aot(&mut self, act: AotAct) {
+        match act {
+            AotAct::Detent => self.aot.next_detent(),
+            AotAct::Cursor(d) => self.aot.turn_cursor(f64::from(d)),
+            AotAct::Spiral(d) => self.aot.turn_spiral(f64::from(d)),
+            AotAct::Step => self.aot.coarse = !self.aot.coarse,
+            AotAct::MarkX => self.sim.press_aot([true, false, false]),
+            AotAct::MarkY => self.sim.press_aot([false, true, false]),
+            AotAct::Reject => self.sim.press_aot([false, false, true]),
+        }
+    }
+
+    /// Phase 06's step (APS-124): the calls, the alignments followed, the end.
+    fn surface_step(&mut self) {
+        let get = self.get().elapsed();
+        let met = self.sim.met();
+        let program = Some(self.program());
+        let display = *self.display();
+        let Some(platform) = self.sim.platform().map(|p| p.basic) else {
+            return;
+        };
+        let Some(stay) = self.stay.as_mut() else {
+            return;
+        };
+        for action in stay.step(get, program, &display, platform) {
+            match action {
+                surface::Action::Call(callout) => {
+                    self.events.record(met, EventKind::Capcom(callout));
+                }
+            }
+        }
+        if self.rest.is_none()
+            && get >= surface::END
+            && let Some(stay) = self.stay.as_mut()
+        {
+            let outcome = stay.end(platform);
+            self.sim.end(outcome);
+            self.rest = Some(met);
+        }
     }
 
     /// In phase 04, the ground and the DOI burn (APS-123).
@@ -1358,8 +1611,16 @@ impl Flight {
 
     /// Where a jump would go now in phase 04 (APS-123), or `None` when it is refused: during a
     /// burn, past an unflown DOI, after the end. Before DOI: to the DOI PAD's read-up, then to
-    /// [`UNDOCKING_JUMP_LEAD`] before its TIG; after DOI: to the AOS, then to the end.
+    /// [`UNDOCKING_JUMP_LEAD`] before its TIG; after DOI: to the AOS, then to the end. In phase
+    /// 06 (APS-124), to the stay's next event, never during a P57 nor past an alignment still to
+    /// fly.
     pub fn jump_target(&self) -> Option<Duration> {
+        if let Some(stay) = self.stay.as_deref() {
+            if self.rest.is_some() {
+                return None;
+            }
+            return stay.jump_target(self.get().elapsed(), self.program() == 57);
+        }
         let ground = self.undocking.as_deref()?;
         if self.rest.is_some() || ground.burning() || self.sim.model().inner().inner().0.is_on() {
             return None;
@@ -1399,6 +1660,29 @@ impl Flight {
         };
         self.recording.acts.push((self.recording.steps, Act::Jump));
         let from = self.get().elapsed();
+        if self.stay.is_some() {
+            // On the surface: the LM stays, the gyros drift over the jump, the clocks move on.
+            let dt = (target - from).as_secs_f64();
+            if let Some(platform) = self.sim.platform_mut() {
+                platform.turn(platform.drift * dt);
+            }
+            let lm = *self.sim.state();
+            self.sim.relocate(lm, None, SimClock::at(target));
+            let get = target.as_secs_f64();
+            let radius = lm.position.norm();
+            match &mut self.computer {
+                Computer::Simplified(lgc) => lgc.clock = target,
+                // The ground's vectors, as Houston gave them at 121:43: P00 has no hours of
+                // orbit to catch up on.
+                Computer::Luminary(luminary) => luminary.uplink_surface(
+                    get,
+                    surface::lm_state(get, radius),
+                    surface::csm_state(),
+                ),
+            }
+            self.sample();
+            return true;
+        }
         let lm = doi::coasted(self.sim.state(), from, target);
         let csm = self.sim.target().map(|c| doi::coasted(c, from, target));
         self.sim.relocate(lm, csm, SimClock::at(target));
@@ -1582,6 +1866,7 @@ impl Flight {
         }
         let n = self.recording.steps;
         let mut jumps = 0;
+        let mut aot = vec![];
         if let Some((recording, next, crew)) = &mut self.script {
             let mut keys = vec![];
             while let Some(&(at, act)) = recording.acts.get(*next)
@@ -1591,6 +1876,7 @@ impl Flight {
                     Act::Key(input) => keys.push(input),
                     Act::Crew(c) => *crew = c,
                     Act::Jump => jumps += 1,
+                    Act::Aot(a) => aot.push(a),
                     Act::Optics(_) | Act::Mark { .. } => {}
                 }
                 *next += 1;
@@ -1603,6 +1889,9 @@ impl Flight {
                 self.do_jump();
             }
             *self.sim.crew_mut() = crew;
+        }
+        for act in aot {
+            self.apply_aot(act);
         }
         // The THC back in detent once a press is over.
         for (axis, held) in self.thc_held.iter_mut().enumerate() {
@@ -1628,6 +1917,9 @@ impl Flight {
         self.sim.step(self.computer.agc_mut());
         if self.options.undocking() {
             self.undocking_step(&before);
+        }
+        if self.options.surface() {
+            self.surface_step();
         }
         if self.options.rendezvous().is_some() {
             let get = self.get().elapsed().as_secs_f64();
@@ -1751,6 +2043,7 @@ impl Flight {
                 self.sim.model().inner().inner().0.is_on(),
                 self.rest.is_some(),
             ),
+            FlightPhase::Surface => (Context::Surface, false, self.rest.is_some()),
             _ => (
                 Context::Descent(self.options.mission),
                 self.sim.model().inner().inner().0.is_on(),
@@ -1780,9 +2073,44 @@ impl Flight {
                     && self.options.mission.descent().update.is_some()
                     && !self.site_updated,
                 over,
+                surface: self.surface_aim(),
                 ..Events::default()
             },
         }
+    }
+
+    /// On the surface, what the hint needs (APS-124).
+    fn surface_aim(&self) -> Option<crate::hints::SurfaceAim> {
+        let stay = self.stay.as_deref()?;
+        let flown = stay.flown();
+        let (option, technique, preferred) = surface::PLAN[flown.min(2)];
+        let get = self.get().elapsed().as_secs_f64();
+        let attitude = self.sim.state().attitude;
+        let sighted = stay.sighted();
+        // The star being sighted once V54N71 has shown, else the next to choose.
+        let star = if stay.marked() {
+            sighted.last().copied()
+        } else {
+            surface::choose(get, attitude, sighted, preferred)
+        };
+        let hundredths = |v: f64| (v * 100.0).round() as i64;
+        let on_star = star.and_then(|(n, _)| {
+            self.aot_field()
+                .into_iter()
+                .find(|s| s.number == Some(n))
+                .map(|s| (hundredths(s.reticle.0), hundredths(s.reticle.1)))
+        });
+        Some(crate::hints::SurfaceAim {
+            flown,
+            option,
+            technique,
+            star,
+            marked: stay.marked(),
+            detent: self.aot.detent,
+            counters: (hundredths(self.aot.cursor), hundredths(self.aot.spiral)),
+            on_star,
+            coarse: self.aot.coarse,
+        })
     }
 
     /// Adds the flight now to the trace.
@@ -2663,6 +2991,26 @@ mod tests {
     }
 
     #[test]
+    fn the_surface_saves_and_reads_back_as_phase_06() {
+        let options = Options {
+            phase: FlightPhase::Surface,
+            ..Options::default()
+        };
+        assert!(!FlightPhase::Surface.command_module());
+        assert!(options.surface());
+        assert_eq!(options.start(), crate::surface::START);
+        let recording = Recording {
+            options,
+            seed: 0,
+            steps: 3,
+            acts: vec![(1, Act::Jump)],
+        };
+        let text = recording.to_text();
+        assert!(text.contains(" phase=surface "), "{text}");
+        assert_eq!(Recording::from_text(&text), Ok(recording));
+    }
+
+    #[test]
     fn the_manual_throttle_is_recorded_and_read_back() {
         let crew = Crew {
             throttle: 0.4,
@@ -2717,6 +3065,63 @@ mod tests {
         assert_eq!(replay.get(), flight.get());
         assert_eq!(replay.sim.state(), flight.sim.state());
         assert_eq!(replay.sim.target(), flight.sim.target());
+    }
+
+    #[test]
+    fn phase_06_jumps_wait_for_each_alignment_and_the_aot_replays() {
+        let mut flight = Flight::new(Options {
+            phase: FlightPhase::Surface,
+            ..Options::default()
+        });
+        assert_eq!(flight.get().elapsed(), surface::START);
+        assert_eq!(flight.aot().map(|a| a.detent), Some(2));
+        // To T2, then no further before the first alignment.
+        assert!(flight.jump());
+        let at = flight.get().elapsed();
+        assert!(at > surface::START && at < Duration::from_secs(103 * 3600));
+        assert_eq!(flight.jump_target(), None);
+        assert!(!flight.jump());
+        // The call missed in the jump comes at once, Stay for T1; T2 five seconds later.
+        for _ in 0..300 {
+            flight.step();
+        }
+        let calls = flight
+            .events
+            .events()
+            .filter(|e| matches!(e.kind, EventKind::Capcom(_)))
+            .count();
+        assert_eq!(calls, 2);
+        // No jump during a P57.
+        for key in [Key::Verb, Key::Digit(3), Key::Digit(7), Key::Entr] {
+            flight.key(key.input());
+            flight.step();
+        }
+        for key in [Key::Digit(5), Key::Digit(7), Key::Entr] {
+            flight.key(key.input());
+            flight.step();
+        }
+        assert_eq!(flight.program(), 57);
+        assert_eq!(flight.jump_target(), None);
+        // The AOT's acts are recorded and replayed.
+        flight.aot_act(AotAct::Detent);
+        flight.aot_act(AotAct::Cursor(1));
+        flight.aot_act(AotAct::Step);
+        flight.aot_act(AotAct::Spiral(-1));
+        flight.step();
+        let aot = *flight.aot().unwrap();
+        assert_eq!((aot.detent, aot.cursor, aot.spiral), (3, 1.0, 359.99));
+        let text = flight.recording().to_text();
+        assert!(text.contains(" phase=surface "), "{text}");
+        assert!(
+            text.contains("aot 307 detent\naot 307 cursor 1\n"),
+            "{text}"
+        );
+        let recording = Recording::from_text(&text).unwrap();
+        assert_eq!(&recording, flight.recording());
+        let replay = Flight::resume(&recording);
+        assert_eq!(replay.get(), flight.get());
+        assert_eq!(replay.aot(), flight.aot());
+        assert_eq!(replay.sim.platform(), flight.sim.platform());
     }
 
     #[test]

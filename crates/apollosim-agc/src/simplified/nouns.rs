@@ -28,6 +28,42 @@ pub(crate) const NOUNS: &[Noun] = &[
         loadable: true,
     },
     // 07 (NNADTAB: "ECADR OF WORD TO BE MODIFIED, ONES FOR BITS TO BE MODIFIED, 1 TO SET OR 0
+    // 04 (P57): the gravity error angle (APS-124).
+    Noun {
+        number: 4,
+        name: "ANGLE",
+        components: [
+            c("GRAVITY ERROR ANGLE", Degrees),
+            c("SPARE", Degrees),
+            c("SPARE", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 05 STAR ANGLE DIFFERENCE: 1COMP DPDEG(360) (APS-124).
+    Noun {
+        number: 5,
+        name: "ANGLE",
+        components: [
+            c("STAR ANGLE DIFFERENCE", Degrees),
+            c("SPARE", Degrees),
+            c("SPARE", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 06 OPTION CODE: 3COMP OCTAL ONLY (APS-124).
+    Noun {
+        number: 6,
+        name: "OPTION CODE",
+        components: [
+            c("OPTION CODE", Octal),
+            c("DATA", Octal),
+            c("FLAG BITS", Octal),
+        ],
+        base: Base::Octal,
+        loadable: true,
+    },
     // TO RESET SELECTED BITS"): 3COMP OCTAL ONLY (APS-113).
     Noun {
         number: 7,
@@ -88,10 +124,42 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: false,
     },
+    // 22 NEW ICDU ANGLES: 3COMP DPDEG(360) (APS-124).
+    Noun {
+        number: 22,
+        name: "NEW ICDU ANGLES",
+        components: [
+            c("OUTER GIMBAL", Degrees),
+            c("INNER GIMBAL", Degrees),
+            c("MIDDLE GIMBAL", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 25 CHECKLIST (USED WITH V50): the checklist code, octal (APS-124).
+    Noun {
+        number: 25,
+        name: "CHECKLIST",
+        components: [c("CHECKLIST", Octal), c("SPARE", Octal), c("SPARE", Octal)],
+        base: Base::Octal,
+        loadable: false,
+    },
     // 33 TIME OF IGNITION: 3COMP HMS (DEC ONLY) (APS-102).
     Noun {
         number: 33,
         name: "TIME OF IGNITION",
+        components: [
+            c("HOURS", Hours),
+            c("MINUTES", Minutes),
+            c("SECONDS", Centiseconds),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
+    // 34 TIME OF EVENT: 3COMP HMS (DEC ONLY): P57's TALIGN (APS-124).
+    Noun {
+        number: 34,
+        name: "TIME OF EVENT",
         components: [
             c("HOURS", Hours),
             c("MINUTES", Minutes),
@@ -287,6 +355,25 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: false,
     },
+    // 70 and 71 (P57): the star code, then the AOT detent and the star code, octal (APS-124).
+    Noun {
+        number: 70,
+        name: "STAR CODE",
+        components: [c("STAR CODE", Octal), c("SPARE", Octal), c("SPARE", Octal)],
+        base: Base::Octal,
+        loadable: true,
+    },
+    Noun {
+        number: 71,
+        name: "AOT DETENT CODE / STAR CODE",
+        components: [
+            c("DETENT CODE / STAR CODE", Octal),
+            c("SPARE", Octal),
+            c("SPARE", Octal),
+        ],
+        base: Base::Octal,
+        loadable: true,
+    },
     // 72: DPDEG, DPDEG; the third register shows the radar's data good (a simplification, APS-103).
     Noun {
         number: 72,
@@ -335,6 +422,18 @@ pub(crate) const NOUNS: &[Noun] = &[
         base: Base::Decimal,
         loadable: true,
     },
+    // 79 (P57, R59): the AOT reticle's cursor and spiral, and the detent (APS-124).
+    Noun {
+        number: 79,
+        name: "CURSOR ANGLE, SPIRAL ANGLE, POSITION CODE",
+        components: [
+            c("CURSOR ANGLE", Degrees),
+            c("SPIRAL ANGLE", Degrees),
+            c("POSITION CODE", CompAlt),
+        ],
+        base: Base::Decimal,
+        loadable: true,
+    },
     // 81: 3COMP VEL3, local vertical axes (APS-103).
     Noun {
         number: 81,
@@ -365,6 +464,30 @@ pub(crate) const NOUNS: &[Noun] = &[
         number: 85,
         name: "VG (LM BODY AXES)",
         components: [c("VG X", Vel3), c("VG Y", Vel3), c("VG Z", Vel3)],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 89 (P57): the landing site, degrees and nautical miles (APS-124).
+    Noun {
+        number: 89,
+        name: "LANDING SITE",
+        components: [
+            c("LATITUDE", FineDegrees),
+            c("LONGITUDE/2", FineDegrees),
+            c("ALTITUDE (NM)", Degrees),
+        ],
+        base: Base::Decimal,
+        loadable: false,
+    },
+    // 93 (P57): the gyro torquing angles (APS-124).
+    Noun {
+        number: 93,
+        name: "DELTA GYRO ANGLES",
+        components: [
+            c("X", FineDegrees),
+            c("Y", FineDegrees),
+            c("Z", FineDegrees),
+        ],
         base: Base::Decimal,
         loadable: false,
     },
@@ -430,6 +553,58 @@ pub(crate) fn read(n: u8, lgc: &Lgc) -> [i64; 3] {
             let t = i64::try_from(at.as_millis() / 10).unwrap_or(i64::MAX);
             [t / 360_000, t / 6000 % 60, t % 6000]
         }
+        4 => [round(degrees(lgc.surface.gravity_error) * 100.0), 0, 0],
+        22 => {
+            let g = lgc.surface.gimbals;
+            [g.outer, g.inner, g.middle].map(|a| round(degrees360(a) * 100.0))
+        }
+        5 => [round(degrees(lgc.surface.difference) * 100.0), 0, 0],
+        6 if lgc.surface.stage == super::p57::Stage::Technique => {
+            [0o10, i64::from(lgc.surface.technique), 0o100]
+        }
+        6 => [1, i64::from(lgc.surface.option), 0],
+        34 => {
+            let t = i64::try_from(lgc.surface.talign.as_millis() / 10).unwrap_or(i64::MAX);
+            [t / 360_000, t / 6000 % 60, t % 6000]
+        }
+        25 => [
+            if lgc.surface.stage == super::p57::Stage::Check {
+                0o14
+            } else {
+                0
+            },
+            0,
+            0,
+        ],
+        70 => [i64::from(lgc.surface.code), 0, 0],
+        71 => [
+            i64::from(lgc.surface.detent) * 0o100 + i64::from(lgc.surface.code),
+            0,
+            0,
+        ],
+        79 => {
+            let s = &lgc.surface;
+            let (cursor, spiral, detent) = if s.stage == super::p57::Stage::Aid {
+                s.aid
+            } else {
+                (s.reticle.0, s.reticle.1, s.detent)
+            };
+            [
+                round(cursor * 100.0),
+                round(spiral * 100.0),
+                i64::from(detent),
+            ]
+        }
+        89 => {
+            let (latitude, longitude) = super::landing::coordinates([1.0, 0.0, 0.0]);
+            let altitude = (super::landing::site_radius() - 1_738_000.0) / 1852.0;
+            [
+                round(latitude * 1000.0),
+                round(longitude / 2.0 * 1000.0),
+                round(altitude * 100.0),
+            ]
+        }
+        93 => lgc.surface.angles.map(|a| round(degrees(a) * 1000.0)),
         18 if lgc.program == 40 => lgc.external.ball.map(|a| round(degrees360(a) * 100.0)),
         18 => lgc.rendezvous.ball.map(|a| round(degrees360(a) * 100.0)),
         45 => {
@@ -581,7 +756,7 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
             }
             Ok(())
         }
-        36 | 33 | 11 | 13 | 37 => {
+        36 | 33 | 34 | 11 | 13 | 37 => {
             // "IN LOADING AN HOURS, MINUTES, SECONDS NOUN, ALL 3 WORDS MUST BE LOADED, OR ALARM."
             let [Some(h), Some(m), Some(cs)] = values else {
                 return Err(Rejected);
@@ -597,6 +772,7 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
                 11 => r.tcsi = time,
                 13 => r.tcdh = time,
                 37 => r.ttpi = time,
+                34 => lgc.surface.talign = time,
                 _ => lgc.tig = time,
             }
             Ok(())
@@ -612,6 +788,45 @@ pub(crate) fn store(n: u8, values: [Option<i64>; 3], lgc: &mut Lgc) -> Result<()
             }
             if let Some(angle) = angle {
                 t.central_angle = (angle as f64 / 100.0).to_radians();
+            }
+            Ok(())
+        }
+        6 if lgc.program == 57 => {
+            let Some(v) = values[1] else {
+                return Err(Rejected);
+            };
+            let v = u8::try_from(v).map_err(|_| Rejected)?;
+            if lgc.surface.stage == super::p57::Stage::Technique {
+                lgc.surface.technique = v;
+            } else {
+                lgc.surface.option = v;
+            }
+            Ok(())
+        }
+        70 if lgc.program == 57 => {
+            let code = values[0].and_then(|v| u8::try_from(v).ok());
+            lgc.surface.code = code.filter(|c| (1..=37).contains(c)).ok_or(Rejected)?;
+            Ok(())
+        }
+        71 if lgc.program == 57 => {
+            let v = values[0]
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or(Rejected)?;
+            let (detent, code) = ((v >> 6) as u8, (v & 0o77) as u8);
+            if !(1..=6).contains(&detent) || !(1..=37).contains(&code) {
+                return Err(Rejected);
+            }
+            (lgc.surface.detent, lgc.surface.code) = (detent, code);
+            Ok(())
+        }
+        79 if lgc.program == 57 => {
+            let [cursor, spiral, _] = values;
+            let degrees = |v: i64| (v as f64 / 100.0).rem_euclid(360.0);
+            if let Some(c) = cursor {
+                lgc.surface.reticle.0 = degrees(c);
+            }
+            if let Some(s) = spiral {
+                lgc.surface.reticle.1 = degrees(s);
             }
             Ok(())
         }

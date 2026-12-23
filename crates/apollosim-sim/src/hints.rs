@@ -35,6 +35,8 @@ pub enum Context {
     LunarOrbit,
     /// Phase 04, undocking and DOI, in the LM (APS-123).
     Undocking,
+    /// Phase 06, the stay on the lunar surface, in the LM (APS-124).
+    Surface,
     /// Phase 09, the entry.
     Entry,
     /// The DSKY sandbox: no procedure.
@@ -60,6 +62,32 @@ pub struct Events {
     pub site_update: bool,
     /// The flight has ended (abort, crash, insertion, station-keeping, splashdown…).
     pub over: bool,
+    /// The lunar surface: the alignment to fly and the AOT.
+    pub surface: Option<SurfaceAim>,
+}
+
+/// On the lunar surface (APS-124): what the next P57 asks, and where the AOT looks. Angles in
+/// hundredths of a degree, as the counters and the DSKY read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurfaceAim {
+    /// The alignments flown so far, 0 to 3.
+    pub flown: usize,
+    /// The option and the technique of the alignment to fly.
+    pub option: u8,
+    /// The technique.
+    pub technique: u8,
+    /// The star to sight next, or being sighted: number and detent.
+    pub star: Option<(u8, u8)>,
+    /// The crew has marked: V06N79 asks for the counters, not R59's aid.
+    pub marked: bool,
+    /// The AOT's detent.
+    pub detent: u8,
+    /// The AOT's counters: cursor and spiral.
+    pub counters: (i64, i64),
+    /// The counters that fall on the star, when it is in the AOT's field.
+    pub on_star: Option<(i64, i64)>,
+    /// Whether the counters turn by coarse steps.
+    pub coarse: bool,
 }
 
 /// The PAD in hand, as the crew keys it in P30.
@@ -286,6 +314,7 @@ pub fn hint(s: &Situation, guide: &Guide) -> Hint {
         Context::Translunar => translunar(s, guide),
         Context::LunarOrbit => lunar_orbit(s, guide),
         Context::Undocking => undocking(s, guide),
+        Context::Surface => surface(s),
         Context::Entry => entry(s),
         Context::Sandbox => sandbox(d),
     }
@@ -593,6 +622,158 @@ fn undocking(s: &Situation, guide: &Guide) -> Hint {
         watch("j jumps to the next event (the DOI PAD, DOI, the AOS, the end) · + warps")
     } else {
         watch("Coasting in lunar orbit, Columbia nearby — + warps time")
+    }
+}
+
+/// A signed five-digit load of hundredths.
+fn five(v: i64) -> String {
+    format!("{}{:05}", if v < 0 { '-' } else { '+' }, v.abs())
+}
+
+/// The star's name and number.
+fn star_name(number: u8) -> String {
+    let name = crate::surface::NAMES
+        .get(usize::from(number).saturating_sub(1))
+        .unwrap_or(&"?");
+    format!("{name} (star {number})")
+}
+
+/// The lunar surface (APS-124): three P57s, the AOT between them, jumps over the stay.
+fn surface(s: &Situation) -> Hint {
+    let d = &s.display;
+    let (verb, noun, _) = shown(d);
+    let Some(aim) = s.events.surface else {
+        return watch("At Tranquility Base");
+    };
+    let digits = |k: usize| -> Option<i64> {
+        let t: String = d.r[k].text().chars().filter(char::is_ascii_digit).collect();
+        t.parse().ok()
+    };
+    if d.flashing {
+        let star = aim.star;
+        return match (verb.as_str(), noun.as_str()) {
+            ("04", "06") if digits(1) != Some(i64::from(aim.option)) => act(format!(
+                "V22E {}E — option {}: {}",
+                aim.option,
+                aim.option,
+                if aim.option == 4 {
+                    "the landing site at lift-off"
+                } else {
+                    "keep the REFSMMAT"
+                }
+            )),
+            ("04", "06") => pro("the alignment option is set"),
+            ("05", "06") if digits(1) != Some(i64::from(aim.technique)) => act(format!(
+                "V22E {}E — technique {}: {}",
+                aim.technique,
+                aim.technique,
+                if aim.technique == 2 {
+                    "two stars"
+                } else {
+                    "gravity and one star"
+                }
+            )),
+            ("05", "06") => pro("the technique is set"),
+            ("06", "34") => {
+                let tig = ["+00124", "+00022", "+00000"];
+                if (0..3).any(|k| d.r[k].text() != tig[k]) {
+                    act("V25E +00124E +00022E +00000E — TALIGN, the ascent's TIG 124:22:00")
+                } else {
+                    pro("TALIGN is the ascent's TIG")
+                }
+            }
+            ("06", "04") => pro("the gravity error angle (deg); the platform coarse aligns next"),
+            ("06", "22") => pro("the gimbal angles of the REFSMMAT"),
+            ("01", "70") => match star {
+                Some((n, detent)) => act(format!(
+                    "V21E {n:o}E, then p (PRO) — {} in detent {detent} (code {n:o}, octal)",
+                    star_name(n)
+                )),
+                None => act("V21E <star code, octal>E, then p (PRO) — a star in the AOT's field"),
+            },
+            ("06", "79") if aim.marked => act(format!(
+                "V24E {}E {}E, then p (PRO) — the AOT's cursor and spiral readings",
+                five(aim.counters.0),
+                five(aim.counters.1)
+            )),
+            ("06", "79") => pro("R59's acquisition aid: the cursor, spiral and detent to look at"),
+            ("01", "71") => match star {
+                Some((n, detent)) => act(format!(
+                    "V21E {:o}E, then p (PRO) — detent {detent}, star code {n:o}",
+                    u16::from(detent) * 0o100 + u16::from(n)
+                )),
+                None => act("V21E <detent><star code>E, then p (PRO)"),
+            },
+            ("54", "71") => mark(&aim),
+            ("06", "71") => watch("The computer takes the mark"),
+            ("06", "05") => pro("the star angle difference (deg): under 0.10 is a good alignment"),
+            ("06", "93") => pro("torque the gyros by N93's angles (deg)"),
+            ("50", "25") => act("⏎ (ENTR) — the alignment is done (p would align again)"),
+            ("06", "89") => act("V34E — reject P57's landing site, as Apollo 11 did at 103:50"),
+            ("37", _) => act("00E — back to P00"),
+            _ => proceed(d),
+        };
+    }
+    if s.program == 57 {
+        return watch(
+            "P57 works: gravity for 40 s, the coarse align, or the gyros torquing — + warps",
+        );
+    }
+    if s.jump {
+        let next = if aim.flown >= 3 {
+            "the end, 124:18:00"
+        } else {
+            "the next event of the stay"
+        };
+        return act(format!("j jumps to {next} · + warps time"));
+    }
+    if aim.flown < 3 && s.program == 0 {
+        let what = match aim.flown {
+            0 => "the two-star alignment",
+            1 => "the drift check, gravity and one star",
+            _ => "the lift-off alignment to the landing site at TIG",
+        };
+        return act(format!("V37E57E — P57, {what}"));
+    }
+    watch("At Tranquility Base — + warps time")
+}
+
+/// V54N71: the AOT onto the star, then MARK.
+fn mark(aim: &SurfaceAim) -> Hint {
+    let Some((n, detent)) = aim.star else {
+        return act("y the detent, B N / G T the cursor and spiral onto the star, then M (MARK X)");
+    };
+    if aim.detent != detent {
+        return act(format!(
+            "y turns the AOT to detent {detent} for {}, then MARK",
+            star_name(n)
+        ));
+    }
+    match aim.on_star {
+        Some(on) if on == aim.counters => act(format!(
+            "M (MARK X) — {} sits on the cursor and the spiral",
+            star_name(n)
+        )),
+        Some((cursor, spiral)) => {
+            let far =
+                (cursor - aim.counters.0).abs() >= 100 || (spiral - aim.counters.1).abs() >= 100;
+            let step = if far == aim.coarse {
+                ""
+            } else if far {
+                "F coarse steps · "
+            } else {
+                "F fine steps · "
+            };
+            act(format!(
+                "{step}B N the cursor to {:.2}, G T the spiral to {:.2}, then M (MARK X)",
+                cursor as f64 / 100.0,
+                spiral as f64 / 100.0
+            ))
+        }
+        None => act(format!(
+            "{} is not in detent {detent}'s field: y another detent, then MARK",
+            star_name(n)
+        )),
     }
 }
 

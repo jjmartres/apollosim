@@ -122,3 +122,48 @@ fn a_reference_and_the_jitter_switch() {
     luminary.computer_mut().key(Key::Verb.input());
     luminary.key(Key::Clr.input());
 }
+
+#[test]
+fn on_the_surface_the_computer_holds_the_real_refsmmat_and_knows_it_has_landed() {
+    // APS-124: a REFSMMAT a quarter-turn about Z, the LM at rest on the turning Moon.
+    let refsmmat = [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let stay = Stay {
+        get: 102.0 * 3600.0 + 46.0 * 60.0,
+        refsmmat,
+        lm: ([0.0, 1_735_400.0, 0.0], [-4.6, 0.0, 0.0]),
+        csm: ([0.0, 1_846_520.0, 0.0], [-1_630.0, 0.0, 0.0]),
+        mass: 7_300.0,
+    };
+    let mut luminary = Luminary::apollo11_surface(&stay);
+    assert!(luminary.on_the_surface());
+    for (row, expect) in luminary.refsmmat().iter().zip(refsmmat) {
+        for (a, b) in row.iter().zip(expect) {
+            assert!((a - b).abs() < 1e-8, "{row:?}");
+        }
+    }
+    assert_eq!(luminary.alarms(), [0; 3]);
+    let clock = (u32::from(luminary.read(TIME2)) << 14) | u32::from(luminary.read(TIME2 + 1));
+    assert_eq!(clock, 36_996_000);
+    // P57 asks for its option, the REFSMMAT's by default.
+    for key in [
+        Key::Verb,
+        Key::Digit(3),
+        Key::Digit(7),
+        Key::Entr,
+        Key::Digit(5),
+        Key::Digit(7),
+        Key::Entr,
+    ] {
+        luminary.key(key.input());
+        luminary.idle(0.2);
+    }
+    luminary.idle(1.0);
+    let d = luminary.display();
+    assert_eq!(luminary.program(), Some(57));
+    assert_eq!((d.verb.text().trim(), d.noun.text().trim()), ("04", "06"));
+    assert_eq!(
+        (d.r[0].text().trim(), d.r[1].text().trim()),
+        ("00001", "00003")
+    );
+    assert!(d.flashing);
+}

@@ -143,6 +143,10 @@ pub enum Outcome {
     DescentOrbit,
     /// Descent orbit insertion not flown in time (APS-123).
     NoDoi,
+    /// The stay on the surface ended with the platform aligned for lift-off (APS-124).
+    ReadyForLiftOff,
+    /// The stay on the surface ended without the platform aligned for lift-off (APS-124).
+    NotAligned,
 }
 
 /// The outcome and what it was decided on.

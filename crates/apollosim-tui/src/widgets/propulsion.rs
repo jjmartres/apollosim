@@ -288,12 +288,29 @@ fn lines_of<'a, 'e>(
                         | Callout::Wings
                         | Callout::GoForSeparation
                         | Callout::GoForDoi
+                        | Callout::EagleStayForT1
+                        | Callout::StayForT2
+                        | Callout::StayForT3
+                        | Callout::StarAngleDifference
+                        | Callout::TorqueThem
+                        | Callout::SmallStep
                         | Callout::Splashdown => Tone::Good,
                         Callout::Fuel(_)
                         | Callout::LowLevel
                         | Callout::WorkaroundBeforeTig
                         | Callout::WorkaroundAfterIgnition => Tone::Warn,
                         Callout::ThrottleDown
+                        | Callout::GoForDepress
+                        | Callout::HatchOpen
+                        | Callout::HatchClosed
+                        | Callout::WeightAfterJettison
+                        | Callout::FinalGoodNight
+                        | Callout::WakeUp
+                        | Callout::SomeVectors
+                        | Callout::WaitOnThatP57
+                        | Callout::AscentPad
+                        | Callout::CsiPad
+                        | Callout::SiriusAndRigel
                         | Callout::LoadsForYou
                         | Callout::DoiPad { .. }
                         | Callout::PdiPad

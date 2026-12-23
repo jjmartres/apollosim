@@ -72,6 +72,13 @@ It holds:
   uplinks, Columbia's separation, the loss and acquisition of signal, the burn as flown), the
   jumps (`Flight::jump`), the manual throttle (`Crew.throttle`), and `Outcome::DescentOrbit` or
   `NoDoi` with a score on the perilune and the end miss.
+- **Lunar surface** (`surface`, `aot`, `FlightPhase::Surface`, APS-124): Eagle at Tranquility
+  Base from 102:46:00 to 124:18:00, the Lunar Surface Journal's calls and the EVA's timeline
+  (`surface::Stay`), the jumps between alignments, the platform inertial and drifting with the
+  gyros' drift, the alignment optical telescope (`aot::Aot`: detent, cursor, spiral, the field's
+  stars) and its moves recorded (`Act::Aot`), the P57s as flown read off the DSKY (option,
+  technique, N05, N93, torqued), and `Outcome::ReadyForLiftOff` or `NotAligned` with a score on the
+  stars and the final misalignment against the lift-off orientation.
 - **CM navigation** (`optics`, `stars`, APS-112): the optics (`optics::Optics`: shaft and
   trunnion on Comanche's NB1NB2 geometry, the mode switch, the hand controller, the error
   counters the computer's drive fills; `optics::view` projects the sky into the telescope or the

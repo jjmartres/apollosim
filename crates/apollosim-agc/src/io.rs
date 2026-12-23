@@ -72,10 +72,13 @@ pub struct Optics {
     pub trunnion: f64,
     /// The optics mode switch.
     pub mode: OpticsMode,
-    /// MARK pressed during the step (channel 16 bit 6).
+    /// MARK pressed during the step (channel 16 bit 6); in the LM, MARK X of the AOT (channel 16
+    /// bit 3, APS-124).
     pub mark: bool,
-    /// MARK REJECT pressed during the step (channel 16 bit 7).
+    /// MARK REJECT pressed during the step (channel 16 bit 7; in the LM bit 5, APS-124).
     pub reject: bool,
+    /// The LM's MARK Y of the AOT, pressed during the step (channel 16 bit 4, APS-124).
+    pub mark_y: bool,
 }
 
 /// The rendezvous radar as the computer senses it (APS-103) [SRC-01
@@ -317,6 +320,11 @@ pub struct Commands {
     /// step, rad, about its X, Y and Z axes [SRC-02 `IMU_MODE_SWITCHING_ROUTINES.agc` IMUPULSE:
     /// GYROCMD with channel 14 bits 6–10, 2⁻²¹ revolution a pulse].
     pub gyro: [f64; 3],
+    /// The IMU coarse alignment (APS-124): the turns the computer asked of the gimbals over the
+    /// step, rad, outer, inner and middle [SRC-01 `IMU_MODE_SWITCHING_ROUTINES.agc` IMUCOARS:
+    /// CDUXCMD–CDUZCMD with channel 12 bits 4 and 6 and channel 14 bits 15–13, a pulse for four
+    /// CDU counts]. The gimbal servos drive the stable member there at once.
+    pub coarse: [f64; 3],
 }
 
 /// The forward and lateral velocities the computer sends to the X-pointer indicators every 250 ms

@@ -681,3 +681,79 @@ fn the_optics_drive_and_the_gyro_torquing_reach_the_commands() {
         "{z}"
     );
 }
+
+#[test]
+fn the_lm_senses_the_aot_marks_on_channel_16_and_torques_its_gyros() {
+    use crate::io::Optics;
+    // APS-124: MARK X, MARK Y and MARK REJECT on bits 3, 4 and 5, one press at a time.
+    let mut agc = blank();
+    for (optics, bit) in [
+        (
+            Optics {
+                mark: true,
+                ..Optics::default()
+            },
+            0o4,
+        ),
+        (
+            Optics {
+                mark_y: true,
+                ..Optics::default()
+            },
+            0o10,
+        ),
+        (
+            Optics {
+                reject: true,
+                ..Optics::default()
+            },
+            0o20,
+        ),
+    ] {
+        let sensors = Sensors {
+            optics,
+            ..Sensors::default()
+        };
+        sense(&mut agc, &sensors);
+        assert_eq!(agc.cpu().channel(0o16) & 0o34, bit, "{optics:?}");
+        for _ in 0..10 {
+            sense(&mut agc, &Sensors::default());
+        }
+        assert_eq!(agc.cpu().channel(0o16) & 0o34, 0, "let go");
+    }
+    // Gyro torquing as in the command module: power, X selected, activity.
+    agc.cpu_mut().set_channel(0o14, 0o1140);
+    agc.cpu_mut().set_erasable(0, usize::from(GYROCMD), 40);
+    let mut x = 0.0;
+    for _ in 0..3 {
+        x += sense(&mut agc, &Sensors::default()).gyro[0];
+    }
+    assert_eq!(agc.cpu().erasable(0, usize::from(GYROCMD)), 0);
+    assert!((x - 40.0 * GYRO_PULSE).abs() < 1e-15, "{x}");
+}
+
+#[test]
+fn the_lm_coarse_aligns_its_imu_through_the_error_counters() {
+    // APS-124: coarse align (channel 12 bit 4) with the counters enabled (bit 6), all three
+    // driven (channel 14 bits 15–13): four CDU counts a pulse, outer, inner, middle.
+    let mut agc = blank();
+    let commands = commanded(
+        &mut agc,
+        &[(0o12, 0o50), (0o14, 0o70000)],
+        &[
+            (CDUXCMD, 192),
+            (CDUXCMD + 1, !10 & 0o77777),
+            (CDUXCMD + 2, 3),
+        ],
+    );
+    let count = TAU / 32_768.0;
+    for (turn, pulses) in commands.coarse.iter().zip([192.0, -10.0, 3.0]) {
+        assert!((turn - pulses * 4.0 * count).abs() < 1e-15, "{turn}");
+    }
+    assert_eq!(commands.needles, [0; 3], "not the needles");
+    assert_eq!(agc.cpu().channel(0o14) & 0o70000, 0, "released");
+    // Without coarse align the counters drive the needles.
+    let commands = commanded(&mut agc, &[(0o12, 0o40), (0o14, 0o40000)], &[(CDUXCMD, 5)]);
+    assert_eq!(commands.coarse, [0.0; 3]);
+    assert_eq!(commands.needles[0], 5);
+}

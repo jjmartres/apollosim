@@ -43,7 +43,7 @@
 //! before 1.5 n.mi. at 32 ft/s cannot be, and the unit is not said. No RCS reading was called.
 //!
 //! The score is a game rule, not a historical one: see [`score`], [`ascent_score`] and
-//! [`rendezvous_score`].
+//! [`rendezvous_score`]; phase 06's is the stay's ([`crate::surface::Stay::end`]).
 
 use crate::{
     insertion::Insertion,
@@ -362,6 +362,24 @@ pub struct Debrief {
 impl Debrief {
     /// The debrief of `flight` as it is now.
     pub fn of(flight: &Flight) -> Self {
+        if let Some(stay) = flight.stay() {
+            // Phase 06 (APS-124): the platform against the lift-off orientation; the score is
+            // the stay's (research R7).
+            let s = flight.sim.state();
+            let outcome = flight.sim.touchdown().assessment().map(|a| a.outcome);
+            let ascent = flight.options().mission.ascent();
+            return Debrief {
+                target: "lift-off orientation",
+                outcome,
+                distance: 0.0,
+                fuel: ascent.map_or(0.0, |a| {
+                    s.masses.ascent / (a.ascent_propellant * 0.453_592_37) * 100.0
+                }),
+                speed: None,
+                score: stay.score.map(|n| u8::try_from(n.min(100)).unwrap_or(100)),
+                insertion: None,
+            };
+        }
         if let Some(ground) = flight.undocking() {
             let s = flight.sim.state();
             let outcome = flight.sim.touchdown().assessment().map(|a| a.outcome);

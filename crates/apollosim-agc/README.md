@@ -59,6 +59,10 @@ AGC emulator (`emulator`, APS-80, in progress):
   expects of a lunar orbit, the REFSMMAT keeping the stable member on the simulation frame.
   `Luminary::apollo11_doi(&Orbit)` (APS-123): the same orbit set-up for undocking and DOI, with
   `uplink_orbit` for Houston's state vectors and `set_get` for the jumps.
+  `Luminary::apollo11_surface(Stay)` (APS-124): Eagle landed, the LM and CSM state vectors, the
+  REFSMMAT, the mass and the clock for the lunar surface, with `uplink_surface` after each jump
+  (without fresh vectors P00 integrates hours of orbit and refuses V37) and `set_tig` for the
+  ascent's TIG.
 - The rendezvous radar and the THC (APS-103) as hardware: the antenna's shaft and trunnion on the
   CDUS/CDUT counters, the drive through the error counters (channels 12 and 14), lock-on on
   channel 12 bit 14, RR DATA GOOD, range scale and power on channel 33, the range and range rate
@@ -259,6 +263,16 @@ Simplified Lunar Guidance Computer (`simplified`):
   engine at its minimum throttle; the velocity to gain is cut by the PIPAs' sensed ΔV and the
   engine cut off a quarter second early for its tail-off; V16N85 shows the residuals. The crew's
   manual throttle (`Crew.throttle`) adds to the computer's command, as the DPS takes the higher.
+- P57, the lunar surface alignment (`p57`, `aot`; Luminary099 `P51-P53.agc`, `AOTMARK.agc`;
+  APS-124), on Luminary's flow as the emulator shows it: option (V04N06) and technique (V05N06;
+  option 4 shows the alignment time on V06N34 first); technique 3 determines gravity (V06N04) and
+  V06N22; each star's code at V01N70, R59's acquisition aid on V06N79, the detent and code on
+  V01N71, MARK X or Y at V54N71, the cursor and spiral loaded in V06N79; V06N05 the star angle
+  difference, V06N93 the torquing angles (PRO torques the gyros), V50N25 00014 (PRO aligns again,
+  ENTR ends), and after technique 2 the landing site on V06N89. The AOT's geometry (`aot`): six
+  detents at 45° elevation, the reticle's cursor line and spiral as R59 measures them (the cursor
+  is the polar angle of the normal to the plane of the optic axis and the star, a quarter turn
+  from the star's own).
 - Verb/noun processor, a subset of PINBALL (Luminary099):
   - display verbs V01–V06 and monitor verbs V11–V16 (refreshed once a second);
   - load verbs V21–V25 (decimal values need a sign and five digits, otherwise octal);

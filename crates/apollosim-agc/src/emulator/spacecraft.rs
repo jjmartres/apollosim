@@ -34,6 +34,9 @@
 //!   14; of channel 6, jets 7, 3, 15, 11, 12, 8, 4, 16 (the simulation's jet table, SRC-01).
 //! - **FDAI needles**: with the error counters enabled (channel 12 bit 6, no coarse align),
 //!   CDUXCMD–CDUZCMD are taken while channel 14 bits 15–13 drive them, and summed.
+//! - **IMU coarse alignment** (APS-124): with coarse align on (channel 12 bit 4) and the error
+//!   counters enabled, CDUXCMD–CDUZCMD are taken while channel 14 bits 15–13 drive them, four
+//!   CDU counts a pulse, and the drive bits released.
 //! - **Landing analog displays**: ALTM (060) while channel 14 bit 3 is set, as altitude rate
 //!   (bit 2 set; bit 15 of the word set for a climb) or altitude; the X-pointer from CDUSCMD
 //!   (forward) and CDUTCMD (lateral) while channel 14 bits 11 and 12 drive them, with the radar
@@ -74,7 +77,7 @@
 //!   drop once taken, as the counters run out; without TVC enable the commands are zero.
 //!
 //! Simplifications: output counters are emptied at once instead of being counted down pulse by
-//! pulse; IMU coarse alignment, gyro torquing and the IMU CDU zeroing are not wired. The rendezvous radar CDUs can be made to steal cycles as on Apollo 11
+//! pulse; IMU coarse alignment and the IMU CDU zeroing are not wired. The rendezvous radar CDUs can be made to steal cycles as on Apollo 11
 //! ([`Spacecraft::jitter`]): 6,400 pulses a second on each of CDUT and CDUS [SRC-31].
 
 use std::collections::VecDeque;
@@ -134,6 +137,9 @@ const Q_RHC: u16 = 0o42;
 const RNRAD: u16 = 0o46;
 /// The IMU error counters CDUXCMD, CDUYCMD, CDUZCMD.
 const CDUXCMD: u16 = 0o50;
+/// One coarse alignment pulse, rad: four CDU counts of 2⁻¹⁵ revolution (IMUCOARS sends the
+/// difference in counts shifted right twice).
+const COARSE_PULSE: f64 = 4.0 * TAU / 32_768.0;
 /// The radar error counters CDUTCMD (lateral) and CDUSCMD (forward).
 const CDUTCMD: u16 = 0o53;
 /// The thrust command counter.
@@ -318,6 +324,14 @@ impl Spacecraft {
         for _ in 0..crew.rod_clicks.unsigned_abs() {
             self.rod
                 .push_back(if crew.rod_clicks > 0 { 0o40 } else { 0o100 });
+        }
+        // The AOT's MARK X, MARK Y and MARK REJECT on channel 16 bits 3, 4 and 5, with MARKRUPT
+        // (APS-124) [SRC-01 `AOTMARK.agc` MARKRUPT].
+        let aot = &sensors.optics;
+        for (pressed, bit) in [(aot.mark, 0o4), (aot.mark_y, 0o10), (aot.reject, 0o20)] {
+            if pressed {
+                self.rod.push_back(bit);
+            }
         }
         self.rhc = [crew.rhc.roll, crew.rhc.pitch, crew.rhc.yaw];
         // Channel 33 bits 5–9, inverted.
@@ -533,7 +547,7 @@ impl Spacecraft {
                 }
             }
         }
-        if self.csm && now / GYRO_CYCLES != self.gyro_slot {
+        if now / GYRO_CYCLES != self.gyro_slot {
             self.gyro_slot = now / GYRO_CYCLES;
             let ch14 = cpu.channel(0o14);
             let axis = (ch14 >> 6) & 0o3;
@@ -664,6 +678,15 @@ impl Spacecraft {
         } else if ch12 & 0o40 == 0 {
             self.needles = [0; 3];
         }
+        let mut coarse = [0.0; 3];
+        if ch12 & 0o50 == 0o50 {
+            for (axis, turn) in coarse.iter_mut().enumerate() {
+                if ch14 & (0o40000 >> axis) != 0 {
+                    *turn = f64::from(take(cpu, CDUXCMD + axis as u16)) * COARSE_PULSE;
+                }
+            }
+            cpu.set_channel(0o14, cpu.channel(0o14) & !0o70000);
+        }
         if self.rr.auto {
             if ch12 & 0o2 == 0 {
                 self.rr_rate = [0; 2];
@@ -713,6 +736,9 @@ impl Spacecraft {
             }),
             rendezvous_radar: self.radar_drive(ch12),
             tvc: [0.0; 2],
+            // The lunar surface alignment's torquing and coarse alignment (APS-124).
+            gyro: std::mem::take(&mut self.gyro).map(|p| f64::from(p) * GYRO_PULSE),
+            coarse,
             ..Commands::default()
         }
     }

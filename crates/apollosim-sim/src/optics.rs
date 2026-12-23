@@ -124,6 +124,7 @@ impl Optics {
             mode: self.mode,
             mark,
             reject,
+            mark_y: false,
         }
     }
 }
