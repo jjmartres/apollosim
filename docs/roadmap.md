@@ -25,6 +25,7 @@ on its own branch, and governed by the project constitution (APS-2).
 | **v1.0 — Luminary099** | Real AGC emulator running the original flight software | APS-80 |
 | **v1.1 — Return to orbit** | Apollo 12 and 14 landings, lunar ascent, rendezvous | APS-100 (LM side) |
 | **Backlog** | CM phases: Comanche055, navigation, TLI, entry | APS-100 (CM side) |
+| **v1.2 — The whole flight** | Launch, lunar orbit insertion, undocking and DOI, lunar surface | APS-120 |
 
 ## Epics overview
 
@@ -41,6 +42,7 @@ on its own branch, and governed by the project constitution (APS-2).
 | [APS-80](#aps-80--epic-agc-emulation-luminary099) | AGC emulation (Luminary099) | v1.0 | 76 |
 | [APS-90](#aps-90--epic-packaging--distribution) | Packaging & distribution | v0.3 | 13 |
 | [APS-100](#aps-100--epic-further-mission-phases) | Further mission phases | v1.1 · Backlog | 73 |
+| [APS-120](#aps-120--epic-the-remaining-apollo-11-phases) | The remaining Apollo 11 phases | v1.2 | 34 |
 
 ## Target architecture
 
@@ -1958,3 +1960,124 @@ simplified CMC 1.0 n.mi. LADPAD
 the Earth's J2 acts in the entry only. Jumps stop at entry interface (the coast propagator has no
 drag): the descent under the parachutes runs at the time warp. Out of scope as planned: the
 transearth injection and coast, P37, the EMS backup mode, the recovery.
+
+---
+
+## APS-120 · [Epic] The remaining Apollo 11 phases
+
+| Field | Value |
+| --- | --- |
+| Release | v1.2 |
+| Priority | Medium |
+| Labels | `scenario`, `fidelity` |
+
+**Goal:** no phase of Apollo 11 stays "coming soon": the player can fly the whole mission, from
+the launch pad to splashdown, one phase after another.
+
+Opened on 2026-12-23 at the player's request, after v0.3.0: four of the nine phases on the
+mission select screen (01, 03, 04, 06) could not be launched. Each story reuses what the other
+phases built: the CM's cruise world, Comanche055 and the P30/P40 manoeuvres (APS-104), the LM's
+descent world and Luminary099 (APS-72, APS-87), the sextant and P52 (APS-112), the NEXT hints
+(APS-115).
+
+Rules for every story:
+
+- Numbers come from the sources registry (`docs/sources.md`); a value not found there is called
+  a placeholder.
+- The phase runs on the simplified computer by default and on the flight rope (Comanche055 for
+  the CM, Luminary099 for the LM) on `c`, like the phases already flown.
+- It starts from the state where the previous phase ends and ends where the next one starts; it
+  can be saved, resumed, replayed and debriefed, it has NEXT hints, and `j` jumps between its
+  events.
+- The mission select screen, the README and the website list it as flyable.
+
+Suggested order, easiest first: APS-122, APS-123, APS-124, APS-121.
+
+### APS-121 · [Story] Launch and Earth orbit
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-120 |
+| Priority | Medium |
+| Story points | 13 |
+| Labels | `scenario`, `cm`, `fidelity` |
+| Depends on | APS-104, APS-112, APS-115 |
+
+**User story:** As a player, I want to ride the Saturn V to Earth orbit with the command module
+computer monitoring the boost, then check out the spacecraft in orbit, so that the mission starts
+where it really started.
+
+**Acceptance criteria**
+
+- Phase 01 of Apollo 11 can be flown, from lift-off (GET 000:00:00) to the start of phase 02
+  (GET 002:34:00), from the Apollo 11 Flight Plan, Mission Report and Flight Journal.
+- The boost follows the Saturn V's staging events and trajectory to orbit insertion within the
+  sources' tolerances; the CMC runs P11 (Earth orbit insertion monitor) and its displays.
+- In orbit the crew checks the orbit (V82: apogee and perigee) and realigns the platform (P52),
+  as in the flight plan; `j` jumps between the events.
+- The end state matches phase 02's start.
+
+### APS-122 · [Story] Lunar orbit insertion
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-120 |
+| Priority | Medium |
+| Story points | 8 |
+| Labels | `scenario`, `cm`, `fidelity` |
+| Depends on | APS-104, APS-115 |
+
+**User story:** As a player, I want to fly LOI-1 and LOI-2 behind the Moon, so that Columbia and
+Eagle reach lunar orbit.
+
+**Acceptance criteria**
+
+- Phase 03 of Apollo 11 can be flown, from the approach to the Moon to the circular orbit after
+  LOI-2, from the Apollo 11 Flight Plan, Mission Report and Flight Journal.
+- LOI-1 (about six minutes of SPS) and LOI-2 are loaded from CAPCOM's PADs in P30 and flown in P40
+  on both computers; the burns happen behind the Moon, out of contact with Houston.
+- The resulting orbits match the mission report within the sources' tolerances.
+
+### APS-123 · [Story] Undocking and descent orbit insertion
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-120 |
+| Priority | Medium |
+| Story points | 8 |
+| Labels | `scenario`, `lm`, `fidelity` |
+| Depends on | APS-72, APS-87, APS-115 |
+
+**User story:** As a player, I want to undock Eagle from Columbia and fly the DOI burn, so that
+the powered descent starts from the orbit I flew.
+
+**Acceptance criteria**
+
+- Phase 04 of Apollo 11 can be flown, from undocking to PDI (where phase 05 starts), from the
+  Apollo 11 Flight Plan, Mission Report and Flight Journal.
+- The CSM's separation manoeuvre, the LM's DOI burn with the descent engine (loaded from its PAD
+  and flown on both computers) and the coast to PDI are flown.
+- The orbit after DOI matches the mission report within the sources' tolerances, and the state at
+  PDI matches phase 05's start.
+
+### APS-124 · [Story] Lunar surface
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-120 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `scenario`, `lm`, `fidelity` |
+| Depends on | APS-72, APS-87, APS-102, APS-115 |
+
+**User story:** As a player, I want to live Eagle's stay at Tranquility Base on the computer's
+side, so that the landing and the lift-off are joined.
+
+**Acceptance criteria**
+
+- Phase 06 of Apollo 11 can be flown, from touchdown to the ascent's start (where phase 07
+  starts), from the Apollo 11 Flight Plan, Mission Report and Lunar Surface Journal.
+- The stay/no-stay decisions after touchdown, the lunar surface alignment (P57), the CSM tracking
+  passes and the ascent preparations are flown on both computers; the EVA is a timeline of events
+  that `j` jumps through.
+- The end state matches phase 07's start.
