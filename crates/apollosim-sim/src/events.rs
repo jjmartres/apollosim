@@ -62,6 +62,8 @@ pub enum EventKind {
     Contact,
     /// A CAPCOM call-out (see [`crate::capcom`]).
     Capcom(Callout),
+    /// Houston's radio: acquisition (`true`) or loss of signal behind the Moon (APS-122).
+    Signal(bool),
 }
 
 /// A logged change.

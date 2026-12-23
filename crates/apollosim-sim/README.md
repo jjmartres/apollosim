@@ -61,6 +61,11 @@ It holds:
   (`cruise::padload`) and the flight (`cruise::Cruise`: either computer, PADs, CAPCOM's calls, the
   burns as flown, recordings with jumps, replay and resume, `Outcome::OnCourse`, `OffCourse` or
   `Impact`, a score).
+- **Lunar orbit insertion** (`cruise::lunar`, `FlightPhase::LunarOrbit`, APS-122): the
+  Moon-fixed frame and selenographic states, table 7-II's LOI ignition state coasted back to
+  GET 75:35:00, the LOI-1 and LOI-2 plans, the ground's solve of each PAD over the finite burn
+  (Comanche's VGTIG turn) to table 7-V's orbits, the timeline (the loss and acquisition of
+  signal, McCandless's calls), and the flight's `Outcome::LunarOrbit` or `NoLoi` with a score.
 - **CM navigation** (`optics`, `stars`, APS-112): the optics (`optics::Optics`: shaft and
   trunnion on Comanche's NB1NB2 geometry, the mode switch, the hand controller, the error
   counters the computer's drive fills; `optics::view` projects the sky into the telescope or the

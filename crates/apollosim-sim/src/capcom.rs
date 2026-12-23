@@ -178,6 +178,26 @@ pub enum Callout {
         /// Longitude, hundredths of a degree, west positive.
         longitude: i32,
     },
+    /// Lunar orbit insertion (APS-122): a PAD read up by McCandless [SRC-47] (adapted: the ΔV in
+    /// local vertical axes and its total, tenths of ft/s, are the flight's); `loi2` for LOI-2's
+    /// at 078:58:58, else LOI-1's at 072:51:24.
+    LunarPad {
+        /// LOI-2's PAD, else LOI-1's.
+        loi2: bool,
+        /// ΔV X, Y, Z (local vertical), tenths of ft/s.
+        dv: [i32; 3],
+        /// ΔVT, tenths of ft/s.
+        dvt: i32,
+    },
+    /// Lunar orbit insertion: McCandless before the first LOS, 075:40:33 [SRC-47].
+    AroundTheCorner,
+    /// Lunar orbit insertion: McCandless at AOS, 076:15:48 [SRC-47].
+    DoYouRead,
+    /// Lunar orbit insertion: McCandless copying LOI-1's burn status report, 076:22:35
+    /// [SRC-47].
+    BurnStatusCopied,
+    /// Lunar orbit insertion: McCandless before the LOS of LOI-2, 079:46:23 [SRC-47].
+    LosBeforeLoi2,
     /// The entry: Swim 1 at splashdown, 195:18:18 [SRC-43].
     Splashdown,
     /// The entry: Swim 1 on the CM upside down [SRC-43].
@@ -274,6 +294,52 @@ impl Callout {
                 }
             }
             Self::CopiedResiduals => "And we've copied your residuals, 11.".to_owned(),
+            Self::LunarPad { loi2, dv, dvt } => {
+                let v = |t: i32| {
+                    let sign = if t < 0 { "minus" } else { "plus" };
+                    let a = t.unsigned_abs();
+                    format!("{sign} {:04}.{}", a / 10, a % 10)
+                };
+                let dvt = dvt.unsigned_abs();
+                if *loi2 {
+                    format!(
+                        "Apollo 11, Houston. Here we go on the LOI-2 PAD. LOI-2, SPS/G&N: \
+                         38320, plus 1.66, minus 0.81; TIG 080:11:36.03. Noun 81; {}, {}, {}. \
+                         Roll, all balls, 196, 359. Delta-VT; {:04}.{}. Ullage; two jets, 19 \
+                         seconds.",
+                        v(dv[0]),
+                        v(dv[1]),
+                        v(dv[2]),
+                        dvt / 10,
+                        dvt % 10
+                    )
+                } else {
+                    format!(
+                        "Apollo 11, Houston. LOI-1, SPS/G&N: 62710, plus 0.98, minus 0.19; \
+                         GETI 075:49:49.65; Noun 81: {}, {}, {}; roll 358, 226, 347; \
+                         Delta-VT {:04}.{}. No ullage.",
+                        v(dv[0]),
+                        v(dv[1]),
+                        v(dv[2]),
+                        dvt / 10,
+                        dvt % 10
+                    )
+                }
+            }
+            Self::AroundTheCorner => "Apollo 11, this is Houston. All your systems are looking \
+                                      good going around the corner. We'll see you on the other \
+                                      side. Over."
+                .to_owned(),
+            Self::DoYouRead => {
+                "Apollo 11, Apollo 11, this is Houston. Do you read? Over.".to_owned()
+            }
+            Self::BurnStatusCopied => "Roger. We copy your burn status report. And the \
+                                       spacecraft is looking good to us on telemetry."
+                .to_owned(),
+            Self::LosBeforeLoi2 => "Apollo 11, this is Houston. Two minutes to LOS. Your AOS on \
+                                    the other side is 80:33:21, and the friendly White Team \
+                                    will see you when you come out from behind the Moon."
+                .to_owned(),
             Self::P52Attitude => "We're stopping PTC now and maneuvering to our P52 and optics \
                                   cal attitude."
                 .to_owned(),

@@ -577,3 +577,32 @@ fn all_situations() -> Vec<Situation> {
     }
     all
 }
+
+// ---------- Lunar orbit insertion (APS-122) ----------
+
+#[test]
+fn lunar_orbit_loads_the_loi_pad_then_jumps_around_the_moon() {
+    let mut s = at(Context::LunarOrbit, 0, idle());
+    s.events.tli_over = true;
+    s.pad = Some(PadLoads {
+        name: "LOI-1".into(),
+        ..pad()
+    });
+    let t = text(&s);
+    assert!(t.contains("V37E30E") && t.contains("LOI-1"), "{t}");
+    // The PAD's loads and the burn's answers are the translunar ones.
+    s.program = 30;
+    s.display = display(6, 81, true, ["+00000", "+00000", "+00000"]);
+    assert!(text(&s).contains("V25E +00051E"), "{}", text(&s));
+    // Coasting after the burn: the jump names lunar events, never the P52.
+    let mut s = at(Context::LunarOrbit, 0, idle());
+    s.events.tli_over = true;
+    s.jump = true;
+    let t = text(&s);
+    assert!(
+        t.starts_with("j ") && t.contains("LOI-2") && !t.contains("P52"),
+        "{t}"
+    );
+    s.jump = false;
+    assert!(text(&s).contains("Moon"), "{}", text(&s));
+}

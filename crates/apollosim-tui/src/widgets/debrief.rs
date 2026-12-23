@@ -450,6 +450,7 @@ pub struct CruiseDebriefView<'a> {
     replay: bool,
     alignment: Alignment,
     entry: Option<Reentry>,
+    orbits: Option<&'a [(f64, f64)]>,
 }
 
 impl<'a> CruiseDebriefView<'a> {
@@ -473,6 +474,16 @@ impl<'a> CruiseDebriefView<'a> {
             replay: false,
             alignment: Alignment::default(),
             entry: None,
+            orbits: None,
+        }
+    }
+
+    /// Lunar orbit insertion flown (APS-122): the orbit after each burn, apolune and perilune
+    /// (m), charted and summed up against table 7-V.
+    pub fn lunar(self, orbits: &'a [(f64, f64)]) -> Self {
+        Self {
+            orbits: Some(orbits),
+            ..self
         }
     }
 
@@ -513,6 +524,11 @@ impl Widget for CruiseDebriefView<'_> {
             self.entry_summary(buf, summary, entry);
             return;
         }
+        if let Some(orbits) = self.orbits {
+            self.lunar_charts(buf, [earth_row, moon_row], [first, last]);
+            self.lunar_summary(buf, summary, orbits);
+            return;
+        }
         let earth: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.earth / NM)).collect();
         let moon: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.moon / NM)).collect();
         let top = |v: &[(f64, f64)], floor: f64| v.iter().fold(floor, |m, &(_, y)| m.max(y));
@@ -549,6 +565,149 @@ impl Widget for CruiseDebriefView<'_> {
 }
 
 impl CruiseDebriefView<'_> {
+    /// Lunar orbit insertion's charts: the altitude above the Moon and the speed against time.
+    fn lunar_charts(&self, buf: &mut Buffer, rows: [Rect; 2], x: [f64; 2]) {
+        let t = self.theme;
+        let altitude: Vec<(f64, f64)> = self.trace.iter().map(|s| (s.get, s.moon / NM)).collect();
+        let speed: Vec<(f64, f64)> = self
+            .trace
+            .iter()
+            .map(|s| (s.get, s.speed / 0.3048))
+            .collect();
+        let top = |v: &[(f64, f64)], floor: f64| v.iter().fold(floor, |m, &(_, y)| m.max(y));
+        chart(
+            t,
+            buf,
+            rows[0],
+            "ABOVE THE MOON · n.mi.",
+            t.lavender,
+            &altitude,
+            &[],
+            x,
+            [0.0, top(&altitude, 200.0)],
+            "Apollo 11",
+        );
+        chart(
+            t,
+            buf,
+            rows[1],
+            "SPEED · ft/s (Earth-centred)",
+            t.peach,
+            &speed,
+            &[],
+            x,
+            [0.0, top(&speed, 1_000.0)],
+            "Apollo 11",
+        );
+    }
+
+    /// Lunar orbit insertion's summary: outcome, score, each burn and the orbit it reached beside
+    /// table 7-V's.
+    fn lunar_summary(&self, buf: &mut Buffer, area: Rect, orbits: &[(f64, f64)]) {
+        use apollosim_sim::cruise::lunar;
+        let t = self.theme;
+        let title = if self.replay {
+            "DEBRIEF · REPLAY"
+        } else {
+            "DEBRIEF"
+        };
+        let panel = Panel::new(t, title).accent(t.mauve).focused(true);
+        let inner = panel.block().inner(area);
+        panel.render(area, buf);
+        let (outcome, tone) = match self.outcome {
+            None => ("In flight", t.sky),
+            Some(o @ CruiseOutcome::LunarOrbit { .. }) => (o.name(), t.green),
+            Some(o) => (o.name(), t.red),
+        };
+        let orbit = match self.outcome {
+            Some(CruiseOutcome::LunarOrbit { apolune, perilune }) => {
+                format!("{:.1} × {:.1} n.mi.", apolune / NM, perilune / NM)
+            }
+            _ => "—".to_owned(),
+        };
+        let score = self
+            .score
+            .map_or_else(|| "—".to_owned(), |s| format!("{s} / 100"));
+        let rows = [
+            ("OUTCOME", outcome.to_owned(), tone),
+            ("SCORE", score, t.mauve),
+            ("ORBIT", orbit, t.text),
+        ];
+        let x = inner.x.saturating_add(1);
+        let mut y = inner.y.saturating_add(1);
+        for (name, value, colour) in rows {
+            put(buf, inner, x, y, name, Style::new().fg(t.subtext0));
+            put(
+                buf,
+                inner,
+                x,
+                y.saturating_add(1),
+                &value,
+                Style::new().fg(colour).add_modifier(Modifier::BOLD),
+            );
+            y = y.saturating_add(3);
+        }
+        let dim = Style::new().fg(t.subtext0);
+        put(buf, inner, x, y, "BURN    GET      ΔV     s", dim);
+        y = y.saturating_add(1);
+        for (k, plan) in lunar::PLANS.iter().enumerate() {
+            let burn = self.burns.iter().find(|b| b.name == plan.name);
+            let (apo, peri) = plan.orbit.unwrap_or_default();
+            let (text, orbit, colour) = match (burn, orbits.get(k)) {
+                (Some(b), Some(&(a, p))) => {
+                    let within = (a / NM - apo).abs() < 5.0 && (p / NM - peri).abs() < 5.0;
+                    (
+                        format!(
+                            "{:<8}{} {:6.1} {:5.1}",
+                            plan.name,
+                            clock(b.ignition.elapsed().as_secs_f64()),
+                            b.dv / 0.3048,
+                            b.duration
+                        ),
+                        format!("        {:5.1} × {:4.1} n.mi.", a / NM, p / NM),
+                        if within { t.green } else { t.yellow },
+                    )
+                }
+                _ => (
+                    format!("{:<8}—", plan.name),
+                    "        —".to_owned(),
+                    t.subtext0,
+                ),
+            };
+            put(buf, inner, x, y, &text, Style::new().fg(colour));
+            put(
+                buf,
+                inner,
+                x,
+                y.saturating_add(1),
+                &orbit,
+                Style::new().fg(colour),
+            );
+            let a11 = format!(
+                "A11     {:6.1} {:5.1} {apo:5.1} × {peri:4.1}",
+                plan.flown.0, plan.flown.1
+            );
+            put(buf, inner, x, y.saturating_add(2), &a11, dim);
+            y = y.saturating_add(4);
+        }
+        put(
+            buf,
+            inner,
+            x,
+            y,
+            "⣀⣀ your flight",
+            Style::new().fg(t.sapphire),
+        );
+        put(
+            buf,
+            inner,
+            x,
+            y.saturating_add(1),
+            "   SRC-08 table 7-V, SRC-47",
+            dim,
+        );
+    }
+
     /// The entry's charts: altitude (kft) and speed (ft/s) against time.
     fn entry_charts(&self, buf: &mut Buffer, rows: [Rect; 2], x: [f64; 2]) {
         let t = self.theme;
@@ -1133,6 +1292,7 @@ mod tests {
             dv: Vec3::new(0.0, 0.0, 22.0 * 0.3048),
             burn_time: 3.0,
             pericynthion: (180.0 * NM, Duration::ZERO),
+            orbit: None,
         };
         let burns = [
             CruiseBurn {
@@ -1184,6 +1344,59 @@ mod tests {
         // In flight, and nothing to draw.
         CruiseDebriefView::new(&t, &[], &[], &[], None, None).render(area, &mut buf);
         assert!(text(&buf).contains("In flight"));
+    }
+
+    #[test]
+    fn the_lunar_debrief_shows_both_burns_and_the_orbits() {
+        use apollosim_sim::cruise::lunar;
+        let t = Theme::default();
+        let area = Rect::new(0, 0, 120, 34);
+        let mut buf = Buffer::empty(area);
+        let trace: Vec<CruiseSample> = (0..20)
+            .map(|k| CruiseSample {
+                get: 273_000.0 + 100.0 * f64::from(k),
+                earth: 3.8e8,
+                moon: 1.0e5 + 1.0e3 * f64::from(k),
+                speed: 1_600.0,
+                position: apollosim_sim::math::Vec3::new(3.8e8, 0.0, 0.0),
+            })
+            .collect();
+        let burns: Vec<CruiseBurn> = lunar::PLANS
+            .iter()
+            .map(|p| CruiseBurn {
+                plan: Some(*p),
+                name: p.name,
+                ignition: apollosim_sim::time::SimClock::at(p.tig),
+                dv: p.flown.0 * 0.3048,
+                duration: p.flown.1,
+            })
+            .collect();
+        let orbits = [(169.8 * NM, 60.0 * NM), (66.1 * NM, 54.5 * NM)];
+        let outcome = CruiseOutcome::LunarOrbit {
+            apolune: 66.1 * NM,
+            perilune: 54.5 * NM,
+        };
+        CruiseDebriefView::new(&t, &trace, &burns, &[], Some(outcome), Some(100))
+            .lunar(&orbits)
+            .render(area, &mut buf);
+        let s = text(&buf);
+        for needle in [
+            "Lunar orbit",
+            "100 / 100",
+            "66.1 × 54.5 n.mi.",
+            "LOI-1",
+            "LOI-2",
+            "169.8 × 60.0",
+            "2917.5",
+            "ABOVE THE MOON",
+            "table 7-V",
+        ] {
+            assert!(s.contains(needle), "{needle} in {s}");
+        }
+        CruiseDebriefView::new(&t, &trace, &[], &[], Some(CruiseOutcome::NoLoi), Some(0))
+            .lunar(&[])
+            .render(area, &mut buf);
+        assert!(text(&buf).contains("No LOI"));
     }
 
     #[test]

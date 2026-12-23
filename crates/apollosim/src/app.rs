@@ -20,7 +20,7 @@ use apollosim_sim::{
     dps::RATED_THRUST,
     hints::{Guide, Situation},
     math::Vec3,
-    mission::{ASCENT, ENTRY, FIRST, RENDEZVOUS, TRANSLUNAR},
+    mission::{ASCENT, ENTRY, FIRST, LUNAR_ORBIT, RENDEZVOUS, TRANSLUNAR},
     moon::sun,
     rcs,
     scenario::{Flight, FlightPhase, Options, Recording},
@@ -36,8 +36,8 @@ use apollosim_tui::{
         ArtCache, CommanderWindow, CrossPointer, CrossPointerReading, CruiseDebriefView, CruiseMap,
         CruisePanel, CruiseReading, CruiseScene, DebriefView, DebuggerPanel, Dsky, Entry, EntryMap,
         EntryPanel, EntryReading, EntryScene, Fdai, FdaiReading, HelpOverlay, Hint, KeyHints,
-        MissionSelect, ModeSelect, NextLine, OpticsScene, OpticsView, Panel, Pill, Pixels,
-        PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
+        LunarMap, LunarScene, MissionSelect, ModeSelect, NextLine, OpticsScene, OpticsView, Panel,
+        Pill, Pixels, PointerScale, PropulsionPanel, PropulsionReading, QuantityMonitor, RateScale,
         ReferencePanel, TapeMeter, TapeReading, Timeline, ascent_log_lines, blink_on,
         cruise_log_lines, key_at, log_lines,
     },
@@ -559,6 +559,8 @@ impl App {
                 "jumped to GET {}; Houston uplinked the state vector",
                 cruise.get()
             )
+        } else if cruise.is_lunar() {
+            "no jump now: before LOI-1, during a burn or within 15 min of an event".into()
         } else {
             "no jump now: during a burn, before the S-IVB's cutoff or within 15 min of an \
              event"
@@ -602,7 +604,7 @@ impl App {
             }
             Some(Ok(recording)) => recording,
         };
-        if recording.options.phase == FlightPhase::Translunar {
+        if recording.options.phase.command_module() {
             let cruise = Cruise::resume(recording);
             self.options = cruise.options();
             self.debrief = false;
@@ -719,6 +721,7 @@ impl App {
             KeyCode::Enter if !self.help => {
                 let cruise = match self.chosen {
                     TRANSLUNAR => Some(FlightPhase::Translunar),
+                    LUNAR_ORBIT => Some(FlightPhase::LunarOrbit),
                     ENTRY => Some(FlightPhase::Entry),
                     _ => None,
                 };
@@ -1164,6 +1167,7 @@ fn phase_name(flight: &Flight) -> &'static str {
         FlightPhase::Descent => "powered descent",
         FlightPhase::Translunar => "translunar injection",
         FlightPhase::Entry => "entry",
+        FlightPhase::LunarOrbit => "lunar orbit insertion",
     }
 }
 
@@ -1368,6 +1372,38 @@ fn cruise_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, cruis
             apollo: reentry::APOLLO_11_LANDING,
         };
         EntryMap::new(t, scene).render(inner, buf, &mut pixels);
+    } else if let (Some(window), true) = (c.window, cruise.is_lunar()) {
+        use apollosim_sim::cruise::lunar;
+        let panel = Panel::new(t, "LUNAR ORBIT · from the orbit's pole")
+            .accent(t.blue)
+            .focused(app.view == View::Window);
+        let inner = panel.block().inner(window);
+        panel.render(window, buf);
+        // The plane of the orbit now, seen from its pole: x towards the Earth's side.
+        let (r, v) = lunar::relative(world.state.position, world.state.velocity, get);
+        let pole = r.cross(v);
+        let n = pole * (1.0 / pole.norm().max(1.0));
+        let earth = ephemeris::moon(get) * -1.0;
+        let earth_in = earth - n * earth.dot(n);
+        let x = if earth_in.norm() > 1.0 {
+            earth_in * (1.0 / earth_in.norm())
+        } else {
+            r * (1.0 / r.norm())
+        };
+        let y = n.cross(x);
+        let flat = |p: Vec3| [p.dot(x), p.dot(y)];
+        let trail: Vec<[f64; 2]> = cruise
+            .trace()
+            .iter()
+            .map(|s| flat(lunar::relative(s.position, Vec3::default(), s.get).0))
+            .collect();
+        let scene = LunarScene {
+            trail: &trail,
+            craft: flat(r),
+            radius: apollosim_agc::simplified::cmc::MOON_RADIUS,
+            earth: [1.0, 0.0],
+        };
+        LunarMap::new(t, scene).render(inner, buf, &mut pixels);
     } else if let Some(window) = c.window {
         let panel = Panel::new(t, "TRAJECTORY · Earth–Moon plane")
             .accent(t.blue)
@@ -1423,7 +1459,13 @@ fn cruise_instruments(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App, cruis
                     dv[0], dv[1], dv[2]
                 )),
                 Line::from(format!("ΔVT {:.1} ft/s · {:.1} s", p.dvt(), p.burn_time)),
-                Line::from(format!("HP {:.1} n.mi.", p.pericynthion.0 / NM)).fg(t.subtext0),
+                match p.orbit {
+                    Some((ha, hp)) => {
+                        Line::from(format!("HA {:.1} · HP {:.1} n.mi.", ha / NM, hp / NM))
+                    }
+                    None => Line::from(format!("HP {:.1} n.mi.", p.pericynthion.0 / NM)),
+                }
+                .fg(t.subtext0),
             ]
         }
         None => vec![
@@ -1542,11 +1584,7 @@ fn cruise_debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, cruise: &C
     let stage = format!(
         "{} · {} · debrief · GET {}",
         cruise.options().mission.name(),
-        if cruise.is_entry() {
-            "entry"
-        } else {
-            "translunar injection"
-        },
+        cruise_phase_name(cruise),
         cruise.get()
     );
     put(
@@ -1568,6 +1606,8 @@ fn cruise_debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, cruise: &C
     .alignment(cruise.alignment());
     let view = if cruise.is_entry() {
         view.entry(cruise.world.reentry)
+    } else if cruise.is_lunar() {
+        view.lunar(cruise.orbits())
     } else {
         view
     };
@@ -1578,6 +1618,17 @@ fn cruise_debrief(buf: &mut Buffer, t: &Theme, area: Rect, app: &App, cruise: &C
         keys::DEBRIEF_FOOTER.to_vec()
     };
     KeyHints::new(t, &hints).render(footer, buf);
+}
+
+/// The cruise phase's name in the header.
+fn cruise_phase_name(cruise: &Cruise) -> &'static str {
+    if cruise.is_entry() {
+        "entry"
+    } else if cruise.is_lunar() {
+        "lunar orbit insertion"
+    } else {
+        "translunar injection"
+    }
 }
 
 /// An instrument's panel; returns its inside.
@@ -1627,11 +1678,7 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
             Some(cruise) => format!(
                 "{} · {} · P{:02}{}{}",
                 cruise.options().mission.name(),
-                if cruise.is_entry() {
-                    "entry"
-                } else {
-                    "translunar injection"
-                },
+                cruise_phase_name(cruise),
                 cruise.program(),
                 if cruise.comanche().is_some() {
                     " · Comanche055"
@@ -3803,6 +3850,46 @@ mod tests {
             &mut fitted(),
         );
         assert!(screen(&terminal).contains(&format!("GET {get}")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lunar_orbit_insertion_draws_the_moon_map_and_resumes_as_a_cruise() {
+        let dir = scratch("loi");
+        let path = dir.join(settings::FLIGHT_FILE);
+        let mut app = App {
+            cruise: Some(Box::new(Cruise::new(Options {
+                phase: FlightPhase::LunarOrbit,
+                ..Options::default()
+            }))),
+            ..App::cockpit()
+        };
+        app.flight_file = Some(path);
+        app.cruise.as_mut().unwrap().step();
+        let content = screen(&drawn(&app, (160, 48)));
+        for needle in [
+            "lunar orbit insertion",
+            "LUNAR ORBIT",
+            "MOON",
+            "LOI-1",
+            "HA ",
+        ] {
+            assert!(content.contains(needle), "{needle} in {content}");
+        }
+        app.type_key(KeyCode::Char('w'));
+        let get = app.cruise.as_ref().unwrap().get();
+        app.type_key(KeyCode::Esc);
+        app.cruise = None;
+        app.type_key(KeyCode::Char('l'));
+        let cruise = app.cruise.as_ref().expect("resumed as a cruise");
+        assert!(cruise.is_lunar());
+        assert_eq!(cruise.get(), get);
+        app.type_key(KeyCode::Char('j'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("no jump now: before LOI-1, during a burn or within 15 min of an event")
+        );
+        assert!(app.flight.is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

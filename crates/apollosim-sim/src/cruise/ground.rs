@@ -42,6 +42,9 @@ pub struct Plan {
     pub pericynthion: f64,
     /// The ΔV Apollo 11 flew, ft/s, and the firing time, s [SRC-08 table 7-III].
     pub flown: (f64, f64),
+    /// The orbit aimed at about the Moon, apolune and perilune, n.mi. [SRC-08 table 7-V]: the
+    /// lunar burns only (APS-122).
+    pub orbit: Option<(f64, f64)>,
 }
 
 const fn get(h: u64, m: u64, s: u64, ms: u64) -> Duration {
@@ -59,6 +62,7 @@ pub const EVASIVE: Plan = Plan {
     weight: 63_481.0 + 33_290.0,
     pericynthion: 180.8,
     flown: (19.7, 2.9),
+    orbit: None,
 };
 
 /// The second midcourse correction (the first was cancelled): the PAD at 025:49:20, "SPS/G&N;
@@ -72,6 +76,7 @@ pub const MCC2: Plan = Plan {
     weight: 63_059.0 + 33_302.0,
     pericynthion: 61.5,
     flown: (20.9, 3.1),
+    orbit: None,
 };
 
 /// The burns of the phase, in order.
@@ -88,6 +93,9 @@ pub struct Pad {
     pub burn_time: f64,
     /// The pericynthion it reaches on the ground's prediction: altitude (m) and time.
     pub pericynthion: (f64, Duration),
+    /// The orbit about the Moon it reaches on the ground's prediction, apolune and perilune, m
+    /// (APS-122).
+    pub orbit: Option<(f64, f64)>,
 }
 
 impl Pad {
@@ -154,6 +162,7 @@ pub fn solve(plan: &Plan, state: &State, now: Duration) -> Pad {
         dv,
         burn_time: k1 * mass / SPS_THRUST,
         pericynthion: reach(k1),
+        orbit: None,
     }
 }
 
@@ -187,6 +196,7 @@ mod tests {
             dv: Vec3::new(FT, 0.0, 2.0 * FT),
             burn_time: 3.0,
             pericynthion: (0.0, Duration::ZERO),
+            orbit: None,
         };
         assert!((pad.dvt() - 5f64.sqrt()).abs() < 1e-12);
         assert_eq!(pad.dv_ft()[2], 2.0);

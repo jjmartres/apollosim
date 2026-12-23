@@ -31,6 +31,8 @@ pub enum Context {
     Rendezvous,
     /// Phase 02, translunar injection and the midcourse corrections.
     Translunar,
+    /// Phase 03, lunar orbit insertion (APS-122).
+    LunarOrbit,
     /// Phase 09, the entry.
     Entry,
     /// The DSKY sandbox: no procedure.
@@ -280,6 +282,7 @@ pub fn hint(s: &Situation, guide: &Guide) -> Hint {
         Context::Ascent => ascent(s),
         Context::Rendezvous => rendezvous(s, guide),
         Context::Translunar => translunar(s, guide),
+        Context::LunarOrbit => lunar_orbit(s, guide),
         Context::Entry => entry(s),
         Context::Sandbox => sandbox(d),
     }
@@ -525,6 +528,23 @@ fn residuals(d: &Display) -> Hint {
         if worst < 0 { '-' } else { '+' },
         f64::from(worst.abs()) / 10.0
     ))
+}
+
+/// Lunar orbit insertion (APS-122): the translunar PAD, P30 and P40 rules, with the coast's
+/// own words around the Moon.
+fn lunar_orbit(s: &Situation, guide: &Guide) -> Hint {
+    let coasting = !s.display.flashing
+        && s.program != 52
+        && !s.events.burning
+        && !(s.pad.is_some() && s.program == 0);
+    if !coasting {
+        return translunar(s, guide);
+    }
+    if s.jump {
+        watch("j jumps to the next event (the LOI-2 PAD, its burn, the AOS) · + warps")
+    } else {
+        watch("Around the Moon, out of contact on the far side — + warps time")
+    }
 }
 
 fn translunar(s: &Situation, guide: &Guide) -> Hint {

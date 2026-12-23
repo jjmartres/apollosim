@@ -122,14 +122,22 @@ pub const PHASES: [Phase; 9] = [
             alarms: &[],
         }),
     },
-    soon(
-        "03",
-        "Lunar orbit insertion",
-        "CM · P40",
-        "Lunar orbit insertion — behind the Moon",
-        "Burn the service propulsion engine out of contact with Earth to brake into lunar \
-         orbit.",
-    ),
+    Phase {
+        number: "03",
+        name: "Lunar orbit insertion",
+        programs: "CM · P30 P40",
+        heading: "Lunar orbit insertion — behind the Moon",
+        briefing: "Columbia and Eagle are 15 minutes from the Moon and the LOI-1 PAD is read \
+                   up. Load it in P30 (V37E30E), fly it in P40 (V37E40E, PRO at V50N18, PRO at \
+                   V99): six minutes of SPS out of contact with Houston. Then j jumps to the \
+                   LOI-2 PAD: brake once more into a 66 by 54 n.mi. orbit.",
+        flight: Some(Flight {
+            difficulty: 3,
+            // 075:35:00 to the AOS after LOI-2, 080:35:00 [SRC-47].
+            minutes: 300,
+            alarms: &[],
+        }),
+    },
     soon(
         "04",
         "Undocking & DOI",
@@ -216,6 +224,19 @@ pub const FIRST: usize = 4;
 /// The index of the translunar injection (APS-104), flown on Apollo 11 only.
 pub const TRANSLUNAR: usize = 1;
 
+/// The index of lunar orbit insertion (APS-122), flown on Apollo 11 only.
+pub const LUNAR_ORBIT: usize = 2;
+
+/// Lunar orbit insertion as a phase still to come, for the missions that do not fly it yet.
+const LUNAR_ORBIT_SOON: Phase = soon(
+    "03",
+    "Lunar orbit insertion",
+    "CM · P40",
+    "Lunar orbit insertion — behind the Moon",
+    "Burn the service propulsion engine out of contact with Earth to brake into lunar \
+     orbit.",
+);
+
 /// The translunar injection as a phase still to come, for the missions that do not fly it yet.
 const TRANSLUNAR_SOON: Phase = soon(
     "02",
@@ -281,6 +302,7 @@ pub const PHASES_12: [Phase; 9] = {
         }),
     };
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
+    phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases[ENTRY] = ENTRY_SOON;
@@ -305,6 +327,7 @@ pub const PHASES_14: [Phase; 9] = {
         }),
     };
     phases[TRANSLUNAR] = TRANSLUNAR_SOON;
+    phases[LUNAR_ORBIT] = LUNAR_ORBIT_SOON;
     phases[ASCENT] = ASCENT_SOON;
     phases[RENDEZVOUS] = RENDEZVOUS_SOON;
     phases[ENTRY] = ENTRY_SOON;
@@ -871,6 +894,7 @@ mod tests {
             names(&PHASES),
             [
                 "Translunar injection",
+                "Lunar orbit insertion",
                 "Powered descent",
                 "Ascent to orbit",
                 "Rendezvous & docking",
@@ -880,6 +904,8 @@ mod tests {
         assert_eq!(PHASES[ENTRY].number, "09");
         assert_eq!(PHASES.iter().position(Phase::flyable), Some(TRANSLUNAR));
         assert_eq!(PHASES[TRANSLUNAR].number, "02");
+        assert_eq!(PHASES[LUNAR_ORBIT].number, "03");
+        assert!(PHASES[LUNAR_ORBIT].briefing.contains("V37E30E"));
         assert_eq!(PHASES[ASCENT].number, "07");
         assert_eq!(PHASES[RENDEZVOUS].number, "08");
         for phases in [&PHASES_12, &PHASES_14] {

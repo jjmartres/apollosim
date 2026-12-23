@@ -2067,6 +2067,17 @@ Eagle reach lunar orbit.
   on both computers; the burns happen behind the Moon, out of contact with Houston.
 - The resulting orbits match the mission report within the sources' tolerances.
 
+**Delivered** (specs/122-loi): as noted. Phase 03 starts at 075:35:00 on table 7-II's LOI
+ignition state coasted back, the LOI-1 PAD read up [SRC-47]; the loss and acquisition of signal
+and McCandless's calls come at Apollo 11's times. The ground solves each PAD's magnitude and
+in-plane pitch over the finite burn, the thrust turned forward by half the angle swept as
+Comanche's S40.1 does [SRC-02 `P40-P47`]; with that turn Apollo 11's own LOI-1 PAD reaches table
+7-II's cutoff. Both computers fly LOI-1 and LOI-2 to within 5 n.mi. of table 7-V's orbits
+(169.7 × 60.0 and 66.1 × 54.5 n.mi.) in the full-flight tests. The simplified CMC navigates about
+the Moon; Comanche055 holds a Moon-centred state vector (CMOONFLG, MOONFLAG, B27/B5). The phase
+ends at 080:35:00, past the acquisition of signal after LOI-2. The TEI contingency PADs, P52 in
+lunar orbit and the mascons are left out.
+
 ### APS-123 · [Story] Undocking and descent orbit insertion
 
 | Field | Value |

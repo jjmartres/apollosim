@@ -710,9 +710,9 @@ mod tests {
         let buf = draw(160, 46, FIRST);
         let soon = text(&buf).matches(COMING_SOON).count();
         assert_eq!(
-            soon, 4,
-            "one per phase but the translunar injection, the descent, the ascent, the \
-             rendezvous and the entry"
+            soon, 3,
+            "one per phase but the translunar injection, lunar orbit insertion, the descent, \
+             the ascent, the rendezvous and the entry"
         );
         assert!(find(&buf, "CM · P11").is_none());
     }
@@ -727,8 +727,8 @@ mod tests {
                 && !screen.contains("min ")
                 && !screen.contains("alarms")
         );
-        // Four rows plus the briefing's pill.
-        assert_eq!(screen.matches(COMING_SOON).count(), 5);
+        // Three rows plus the briefing's pill.
+        assert_eq!(screen.matches(COMING_SOON).count(), 4);
     }
 
     #[test]
