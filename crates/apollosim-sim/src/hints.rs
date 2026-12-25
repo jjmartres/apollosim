@@ -626,7 +626,7 @@ fn undocking(s: &Situation, guide: &Guide) -> Hint {
         return act(format!("V37E30E — load Houston's {} PAD in P30", pad.name));
     }
     if s.jump {
-        watch("j jumps to the next event (the DOI PAD, DOI, the AOS, the end) · + warps")
+        watch("j jumps to the next event (the DOI PAD, DOI, the AOS, the end) · > fast-forwards")
     } else {
         watch("Coasting in lunar orbit, Columbia nearby — + warps time")
     }
@@ -732,7 +732,7 @@ fn surface(s: &Situation) -> Hint {
         } else {
             "the next event of the stay"
         };
-        return act(format!("j jumps to {next} · + warps time"));
+        return act(format!("j jumps to {next} · > fast-forwards"));
     }
     if aim.flown < 3 && s.program == 0 {
         let what = match aim.flown {
@@ -795,7 +795,7 @@ fn lunar_orbit(s: &Situation, guide: &Guide) -> Hint {
         return translunar(s, guide);
     }
     if s.jump {
-        watch("j jumps to the next event (the LOI-2 PAD, its burn, the AOS) · + warps")
+        watch("j jumps to the next event (the LOI-2 PAD, its burn, the AOS) · > fast-forwards")
     } else {
         watch("Around the Moon, out of contact on the far side — + warps time")
     }
@@ -830,7 +830,7 @@ fn launch(s: &Situation, guide: &Guide) -> Hint {
     }
     if s.jump {
         watch(
-            "j jumps to the next event (ΔAZ, the P52's night pass, the uplink, Go for TLI, phase 02) · + warps",
+            "j jumps to the next event (ΔAZ, the P52's night pass, the uplink, Go for TLI, phase 02) · > fast-forwards",
         )
     } else {
         watch("In Earth orbit — + warps time")
@@ -942,7 +942,7 @@ fn translunar(s: &Situation, guide: &Guide) -> Hint {
         ));
     }
     if s.jump {
-        watch("j jumps to the next event (a PAD, a burn, the P52) · + warps")
+        watch("j jumps to the next event (a PAD, a burn, the P52) · > fast-forwards")
     } else {
         watch("Coasting to the Moon — + warps time")
     }
@@ -953,7 +953,7 @@ fn entry(s: &Situation) -> Hint {
     let (verb, noun, r1) = shown(d);
     if s.jump && s.events.separated {
         return act(
-            "j jumps to 2 min before entry interface, then p (PRO) at each flashing display",
+            "j jumps (> fast-forwards) to 2 min before entry interface, then p (PRO) at each flashing display",
         );
     }
     if d.flashing {
@@ -972,7 +972,7 @@ fn entry(s: &Situation) -> Hint {
     }
     match s.program {
         0 if s.jump && !s.events.separated => {
-            act("j jumps to 2 min before separation, then V37E61E")
+            act("j jumps (> fast-forwards) to 2 min before separation, then V37E61E")
         }
         0 => act("V37E61E — entry targeting (P61)"),
         62 => watch("P62: the command module turns to its entry attitude"),

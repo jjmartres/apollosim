@@ -437,6 +437,30 @@ impl Stay {
         targets.iter().copied().find(|&t| t > now)
     }
 
+    /// The fast-forward's steps (APS-125): the jumps' targets up to the next alignment to fly,
+    /// each just before a call, then the end once the three are flown.
+    pub fn steps(&self) -> Vec<crate::fast::Step> {
+        let targets = match self.flown() {
+            0 => BEFORE_FIRST,
+            1 => BEFORE_DRIFT_CHECK,
+            2 => BEFORE_LIFT_OFF,
+            _ => &[END],
+        };
+        targets
+            .iter()
+            .map(|&at| {
+                crate::fast::Step::new(
+                    at,
+                    if at == END {
+                        "end of phase"
+                    } else {
+                        "CAPCOM call"
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// The end at 124:18:00: the platform `platform` against the lift-off orientation. The
     /// outcome, with the score (research R7): 40, plus up to 30 for the alignments' star angle
     /// differences (full under 0.1°), plus up to 30 for the final misalignment (full under

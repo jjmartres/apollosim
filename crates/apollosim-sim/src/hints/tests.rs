@@ -747,6 +747,12 @@ fn the_launch_is_watched_then_the_orbit_checked_and_the_platform_aligned() {
         ..orbit.clone()
     };
     assert!(text(&checked).starts_with("j jumps"), "{}", text(&checked));
+    // The fast-forward is offered beside the jump (APS-125).
+    assert!(
+        text(&checked).ends_with("· > fast-forwards"),
+        "{}",
+        text(&checked)
+    );
     let due = Situation {
         events: Events {
             p52_due: true,

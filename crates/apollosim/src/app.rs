@@ -18,6 +18,7 @@ use apollosim_sim::{
     cruise::Cruise,
     debrief::{Debrief, fuel_profile_of},
     dps::RATED_THRUST,
+    fast,
     hints::{Guide, Situation},
     math::Vec3,
     mission::{
@@ -62,6 +63,21 @@ use ratatui::{
 
 /// Time between two frames: 60 frames per second.
 pub const FRAME: Duration = Duration::from_micros(16_667);
+
+/// The real time a frame gives a fast-forward's steps (APS-125, research R1): the rest of a
+/// 30 FPS frame draws the screen.
+pub const FAST_BUDGET: Duration = Duration::from_millis(24);
+
+/// How many steps a fast-forward takes between looks at the clock.
+const FAST_CHECK: u64 = 64;
+
+/// A fast-forward under way (APS-125): where it goes, and what needed the player when it
+/// started.
+#[derive(Clone, Debug)]
+struct FastForward {
+    step: fast::Step,
+    start: fast::Attention,
+}
 
 /// How the screen is drawn: theme flavor, glyph set and colour depth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -163,7 +179,14 @@ where
     let mut deadline = last;
     loop {
         let t = now();
-        for _ in 0..app.time.advance(t.saturating_sub(last)) {
+        let due = if app.fast.is_some() {
+            let end = t + FAST_BUDGET;
+            app.run_fast(|| now() < end);
+            0
+        } else {
+            app.time.advance(t.saturating_sub(last))
+        };
+        for _ in 0..due {
             // A flight steps its world and its own computer; the cockpit opened directly and the
             // sandbox step `agc`. Nothing flies on the mission select screen.
             // The debrief holds the flight still.
@@ -275,6 +298,8 @@ struct App {
     saved: Option<Result<Recording, String>>,
     /// One line for the player (a save, a resume, an error), until the next key.
     notice: Option<String>,
+    /// The fast-forward under way, if any (APS-125).
+    fast: Option<FastForward>,
     /// The pixels of the half-block instruments, reused from frame to frame.
     pixels: RefCell<Pixels>,
     /// The mission select art as last painted: it costs more than a frame.
@@ -393,7 +418,28 @@ impl App {
             self.debug_key(code);
             return Flow::Continue;
         }
-        match keys::action(code, self.view) {
+        let action = keys::action(code, self.view);
+        // A time key, a jump or leaving stops a fast-forward first (APS-125).
+        if self.fast.is_some()
+            && matches!(
+                action,
+                Some(
+                    Action::Pause
+                        | Action::Faster
+                        | Action::Slower
+                        | Action::Jump
+                        | Action::Quit
+                        | Action::FastForward
+                )
+            )
+        {
+            self.end_fast();
+            if action == Some(Action::FastForward) {
+                self.notice = Some("fast-forward stopped".into());
+                return Flow::Continue;
+            }
+        }
+        match action {
             // Esc closes the help first, then leaves a flight; q always quits.
             Some(Action::Quit) if self.help && code == KeyCode::Esc => self.help = false,
             Some(Action::Quit) if self.in_flight() && code == KeyCode::Esc => {
@@ -426,6 +472,7 @@ impl App {
             Some(Action::Debrief) => {}
             Some(Action::Save) => self.save_flight(),
             Some(Action::Jump) => self.jump(),
+            Some(Action::FastForward) => self.fast_forward(),
             Some(Action::Optics(key)) => self.optics(key),
             Some(Action::DskyDigit) | None => {}
         }
@@ -623,6 +670,88 @@ impl App {
              event"
                 .into()
         });
+    }
+
+    /// The flight's ground elapsed time, if a flight is open.
+    fn flight_get(&self) -> Option<Duration> {
+        match (&self.flight, &self.cruise) {
+            (Some(flight), _) => Some(flight.get().elapsed()),
+            (None, Some(cruise)) => Some(cruise.get().elapsed()),
+            (None, None) => None,
+        }
+    }
+
+    /// What needs the player in the flight now (APS-125).
+    fn attention(&self) -> Option<fast::Attention> {
+        match (&self.flight, &self.cruise) {
+            (Some(flight), _) => Some(flight.attention()),
+            (None, Some(cruise)) => Some(cruise.attention()),
+            (None, None) => None,
+        }
+    }
+
+    /// Starts a fast-forward to two minutes before the flight's next step (APS-125), at ×1 when
+    /// it ends, or says why there is none.
+    fn fast_forward(&mut self) {
+        let next = match (&self.flight, &self.cruise) {
+            (Some(flight), _) => flight.next_step(),
+            (None, Some(cruise)) => cruise.next_step(),
+            (None, None) => return,
+        };
+        match next {
+            Ok(step) => {
+                self.time.reset();
+                self.fast = Some(FastForward {
+                    step,
+                    start: self.attention().unwrap_or_default(),
+                });
+            }
+            Err(why) => self.notice = Some(format!("no fast-forward now: {}", why.text())),
+        }
+    }
+
+    /// Ends a fast-forward: real time, running.
+    fn end_fast(&mut self) {
+        self.fast = None;
+        self.time.reset();
+    }
+
+    /// Runs a fast-forward's steps while `more` says there is real time left (asked every
+    /// [`FAST_CHECK`] steps): stops at its stop time with a notice naming the step, or sooner when
+    /// something needs the player, the debrief opens or the flight is left. The steps taken.
+    fn run_fast(&mut self, mut more: impl FnMut() -> bool) -> u64 {
+        let mut taken = 0;
+        while let Some((stop, start)) = self.fast.as_ref().map(|f| (f.step.stop(), f.start)) {
+            let now = match self.flight_get() {
+                Some(now) if !self.debrief && self.screen != Screen::Missions => now,
+                _ => {
+                    self.fast = None;
+                    break;
+                }
+            };
+            if now >= stop {
+                let name = self.fast.take().map(|f| f.step.name).unwrap_or_default();
+                self.notice = Some(format!("{name} in 2:00"));
+                self.end_fast();
+                break;
+            }
+            match (&mut self.flight, &mut self.cruise) {
+                (Some(flight), _) => flight.step(),
+                (None, Some(cruise)) => cruise.step(),
+                (None, None) => {}
+            }
+            taken += 1;
+            self.steps += 1;
+            if let Some(why) = self.attention().and_then(|a| start.needs_player(&a)) {
+                self.notice = Some(format!("fast-forward stopped: {}", why.text()));
+                self.end_fast();
+                break;
+            }
+            if taken % FAST_CHECK == 0 && !more() {
+                break;
+            }
+        }
+        taken
     }
 
     /// Saves the flight in its one slot (APS-74), saying so in the header.
@@ -1845,7 +1974,7 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
         (None, None) => format!("MET {}", app.sim.met()),
     };
     let met = Pill::new(t, clock).fg(t.crust).bg(t.green).outside(t.crust);
-    let warp = Pill::new(t, app.time.warp().to_string()).outside(t.crust);
+    let warp = Pill::new(t, rate(app)).outside(t.crust);
     let flavor = app.look.flavor.name();
     let state = state_pill(t, app).outside(t.crust);
     let flavor_width = u16::try_from(flavor.chars().count()).unwrap_or(0);
@@ -1873,6 +2002,24 @@ fn header(buf: &mut Buffer, t: &Theme, c: &Cockpit, app: &App) {
     put(buf, area, x, flavor, Style::new().fg(t.lavender));
     x += flavor_width + 1;
     met.render(Rect { x, ..area }.intersection(area), buf);
+}
+
+/// The header's rate: the warp, or during a fast-forward its step and the time left to its stop
+/// (APS-125).
+fn rate(app: &App) -> String {
+    match (&app.fast, app.flight_get()) {
+        (Some(f), Some(now)) => {
+            let s = f.step.stop().saturating_sub(now).as_secs();
+            format!(
+                "▶▶ {} −2:00 · {:03}:{:02}:{:02}",
+                f.step.name,
+                s / 3600,
+                s / 60 % 60,
+                s % 60
+            )
+        }
+        _ => app.time.warp().to_string(),
+    }
 }
 
 /// Writes `text` at column `x` of the one-row `area`, clipped; returns the column after it.
@@ -2662,7 +2809,7 @@ mod tests {
             script.push((secs(t), press(code)));
         }
         // Tall enough for the DSKY's title to show above the help.
-        let (terminal, stats, saved) = run_sized(Look::default(), (160, 58), script);
+        let (terminal, stats, saved) = run_sized(Look::default(), (160, 60), script);
         let content = screen(&terminal);
         assert!(content.contains("◆ Help") && content.contains("PAUSED"));
         assert!(find(&terminal, "◆ DSKY · LGC").is_some(), "{content}");
@@ -2735,9 +2882,11 @@ mod tests {
     fn every_binding_does_something() {
         for binding in keys::BINDINGS {
             for &code in binding.codes {
-                let mut app = if binding.action == Action::Jump || binding.context == "Optics" {
-                    // The jump and the optics act on the cruise: the jump refused at its
-                    // start says why.
+                let mut app = if matches!(binding.action, Action::Jump | Action::FastForward)
+                    || binding.context == "Optics"
+                {
+                    // The jump, the fast-forward and the optics act on the cruise: the jump
+                    // refused at its start says why, the fast-forward starts.
                     App {
                         cruise: Some(Box::new(Cruise::new(Options {
                             phase: FlightPhase::Translunar,
@@ -4685,5 +4834,150 @@ mod tests {
             let next = rows(&terminal)[35].clone();
             assert!(next.starts_with("  NEXT  "), "phase {chosen}: {next}");
         }
+    }
+
+    fn translunar() -> App {
+        let mut app = App {
+            chosen: TRANSLUNAR,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        app
+    }
+
+    fn header(app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).unwrap();
+        terminal.draw(|f| draw(f, app)).unwrap();
+        rows(&terminal)[0].clone()
+    }
+
+    #[test]
+    fn fast_forward_stops_two_minutes_before_the_step_at_x1() {
+        use apollosim_sim::cruise::world::TLI_IGNITION;
+        let mut app = translunar();
+        app.key(KeyCode::Char('+'));
+        app.key(KeyCode::Char('>'));
+        assert!(app.fast.is_some(), "{:?}", app.notice);
+        assert_eq!(app.time.warp().to_string(), "×1");
+        let shown = header(&app);
+        assert!(shown.contains("▶▶ TLI −2:00 · 000:08:16"), "{shown}");
+        assert!(!shown.contains("×1"), "{shown}");
+        app.run_fast(|| true);
+        assert!(app.fast.is_none());
+        let get = app.cruise.as_ref().unwrap().get().elapsed();
+        let stop = TLI_IGNITION - fast::LEAD;
+        assert!(get >= stop && get < stop + STEP, "{get:?}");
+        assert_eq!(app.notice.as_deref(), Some("TLI in 2:00"));
+        assert_eq!(app.time.warp().to_string(), "×1");
+        assert!(!app.time.is_paused());
+    }
+
+    #[test]
+    fn the_engine_lighting_stops_a_fast_forward() {
+        let mut app = translunar();
+        let cruise = app.cruise.as_ref().unwrap();
+        app.fast = Some(FastForward {
+            step: fast::Step::new(Duration::from_secs(10 * 3600), "far"),
+            start: cruise.attention(),
+        });
+        app.run_fast(|| true);
+        assert!(app.fast.is_none());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("fast-forward stopped: engine on")
+        );
+        assert!(app.cruise.as_ref().unwrap().world.burning());
+    }
+
+    #[test]
+    fn a_fast_forward_runs_within_its_budget() {
+        let mut app = translunar();
+        app.key(KeyCode::Char('>'));
+        let calls = Cell::new(0);
+        let steps = app.run_fast(|| {
+            calls.set(calls.get() + 1);
+            calls.get() < 3
+        });
+        assert_eq!(steps, 3 * 64);
+        assert!(app.fast.is_some(), "still under way");
+    }
+
+    #[test]
+    fn time_keys_stop_a_fast_forward_before_their_own_action() {
+        for (key, warp, paused) in [
+            (KeyCode::Char('>'), "×1", false),
+            (KeyCode::Char(' '), "×1", true),
+            (KeyCode::Char('+'), "×2", false),
+            (KeyCode::Char('-'), "×1", false),
+        ] {
+            let mut app = translunar();
+            app.key(KeyCode::Char('>'));
+            assert!(app.fast.is_some());
+            app.key(key);
+            assert!(app.fast.is_none(), "{key:?}");
+            assert_eq!(app.time.warp().to_string(), warp, "{key:?}");
+            assert_eq!(app.time.is_paused(), paused, "{key:?}");
+        }
+        // j stops it, then answers as a jump does.
+        let mut app = translunar();
+        app.key(KeyCode::Char('>'));
+        app.key(KeyCode::Char('j'));
+        assert!(app.fast.is_none());
+        assert!(app.notice.as_deref().unwrap().starts_with("no jump now"));
+        // Esc stops it and leaves the flight.
+        let mut app = translunar();
+        app.key(KeyCode::Char('>'));
+        app.key(KeyCode::Esc);
+        assert!(app.fast.is_none() && app.cruise.is_none());
+        // The debrief stops it.
+        let mut app = translunar();
+        app.key(KeyCode::Char('>'));
+        app.key(KeyCode::Char('d'));
+        assert_eq!(app.run_fast(|| true), 0);
+        assert!(app.fast.is_none());
+    }
+
+    #[test]
+    fn a_refused_fast_forward_says_why() {
+        let mut app = App {
+            chosen: LAUNCH,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        app.key(KeyCode::Char('>'));
+        assert!(app.fast.is_none());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("no fast-forward now: during the boost")
+        );
+        // During TLI's burn.
+        let mut app = translunar();
+        let cruise = app.cruise.as_mut().unwrap();
+        while !cruise.world.burning() {
+            cruise.step();
+        }
+        app.key(KeyCode::Char('>'));
+        assert_eq!(app.notice.as_deref(), Some("no fast-forward now: burning"));
+    }
+
+    #[test]
+    fn the_descent_fast_forwards_to_two_minutes_before_pdi() {
+        let mut app = App {
+            chosen: FIRST,
+            ..App::default()
+        };
+        app.select_key(KeyCode::Enter);
+        app.key(KeyCode::Char('>'));
+        assert!(header(&app).contains("▶▶ PDI −2:00 · 000:08:00"));
+        app.run_fast(|| true);
+        let flight = app.flight.as_ref().unwrap();
+        assert_eq!(flight.get().to_string(), "102:31:05");
+        assert_eq!(app.notice.as_deref(), Some("PDI in 2:00"));
+        // Two minutes before PDI there is no step ahead.
+        app.key(KeyCode::Char('>'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("no fast-forward now: no step ahead")
+        );
     }
 }

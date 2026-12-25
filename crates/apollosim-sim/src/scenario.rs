@@ -42,6 +42,7 @@ use crate::{
     doi,
     dps::{self, Dps},
     events::{EventKind, EventLog, Observation},
+    fast::{self, Attention, Refusal, Step},
     insertion::Insertion,
     math::Vec3,
     mission::{self, Ascent, MassData, Mission, Rendezvous},
@@ -1659,6 +1660,79 @@ impl Flight {
         (target > now).then_some(target)
     }
 
+    /// The phase's steps for the fast-forward (APS-125, research R2): PDI, the ascent's TIG, the
+    /// rendezvous burns' TIGs, DOI's PAD, TIG, AOS and end, the stay's calls.
+    pub fn steps(&self) -> Vec<Step> {
+        if let Some(stay) = self.stay.as_deref() {
+            return stay.steps();
+        }
+        if let Some(ascent) = self.options.ascent() {
+            return vec![Step::new(ascent.tig, "TIG")];
+        }
+        if let Some(rendezvous) = self.options.rendezvous() {
+            return rendezvous
+                .burns
+                .iter()
+                .map(|b| Step::new(b.tig, format!("TIG {}", b.name)))
+                .collect();
+        }
+        if self.options.undocking() {
+            return vec![
+                Step::new(doi::DOI_PAD, "DOI PAD"),
+                Step::new(doi::TIG, "TIG DOI"),
+                Step::new(doi::AOS2, "AOS"),
+                Step::new(doi::END, "end of phase"),
+            ];
+        }
+        vec![Step::new(self.options.mission.descent().pdi, "PDI")]
+    }
+
+    /// Where a fast-forward would go now (APS-125, research R3), or why it is refused: after the
+    /// end, during a burn or a P57, or with no step more than two minutes ahead.
+    pub fn next_step(&self) -> Result<Step, Refusal> {
+        let (burning, over) = self.burning_and_over();
+        if over || self.rest.is_some() {
+            Err(Refusal::Over)
+        } else if burning {
+            Err(Refusal::Burning)
+        } else if self.stay.is_some() && self.program() == 57 {
+            Err(Refusal::Alignment)
+        } else {
+            fast::next_of(self.steps(), self.get().elapsed())
+        }
+    }
+
+    /// What needs the player now, for the fast-forward's early stop (APS-125, research R4).
+    pub fn attention(&self) -> Attention {
+        let (engine, over) = self.burning_and_over();
+        let d = self.display();
+        Attention {
+            flashing: d.flashing,
+            prog: d.light(apollosim_agc::dsky::Light::Prog),
+            alarms: self.alarms().iter().filter(|&&a| a != 0).count(),
+            engine,
+            pads: self
+                .undocking
+                .as_deref()
+                .map_or(0, |g| usize::from(g.pad.is_some())),
+            over: over || self.rest.is_some(),
+        }
+    }
+
+    /// Whether the phase's engine burns, and whether the flight is lost (a descent's crash).
+    fn burning_and_over(&self) -> (bool, bool) {
+        let dps = self.sim.model().inner().inner().0.is_on();
+        match self.options.phase {
+            FlightPhase::Ascent => (self.aps().is_on(), false),
+            FlightPhase::Rendezvous | FlightPhase::Surface => (false, false),
+            FlightPhase::Undocking => (dps, false),
+            _ => {
+                let touchdown = self.sim.touchdown();
+                (dps, touchdown.assessment().is_some() && !touchdown.landed())
+            }
+        }
+    }
+
     /// Jumps to the next event (recorded), if allowed: both spacecraft coasted, the computer's
     /// clock moved on and the state vectors uplinked. Whether it jumped.
     pub fn jump(&mut self) -> bool {
@@ -2048,21 +2122,13 @@ impl Flight {
     /// What the player can see, for the next-action hints (APS-115). Reads only.
     pub fn situation(&self) -> crate::hints::Situation {
         use crate::hints::{Context, Events, Situation};
-        let touchdown = self.sim.touchdown();
-        let (context, burning, over) = match self.options.phase {
-            FlightPhase::Ascent => (Context::Ascent, self.aps().is_on(), self.rest.is_some()),
-            FlightPhase::Rendezvous => (Context::Rendezvous, false, self.rest.is_some()),
-            FlightPhase::Undocking => (
-                Context::Undocking,
-                self.sim.model().inner().inner().0.is_on(),
-                self.rest.is_some(),
-            ),
-            FlightPhase::Surface => (Context::Surface, false, self.rest.is_some()),
-            _ => (
-                Context::Descent(self.options.mission),
-                self.sim.model().inner().inner().0.is_on(),
-                touchdown.assessment().is_some() && !touchdown.landed(),
-            ),
+        let (burning, lost) = self.burning_and_over();
+        let (context, over) = match self.options.phase {
+            FlightPhase::Ascent => (Context::Ascent, self.rest.is_some()),
+            FlightPhase::Rendezvous => (Context::Rendezvous, self.rest.is_some()),
+            FlightPhase::Undocking => (Context::Undocking, self.rest.is_some()),
+            FlightPhase::Surface => (Context::Surface, self.rest.is_some()),
+            _ => (Context::Descent(self.options.mission), lost),
         };
         Situation {
             context,
@@ -2082,7 +2148,7 @@ impl Flight {
                     .iter()
                     .filter(|b| b.name != rendezvous::BRAKING)
                     .count(),
-                landed: touchdown.landed(),
+                landed: self.sim.touchdown().landed(),
                 site_update: self.options.site_update
                     && self.options.mission.descent().update.is_some()
                     && !self.site_updated,
@@ -3168,5 +3234,58 @@ mod tests {
         let outcome = flight.sim.touchdown().assessment().map(|a| a.outcome);
         assert_eq!(outcome, Some(Outcome::NoDoi));
         assert_eq!(flight.jump_target(), None);
+    }
+
+    #[test]
+    fn each_lunar_module_phase_fast_forwards_to_its_steps() {
+        use crate::fast::{self, Step};
+        use crate::mission::Mission;
+        let first = |o: Options| Flight::new(o).next_step().map(|s| (s.name, s.at));
+        let after =
+            |o: Options, t: Duration| fast::next_of(Flight::new(o).steps(), t).map(|s| s.name);
+        for mission in [Mission::Apollo11, Mission::Apollo12, Mission::Apollo14] {
+            let options = Options {
+                mission,
+                ..Options::default()
+            };
+            assert_eq!(
+                first(options),
+                Ok(("PDI".to_owned(), mission.descent().pdi))
+            );
+        }
+        let descent = Flight::new(Options::default());
+        let calm = descent.attention();
+        assert!(!calm.engine && !calm.over && calm.pads == 0, "{calm:?}");
+        let ascent = Options {
+            phase: FlightPhase::Ascent,
+            ..Options::default()
+        };
+        let tig = Mission::Apollo11.ascent().unwrap().tig;
+        assert_eq!(first(ascent), Ok(("TIG".to_owned(), tig)));
+        let rendezvous = Options {
+            phase: FlightPhase::Rendezvous,
+            ..Options::default()
+        };
+        let burns = Mission::Apollo11.rendezvous().unwrap().burns;
+        assert_eq!(first(rendezvous), Ok(("TIG CSI".to_owned(), burns[0].tig)));
+        assert_eq!(after(rendezvous, burns[0].tig).unwrap(), "TIG CDH");
+        let undocking = Options {
+            phase: FlightPhase::Undocking,
+            ..Options::default()
+        };
+        assert_eq!(first(undocking), Ok(("DOI PAD".to_owned(), doi::DOI_PAD)));
+        assert_eq!(after(undocking, doi::DOI_PAD).unwrap(), "TIG DOI");
+        assert_eq!(after(undocking, doi::TIG).unwrap(), "AOS");
+        assert_eq!(after(undocking, doi::AOS2).unwrap(), "end of phase");
+        let surface = Options {
+            phase: FlightPhase::Surface,
+            ..Options::default()
+        };
+        let stay = Flight::new(surface);
+        assert_eq!(
+            stay.next_step().map(|s| s.at),
+            Ok(Duration::from_secs(102 * 3600 + 51 * 60 + 40))
+        );
+        assert!(stay.steps().iter().all(|s: &Step| s.name == "CAPCOM call"));
     }
 }

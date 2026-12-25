@@ -524,6 +524,42 @@ reaches the widgets through `Theme::cell_ratio`, and the art scales its rows by
 
 ---
 
+### APS-125 · [Story] Fast-forward to the next step
+
+| Field | Value |
+| --- | --- |
+| Epic | APS-10 |
+| Priority | Medium |
+| Story points | 5 |
+| Labels | `tui`, `ux`, `scenario` |
+| Depends on | APS-115, APS-121 |
+
+**User story:** As a player, I want to fast-forward the flight to just before the next step, so
+that long waits pass quickly while the simulation, the computer, CAPCOM's calls and the mission
+log keep running for real.
+
+Asked by the player on 2026-12-25, after v0.4.0. `j` jumps instantly (the coast propagated
+without the computer); `>` runs the flight itself, as fast as the machine allows.
+
+**Acceptance criteria**
+
+- `>` runs the flight as fast as the machine allows to two minutes before the phase's next step
+  (an ignition, a PAD read-up, a call, the entry interface…), then returns to ×1 with a notice
+  naming the step; every flight of every mission has its steps.
+- It stops earlier when something needs the player: a program alarm, a flashing display, a PAD
+  read-up, the engine lighting, the end of the flight.
+- Space, `+`, `-`, `>`, `j` and Esc interrupt it; during a burn, the boost, a P52 or P57, or with
+  no step more than two minutes ahead, `>` says why it is refused.
+- The header shows the fast-forward and the time left; the frame rate holds.
+- It is not recorded: save, resume, replay and scores are unchanged; `j` is unchanged.
+- The NEXT hints that offer `j` offer `>` too; the help, the README and the site list it.
+
+**Delivered** (specs/125-fast-forward): as noted. Each flight gives its steps and what needs the
+player (`apollosim_sim::fast`: `Step`, `Refusal`, `Attention`); the app runs steps for 24 ms of
+each frame while a fast-forward is set, so the speed follows the machine and the computer (about
+×770 for the simplified CMC, ×380 for Comanche055, ×2550 and ×550 in the descent) and the frame
+rate holds. The lunar surface's steps are its calls up to the next alignment to fly.
+
 ## APS-20 · [Epic] DSKY
 
 | Field | Value |

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Fast-forward (APS-125): `>` runs the flight itself as fast as the machine allows, in every
+  flight of every mission, to two minutes before the phase's next step (an ignition, a PAD
+  read-up, a call, the night pass, the entry interface…), then returns to ×1 with a notice naming
+  the step. Unlike `j`'s jump, the computer, CAPCOM's calls and the mission log keep running. It
+  stops sooner when the computer flashes a display or raises an alarm, a PAD is read up, an
+  engine lights or the flight ends; `space`, `+`, `-`, `>`, `j` and `Esc` stop it, and where
+  nothing is ahead (or during a burn, the boost or an alignment) `>` says why. The header shows
+  the step and the time left. About ×770 on the simplified command module computer and ×380 on
+  Comanche055 (an hour of coast in 5 to 11 s). The NEXT hints that offer `j` offer `>` too. It is
+  not recorded: saves, replays and scores are unchanged.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

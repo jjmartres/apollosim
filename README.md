@@ -308,6 +308,7 @@ In the cockpit:
 | `B` `N` / `G` `T` | Optics shaft / trunnion in MANUAL; on the lunar surface, the AOT's cursor / spiral |
 | `M` / `Y` / `R` | MARK (MARK X in P57) / MARK Y / MARK REJECT |
 | `j` | Jump to the next event: in the cruise, in lunar orbit, in undocking and DOI, on the lunar surface and in the entry |
+| `>` | Fast-forward, in every flight: the flight itself runs as fast as the machine allows (CAPCOM's calls, the computer, the log) to two minutes before the next step (an ignition, a PAD, a call, the entry interface), then back to ×1 with a notice naming the step. It stops sooner when the computer flashes a display or raises an alarm, a PAD is read up, an engine lights or the flight ends; `space`, `+`, `-`, `>` or `j` stop it. The header shows the step and the time left |
 | `]` / `[` | Rate-of-descent switch: one DESCENT+ (1 ft/s slower) or DESCENT− click; in undocking and DOI, the throttle up or down 10% |
 | arrows, `,` `.` | Hand controller clicks: pitch, roll, yaw (in P64 they move the landing point) |
 | `U` `O` / `L` `J` / `I` `K` | THC translation, half a second a press (repeat to hold longer): up/down (±X), right/left (±Y), forward/aft (±Z) |

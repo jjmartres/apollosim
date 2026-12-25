@@ -39,6 +39,8 @@ pub enum Action {
     Debug,
     /// Jumps the cruise (APS-104) or the undocking (APS-123) to its next event.
     Jump,
+    /// Fast-forwards the flight to two minutes before its next step (APS-125).
+    FastForward,
     /// Works the command module's optics (APS-112).
     Optics(OpticsKey),
 }
@@ -209,6 +211,17 @@ pub const BINDINGS: &[Binding] = &[
         Any,
         &[Char('j')],
         Action::Jump,
+    ),
+    bind(
+        "Mission",
+        ">",
+        "Fast-forward: the flight runs as fast as it can to 2 min before its next step (a burn, a \
+         PAD, a call), then ×1; it stops sooner when the computer or Houston needs you; Space, \
+         +, -, > or j stop it",
+        None,
+        Any,
+        &[Char('>')],
+        Action::FastForward,
     ),
     bind(
         "DSKY",
@@ -941,6 +954,7 @@ mod tests {
         both(Char('d'), Action::Debrief);
         both(Char('g'), Action::Debug);
         both(Char('j'), Action::Jump);
+        both(Char('>'), Action::FastForward);
         use KeyCode::{Down, Left, Right, Up};
         for (code, control) in [
             (Char('a'), Control::Mode),

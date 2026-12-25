@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use apollosim_agc::{
     Agc,
-    dsky::{Display, Input},
+    dsky::{Display, Input, Light},
     io::Crew,
     simplified::cmc::{Cmc, Primary},
 };
@@ -20,6 +20,7 @@ use crate::{
     csm,
     earth::{self, NM},
     events::{EventKind, EventLog, Observation},
+    fast::{self, Attention, Refusal, Step},
     imu,
     math::{Quat, Vec3},
     saturn,
@@ -795,6 +796,73 @@ impl Cruise {
         let &(next, lead) = events.first()?;
         let target = next - lead;
         (target > now).then_some(target)
+    }
+
+    /// The phase's steps for the fast-forward (APS-125, research R2), in no particular order.
+    pub fn steps(&self) -> Vec<Step> {
+        let plans = |plans: &[Plan]| -> Vec<Step> {
+            plans
+                .iter()
+                .flat_map(|p| {
+                    [
+                        Step::new(p.read_up, format!("PAD {}", p.name)),
+                        Step::new(p.tig, format!("TIG {}", p.name)),
+                    ]
+                })
+                .collect()
+        };
+        if self.is_entry() {
+            vec![
+                Step::new(reentry::SEPARATION, "CM/SM separation"),
+                Step::new(reentry::ENTRY_INTERFACE, "entry interface"),
+            ]
+        } else if self.is_launch() {
+            launch::STEPS
+                .iter()
+                .map(|&(at, name)| Step::new(at, name))
+                .collect()
+        } else if self.is_lunar() {
+            let mut steps = plans(&lunar::PLANS);
+            steps.extend([
+                Step::new(lunar::AOS2, "AOS"),
+                Step::new(lunar::END, "end of phase"),
+            ]);
+            steps
+        } else {
+            let mut steps = vec![Step::new(TLI_IGNITION, "TLI")];
+            steps.extend(plans(&PLANS));
+            steps.extend([Step::new(P52_EVENT, "P52"), Step::new(END, "end of phase")]);
+            steps
+        }
+    }
+
+    /// Where a fast-forward would go now (APS-125, research R3), or why it is refused: after the
+    /// end, during the boost, a burn or a P52, or with no step more than two minutes ahead.
+    pub fn next_step(&self) -> Result<Step, Refusal> {
+        if self.outcome.is_some() {
+            Err(Refusal::Over)
+        } else if self.is_launch() && self.insertion.is_none() {
+            Err(Refusal::Boost)
+        } else if self.world.burning() {
+            Err(Refusal::Burning)
+        } else if self.in_p52() {
+            Err(Refusal::Alignment)
+        } else {
+            fast::next_of(self.steps(), self.world.met.elapsed())
+        }
+    }
+
+    /// What needs the player now, for the fast-forward's early stop (APS-125, research R4).
+    pub fn attention(&self) -> Attention {
+        let d = self.display();
+        Attention {
+            flashing: d.flashing,
+            prog: d.light(Light::Prog),
+            alarms: 0,
+            engine: self.world.burning(),
+            pads: self.pads.len(),
+            over: self.outcome.is_some(),
+        }
     }
 
     /// The entry's jumps (research R11): on the coast only, to two minutes before Apollo 11's

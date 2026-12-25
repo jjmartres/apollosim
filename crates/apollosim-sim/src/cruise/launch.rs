@@ -536,6 +536,16 @@ pub const JUMPS: [Duration; 5] = [
     START_OF_PHASE_02,
 ];
 
+/// The fast-forward's steps after the insertion (APS-125): the ΔAZ call at 0:18:42, the P52's
+/// night pass, the uplink, Go for TLI and the end [SRC-50].
+pub const STEPS: [(Duration, &str); 5] = [
+    (Duration::from_secs(18 * 60 + 42), "ΔAZ call"),
+    (P52_NIGHT_PASS, "night pass P52"),
+    (UPLINK, "uplink"),
+    (GO_FOR_TLI, "Go for TLI"),
+    (START_OF_PHASE_02, "end of phase"),
+];
+
 /// Whether `cue` is due at `get` (s) on the flight of `saturn`.
 pub fn due(cue: Cue, get: f64, saturn: &saturn::Saturn) -> bool {
     match cue {
