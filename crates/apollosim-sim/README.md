@@ -110,6 +110,11 @@ It holds:
   (`Hint`, of `Kind` Act, Watch, Fix or Done). A `Guide` keeps the little memory some answers need
   (the P41 burns flown, the PAD loaded in P30). Pure functions of the situation: they never change
   the flight, and answer alike for the simplified computers and the emulators.
+- **Fast-forward** (`fast`, APS-125): `Flight::next_step()` and `Cruise::next_step()` give the
+  phase's next step more than two minutes ahead (`fast::Step`, from the PADs, TIGs, calls and
+  ends) or why there is none (`fast::Refusal`); `attention()` gives what needs the player
+  (`fast::Attention`: a flashing display, PROG or an alarm, the engine, a PAD, the end), and
+  `Attention::needs_player` says what came up since a fast-forward started.
 - **CAPCOM** (`capcom`): Mission Control's call-outs triggered by the vehicle's state (alarms,
   throttle down, burn time, P64, DES QTY, shutdown after contact) with the delays of the Apollo 11
   transcript, or Apollo 12's or Apollo 14's (`Capcom::new(mission)`), each said once; Apollo 14's

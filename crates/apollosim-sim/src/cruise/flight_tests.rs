@@ -494,3 +494,41 @@ fn the_lunar_score_rewards_table_7_v_s_orbit() {
     assert_eq!(lunar_score(Outcome::NoLoi), 0);
     assert_eq!(orbit(1.0, 1.0).name(), "Lunar orbit");
 }
+
+#[test]
+fn each_command_module_phase_fast_forwards_to_its_steps() {
+    use crate::fast::{self, Refusal};
+    let name = |c: &Cruise| c.next_step().map(|s| (s.name, s.at));
+    // Translunar: TLI first, then the PADs and TIGs, the P52, the end.
+    let tli = Cruise::new(options());
+    assert_eq!(name(&tli), Ok(("TLI".to_owned(), TLI_IGNITION)));
+    assert_eq!(tli.attention(), fast::Attention::default());
+    let after = |c: &Cruise, t: Duration| fast::next_of(c.steps(), t).unwrap().name;
+    assert_eq!(after(&tli, TLI_IGNITION), "PAD Evasive");
+    assert_eq!(after(&tli, ground::EVASIVE.read_up), "TIG Evasive");
+    assert_eq!(after(&tli, ground::EVASIVE.tig), "P52");
+    assert_eq!(after(&tli, P52_EVENT), "PAD MCC-2");
+    assert_eq!(after(&tli, ground::MCC2.read_up), "TIG MCC-2");
+    assert_eq!(after(&tli, ground::MCC2.tig), "end of phase");
+    // Lunar orbit: LOI-1's TIG, then LOI-2's PAD and TIG, the AOS.
+    let loi = Cruise::new(lunar_options());
+    assert_eq!(name(&loi), Ok(("TIG LOI-1".to_owned(), lunar::LOI1.tig)));
+    assert_eq!(after(&loi, lunar::LOI1.tig), "PAD LOI-2");
+    assert_eq!(after(&loi, lunar::LOI2.tig), "AOS");
+    // The launch: refused during the boost, then its five steps.
+    let pad = Cruise::new(Options {
+        phase: FlightPhase::Launch,
+        ..Options::default()
+    });
+    assert_eq!(name(&pad), Err(Refusal::Boost));
+    assert_eq!(after(&pad, Duration::from_secs(12 * 60)), "ΔAZ call");
+    assert_eq!(after(&pad, launch::P52_NIGHT_PASS), "uplink");
+    assert_eq!(after(&pad, launch::GO_FOR_TLI), "end of phase");
+    // The entry: separation, then the entry interface.
+    let home = Cruise::new(entry());
+    assert_eq!(
+        name(&home),
+        Ok(("CM/SM separation".to_owned(), reentry::SEPARATION))
+    );
+    assert_eq!(after(&home, reentry::SEPARATION), "entry interface");
+}

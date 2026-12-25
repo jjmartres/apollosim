@@ -160,6 +160,11 @@ impl TimeControl {
         self.warp
     }
 
+    /// Real time, running: what a fast-forward leaves behind (APS-125).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// Steps the acceleration up (see [`Warp::faster`]).
     pub fn faster(&mut self) {
         self.warp = self.warp.faster();
