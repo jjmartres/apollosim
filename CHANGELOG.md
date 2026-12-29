@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-29
+
+### Changed
+
+- CI: `taiki-e/install-action` 2.91.8 (installs `cargo-llvm-cov` for the coverage job).
+
 ## [0.5.0] - 2026-12-25
 
 ### Added
